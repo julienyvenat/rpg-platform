@@ -36,7 +36,7 @@ def keys():
 def claims():
     now = int(time.time())
     return {"iss": "https://hub.jdr.yvenat.eu", "aud": "rpg-characters", "sub": "user/alice",
-            "iat": now, "nbf": now, "exp": now + 900, "jti": "test-1", "token_use": "user",
+            "iat": now, "nbf": now, "exp": now + 900, "jti": "dcbd80c6-d729-4eaa-91f3-af552c443c2a", "token_use": "user",
             "roles": ["user"], "campaigns": {"campaign/demo": "gm"},
             "scope": ["characters:read", "characters:state"]}
 
@@ -69,7 +69,7 @@ def test_signed_token_and_narrow_rights(keys, claims):
     ("campaigns", []), ("campaigns", {"demo": "gm"}),
     ("campaigns", {"campaign/demo": "admin"}), ("campaigns", {"campaign/demo": []}),
     ("scope", "characters:read"), ("scope", ["characters:*"]), ("scope", ["media:generate"]),
-    ("exp", True), ("iat", "123"), ("jti", ""), ("token_use", "refresh"),
+    ("exp", True), ("iat", "123"), ("jti", ""), ("jti", "not-a-uuid"), ("token_use", "refresh"),
 ])
 def test_reject_invalid_signed_claims(keys, claims, field, value):
     claims[field] = value
@@ -139,6 +139,8 @@ def test_player_and_anonymous_views(claims):
     claims["campaigns"]["campaign/demo"] = "player"
     assert not identity.permits(claims, action="read", campaign_id="campaign/demo")
     assert identity.permits(claims, action="read", campaign_id="campaign/demo", public=True)
+    assert not identity.permits(None, action="read", campaign_id="campaign/demo", public=True)
+    assert not identity.permits(claims, action="read", campaign_id="campaign/other", public=True)
     assert identity.permits(None, action="read", public=True)
     assert not identity.permits(None, action="state", public=True)
 

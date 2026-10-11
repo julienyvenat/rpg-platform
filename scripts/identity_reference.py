@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 from typing import Any
+from uuid import UUID
 
 import jwt
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
@@ -34,7 +35,8 @@ def validate_claims(claims: dict[str, Any]) -> None:
     maximum = 900 if use == "user" else 300
     if not claims["iat"] <= claims["nbf"] < claims["exp"] <= claims["iat"] + maximum:
         raise InvalidIdentity("Invalid identity")
-    if not isinstance(claims.get("jti"), str) or not IDENT.fullmatch(claims["jti"]):
+    jti = claims.get("jti")
+    if not isinstance(jti, str) or str(UUID(jti)) != jti:
         raise InvalidIdentity("Invalid identity")
     roles, scopes, campaigns = claims.get("roles"), claims.get("scope"), claims.get("campaigns")
     if not isinstance(roles, list) or any(r not in ("user", "admin", "service") for r in roles):
@@ -102,7 +104,7 @@ def permits(claims: dict[str, Any] | None, *, action: str, owner_sub: str | None
     """Read/write sheet/write game state; call only with verified claims."""
     if action not in ("read", "write", "state"):
         return False
-    if public and action == "read":
+    if public and action == "read" and campaign_id is None:
         return True
     if claims is None:
         return False
@@ -115,7 +117,8 @@ def permits(claims: dict[str, Any] | None, *, action: str, owner_sub: str | None
         return True
     if role == "gm":
         return action in ("read", "state")
-    # Player views must be explicitly public; being a participant is insufficient.
+    if role == "player" and public and action == "read":
+        return True
     return False
 
 
