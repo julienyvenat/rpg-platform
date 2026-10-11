@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Crée le squelette d'un service de la plateforme (dépôt git + factory IA), ou resynchronise la factory.
 #   scripts/new-service.sh <rpg-nom> [--no-venv]
-#   scripts/new-service.sh --sync-rules [rpg-nom ...]   (sans nom : tous les rpg-* du dossier racine)
+#   scripts/new-service.sh --sync-rules [rpg-nom ...]   (recrée liens et modèle de tâche ; sans nom : tous les rpg-*)
 set -euo pipefail
 
 ROOT="${RPG_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
@@ -72,15 +72,20 @@ EOF
 }
 
 install_factory() {  # dans le dépôt courant ($REPO)
+  # CLAUDE.md, AGENTS.md et les fichiers ignore pointent vers factory/ : une modif de factory/ vaut pour tous les projets.
+  local rel="../$(basename "$FACTORY")"
   mkdir -p "$REPO/.ai"
-  render "$FACTORY/SHARED_RULES.md" "$REPO/.ai/SHARED_RULES.md"
+  if [ -f "$REPO/.ai/SHARED_RULES.md" ] && [ ! -L "$REPO/.ai/SHARED_RULES.md" ]; then
+    mv "$REPO/.ai/SHARED_RULES.md" "$REPO/.ai/SHARED_RULES.md.bak"
+    ok "ancienne copie locale des règles mise de côté : .ai/SHARED_RULES.md.bak"
+  fi
   render "$FACTORY/task_template.md" "$REPO/.ai/task_template.md"
   ln -sfn "$VAULT_AIGM/$NAME" "$REPO/.ai/project_memory"
-  ln -sfn .ai/SHARED_RULES.md "$REPO/CLAUDE.md"
-  ln -sfn .ai/SHARED_RULES.md "$REPO/AGENTS.md"
-  cp "$FACTORY/ai-ignore" "$REPO/.claudeignore"
-  cp "$FACTORY/ai-ignore" "$REPO/.aideignore"
-  ok "factory installée dans $REPO (.ai/, CLAUDE.md, AGENTS.md → $VAULT_AIGM/$NAME)"
+  ln -sfn "$rel/SHARED_RULES.md" "$REPO/CLAUDE.md"
+  ln -sfn "$rel/SHARED_RULES.md" "$REPO/AGENTS.md"
+  ln -sfn "$rel/ai-ignore" "$REPO/.claudeignore"
+  ln -sfn "$rel/ai-ignore" "$REPO/.aideignore"
+  ok "factory liée dans $REPO (CLAUDE.md, AGENTS.md, .claudeignore, .aideignore → factory/ ; mémoire → $VAULT_AIGM/$NAME)"
 }
 
 set_names() {

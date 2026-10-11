@@ -19,9 +19,9 @@ Ce dépôt ne versionne que ce qui assemble les services : compose global, `.env
 ```sh
 scripts/new-service.sh rpg-media          # squelette + factory IA + dépôt git + venv + tests
 scripts/new-service.sh rpg-media --no-venv
-scripts/new-service.sh --sync-rules       # réapplique factory/ à tous les rpg-* (ou ceux nommés)
+scripts/new-service.sh --sync-rules       # recrée liens et modèle de tâche dans tous les rpg-* (ou ceux nommés)
 ```
 
-`factory/` contient les modèles de la software factory (`SHARED_RULES.md`, `task_template.md`, `ai-ignore`), avec `__PROJECT__` remplacé par le nom du service. Pour changer les règles IA de tous les projets : modifier `factory/`, puis lancer `--sync-rules`. Chaque dépôt ignore sa config IA (`.ai/`, `CLAUDE.md`, `AGENTS.md`).
+`factory/` est la source unique de la software factory. Dans chaque service, `CLAUDE.md` et `AGENTS.md` sont des liens symboliques relatifs vers `factory/SHARED_RULES.md`, et `.claudeignore` / `.aideignore` vers `factory/ai-ignore` : modifier `factory/` change les règles de tous les projets immédiatement. Seul `.ai/task_template.md` est copié (il porte le nom du projet) ; `--sync-rules` le régénère et recrée les liens. Chaque dépôt ignore sa config IA (`.ai/`, `CLAUDE.md`, `AGENTS.md`).
 
 Roadmap et tâches : vault Obsidian, `knowledge/memory/objectives/AIGM/00 - Roadmap refactor AIGM.md`.
