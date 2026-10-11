@@ -14,4 +14,14 @@ Dossier racine de la plateforme de JDR issue du découpage d'AIGM. Chaque servic
 
 Ce dépôt ne versionne que ce qui assemble les services : compose global, `.env.example`, procédures de déploiement et de sauvegarde. Le compose global arrive avec la tâche « Déploiement de la plateforme ».
 
+## Créer un service
+
+```sh
+scripts/new-service.sh rpg-media          # squelette + factory IA + dépôt git + venv + tests
+scripts/new-service.sh rpg-media --no-venv
+scripts/new-service.sh --sync-rules       # réapplique factory/ à tous les rpg-* (ou ceux nommés)
+```
+
+`factory/` contient les modèles de la software factory (`SHARED_RULES.md`, `task_template.md`, `ai-ignore`), avec `__PROJECT__` remplacé par le nom du service. Pour changer les règles IA de tous les projets : modifier `factory/`, puis lancer `--sync-rules`. Chaque dépôt ignore sa config IA (`.ai/`, `CLAUDE.md`, `AGENTS.md`).
+
 Roadmap et tâches : vault Obsidian, `knowledge/memory/objectives/AIGM/00 - Roadmap refactor AIGM.md`.
