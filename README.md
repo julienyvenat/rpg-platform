@@ -28,3 +28,7 @@ Roadmap et tâches : vault Obsidian, `knowledge/memory/objectives/AIGM/00 - Road
 
 Contrat commun : [Conventions inter-services v1](docs/conventions-inter-services.md)
 (tâche 01, proposition soumise à revue indépendante).
+
+Identité : [Contrat JWT, autorisations et SSO](docs/identity-v1.md),
+avec émetteur de développement `scripts/dev-identity.py` et vérificateur
+de référence à copier dans les services. Tests : `python -m pytest tests/`.

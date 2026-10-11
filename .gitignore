@@ -1,5 +1,8 @@
 /rpg-*/
 .env
+.local/
+__pycache__/
+.pytest_cache/
 # --- Configuration IA locale (non versionnée) ---
 .ai/
 CLAUDE.md
