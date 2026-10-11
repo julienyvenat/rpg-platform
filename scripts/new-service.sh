@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Crée le squelette d'un service de la plateforme (dépôt git + factory IA), ou resynchronise la factory.
 #   scripts/new-service.sh <rpg-nom> [--no-venv]
-#   scripts/new-service.sh --sync-rules [rpg-nom ...]   (recrée liens et modèle de tâche ; sans nom : tous les rpg-*)
+#   scripts/new-service.sh --sync-rules [rpg-nom ...]   (recrée liens et modèle de tâche ; sans nom : racine + tous les rpg-*)
 set -euo pipefail
 
 ROOT="${RPG_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
@@ -74,6 +74,7 @@ EOF
 install_factory() {  # dans le dépôt courant ($REPO)
   # CLAUDE.md, AGENTS.md et les fichiers ignore pointent vers factory/ : une modif de factory/ vaut pour tous les projets.
   local rel="../$(basename "$FACTORY")"
+  [ "$REPO" = "$ROOT" ] && rel="$(basename "$FACTORY")"
   mkdir -p "$REPO/.ai"
   if [ -f "$REPO/.ai/SHARED_RULES.md" ] && [ ! -L "$REPO/.ai/SHARED_RULES.md" ]; then
     mv "$REPO/.ai/SHARED_RULES.md" "$REPO/.ai/SHARED_RULES.md.bak"
@@ -93,12 +94,16 @@ set_names() {
   PKG="${NAME//-/_}"
   ENVP=$(echo "${NAME#rpg-}" | tr 'a-z-' 'A-Z_')
   REPO="$ROOT/$NAME"
+  # Le dossier racine est lui-même le projet transverse (conventions, identité, compose global).
+  [ "$NAME" = "$(basename "$ROOT")" ] && REPO="$ROOT"
+  return 0
 }
 
 sync_rules() {
   check_vault
   local names=("$@")
   if [ ${#names[@]} -eq 0 ]; then
+    [ -d "$ROOT/.git" ] && names+=("$(basename "$ROOT")")
     for d in "$ROOT"/rpg-*/; do [ -d "$d/.git" ] && names+=("$(basename "$d")"); done
   fi
   [ ${#names[@]} -gt 0 ] || die "aucun dépôt rpg-* dans $ROOT"

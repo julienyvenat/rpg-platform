@@ -1,2 +1,8 @@
 /rpg-*/
 .env
+# --- Configuration IA locale (non versionnée) ---
+.ai/
+CLAUDE.md
+AGENTS.md
+.aideignore
+.claudeignore
