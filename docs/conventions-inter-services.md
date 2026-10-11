@@ -1,0 +1,203 @@
+# Conventions communes inter-services — v1
+
+Contrat proposé par la tâche plateforme 01, à appliquer aux spécifications
+et aux implémentations de chaque service après revue indépendante PASS.
+Base : [spec rpg-rules](../rpg-rules/docs/spec-v1.md). Les exigences ci-dessous
+définissent la cible ; elles ne déclarent pas les services existants conformes.
+
+## Identifiants et références
+
+- Nom de dépôt : `rpg-<service>` ; nom court dans les références : `rules`,
+  `media`, `characters`, `codex`, `gm-agents`, `hub`, `table`.
+- Identifiant local : `<type>/<slug>`, par exemple `spell/fireball` ou
+  `character/elarion`. Type et slug suivent `[a-z0-9]+(?:[_-][a-z0-9]+)*`.
+  Le séparateur `_` reste autorisé pour les types existants (`magic_item`).
+- Le slug initial vient du nom EN lorsque disponible. Il reste stable après
+  traduction ou renommage ; une collision reçoit un suffixe stable à la
+  création. Les identifiants supprimés ne sont pas réattribués.
+- Référence inter-services : `<service>:<type>/<slug>`, par exemple
+  `rules:spell/fireball`. Elle désigne une identité, pas une URL.
+- Une référence aux règles porte aussi `edition_id`, par exemple
+  `{"ref": "rules:spell/fireball", "edition_id": "dnd5e-srd-5.2.1"}`.
+  Le consommateur transmet cette édition au fournisseur ; il ne choisit pas
+  implicitement l'édition courante pour une référence enregistrée.
+- Les URL utilisent les segments type et slug séparément. Un service résout
+  ses propres identifiants ; un consommateur conserve la référence externe
+  et ne déduit pas l'identité d'un nom traduit. Les identifiants techniques
+  de jobs ou de sessions peuvent utiliser un UUID comme slug.
+- Les identifiants de sections de rules (`spells/casting-spells`) restent
+  des chemins propres à ce service, distincts des identifiants d'entités.
+
+## Langues et données
+
+Chaque façade accepte `lang=en|fr`, avec **`en` par défaut**. Toute autre
+valeur produit une erreur de validation. Les paramètres et données neutres
+(`id`, `ref`, `level`, `edition_id`, codes d'erreur) restent identiques.
+
+Les champs traduisibles persistés utilisent les clés `en` et `fr`, par
+exemple `name: {en: "Fireball", fr: "Boule de feu"}`. Les descriptions
+structurées peuvent utiliser `localized: {en: {...}, fr: {...}}` comme dans
+rules ; la prose ne sert pas à identifier ni à apparier les entités.
+
+Une réponse localisée indique `lang` et expose les textes dans cette langue.
+Un endpoint qui fournit les deux traductions le déclare explicitement dans
+son schéma OpenAPI et conserve les objets `{en, fr}` ; l'omission de `lang`
+ne change pas la forme d'une réponse. Une traduction indisponible est `null`
+dans un champ bilingue. Dans une projection localisée, le texte EN peut
+servir de repli à condition de signaler `content_lang: "en"` pour ce texte.
+Le contenu utilisateur monolingue conserve sa langue d'origine.
+
+## REST
+
+Les routes métier commencent par `/api/v1`. La documentation est disponible
+sur `/api/docs`, son schéma sur `/api/openapi.json`. La web UI est hors de ce
+préfixe. Les modèles SQLModel de stockage ne définissent pas implicitement
+les réponses : les schémas d'entrée et de sortie filtrent les champs internes.
+
+`GET /healthz` renvoie HTTP 200 et
+`{"status": "ok", "service": "rpg-media"}` lorsque le processus répond.
+Cette sonde de vie ne lance pas de génération ni d'appel fournisseur ; une
+sonde de disponibilité des dépendances, si nécessaire, est documentée à part.
+
+### Listes
+
+- `limit` : entier de 1 à 200, défaut 50 ; un endpoint de recherche peut
+  documenter un défaut 20. `offset` : entier positif ou nul, défaut 0.
+  Une valeur invalide produit HTTP 422, sans correction silencieuse.
+- Une collection paginée renvoie `items`, `total`, `limit`, `offset`.
+  `total` compte les résultats après filtres et autorisation, avant pagination.
+- L'ordre est documenté et stable, avec `id` comme dernier critère pour
+  départager les égalités. Un offset au-delà du total renvoie une liste vide.
+  Les mutations concurrentes peuvent déplacer les pages : aucune cohérence
+  de snapshot n'est garantie par la pagination offset.
+- Les filtres métier sont déclarés dans OpenAPI ; les filtres inconnus sont
+  refusés. Une collection bornée non paginée (ex. langues disponibles)
+  doit être annoncée comme telle dans son schéma.
+
+Exemple de page :
+
+```json
+{"items": [], "total": 0, "limit": 50, "offset": 0, "lang": "en"}
+```
+
+### Erreurs
+
+Toutes les erreurs REST produites par l'application utilisent cette enveloppe,
+y compris validation FastAPI, route absente et erreur interne :
+
+```json
+{
+  "error": {
+    "code": "validation_error",
+    "message": "Invalid parameters",
+    "details": [{"field": "query.limit", "code": "out_of_range"}]
+  },
+  "request_id": "7e7a571a-90fa-4e62-bf5c-daf305a7d660"
+}
+```
+
+`details` est toujours une liste, vide si sans précision. `message` peut être
+traduit ; les consommateurs utilisent `code`. Les erreurs ne renvoient ni
+valeur d'entrée brute, ni trace, chemin système, requête SQL ou secret.
+
+| HTTP | Code commun | Situation |
+|---|---|---|
+| 400 | `bad_request` | Requête métier mal formée |
+| 401 | `unauthorized` | Identité requise absente ou invalide |
+| 403 | `forbidden` | Action non autorisée |
+| 404 | `not_found` | Ressource ou route inexistante |
+| 409 | `conflict` | Conflit avec l'état courant |
+| 422 | `validation_error` | Paramètre ou corps invalide |
+| 429 | `rate_limited` | Limite atteinte |
+| 500 | `internal_error` | Erreur interne, message générique |
+| 503 | `service_unavailable` | Dépendance indisponible |
+
+Les handlers conservent les en-têtes utiles (`WWW-Authenticate`, `Retry-After`).
+L'attribution reste présente quand une erreur inclut du contenu sous licence.
+Les erreurs produites par le proxy avant l'application sont hors de ce contrat.
+L'identité et les règles d'autorisation sont définies par la tâche plateforme 02.
+
+## MCP et attribution
+
+Utiliser le SDK Python officiel `mcp`, déjà employé par les squelettes locaux.
+La version compatible est déclarée dans le packaging du service ; la logique
+métier est partagée entre REST, MCP et web, sans serveur protocolaire maison.
+
+- Transport Streamable HTTP à **`/mcp`**, sans dépendre d'une redirection
+  `/mcp/` ; cycle de vie du serveur intégré au lifespan FastAPI.
+- Transport stdio via `rpg-<service> mcp`. stdout contient uniquement les
+  messages du protocole ; les logs vont sur stderr.
+- Les descriptions d'outils indiquent au MJ quand les appeler, les arguments,
+  les résultats et les éventuels effets d'écriture. Les langues et limites
+  suivent les règles REST, avec paramètres explicitement typés.
+- Les erreurs métier sont des résultats MCP signalés comme erreurs
+  (`isError=true`), avec les codes communs dans leur contenu structuré.
+  Les erreurs du protocole restent celles de JSON-RPC/MCP, sans enveloppe REST.
+- Chaque résultat ou ressource qui contient du contenu sous licence porte
+  `license` et `attribution`. Pour plusieurs origines, fournir une liste
+  `sources` avec référence, licence, attribution et mention des modifications.
+  Un extrait, une traduction ou une réponse paginée conserve ces informations.
+- REST transmet les mêmes métadonnées ; la web UI les affiche. Le texte
+  légal fourni par la source est conservé, sans traduction inventée.
+  Un résultat purement technique (`service_info`, santé) n'a pas à inventer
+  une attribution.
+
+## Logs et corrélation
+
+Un événement par ligne, JSON UTF-8. Champs obligatoires : `timestamp`, `level`,
+`service`, `event`, `message`. Les horodatages sont UTC ISO 8601 avec suffixe
+`Z`, par exemple `2026-10-11T12:00:00.000Z`.
+
+Chaque requête HTTP reçoit un UUID généré par le service, renvoyé dans
+`X-Request-ID`, repris dans les logs et les enveloppes d'erreur. Un appel
+inter-services transmet cet identifiant ; le destinataire peut le conserver
+uniquement s'il est un UUID valide, sinon il en génère un. En stdio, chaque
+invocation d'outil reçoit son propre identifiant de corrélation.
+
+Les logs de requêtes peuvent contenir méthode, **modèle de route** (sans
+identifiant utilisateur), statut et durée `duration_ms`. Employer une liste
+de champs autorisés, sans journalisation automatique des headers, cookies,
+chaînes de requête, corps ou objets de configuration. Ne jamais journaliser
+jetons, clés privées, mots de passe, URL signées, voix ou prompts utilisateur.
+Les exceptions de fournisseur sont filtrées avant toute sortie ; un message
+brut ou une trace qui contient des secrets ne doit pas être journalisé.
+Les logs des serveurs et bibliothèques doivent respecter la même règle.
+
+## Dépôts et workflow
+
+Chaque service est un dépôt Git indépendant sous
+`/home/julieny/rpg-platform/rpg-<service>`, créé avec
+`scripts/new-service.sh`. Aucun remote ni push sans instruction explicite de
+Julien. Le dépôt racine porte les contrats communs et l'assemblage ; les
+sources des services restent dans leurs dépôts respectifs.
+
+La factory commune relie `AGENTS.md` et `CLAUDE.md` à
+`factory/SHARED_RULES.md`, et les fichiers d'exclusion à `factory/ai-ignore`.
+`.ai/project_memory` pointe sur les tâches du vault Obsidian ; cette
+configuration reste hors Git. Ne pas versionner secrets, bases locales ou
+environnements virtuels.
+
+Le développeur prend un ticket `todo`, le passe immédiatement en `doing`,
+réalise et vérifie ses livrables, puis fait un ajout Git ciblé et un commit
+`feat(NN): …` ou `fix(NN): …`. Il ne passe en `review` qu'après ce commit.
+Un besoin de Julien se note en `human_decision` ; un obstacle technique en
+`blocked`. Seul l'Architecte lit ou modifie l'Objectif global et passe une
+tâche en `done` après revue indépendante PASS et mise à jour de l'Objectif.
+
+## Alignement et critères de revue
+
+La spec rules actuelle autorise une réponse bilingue sans `lang` et ses
+handlers utilisent `detail` ; ces deux comportements doivent être alignés
+sur le contrat ci-dessus dans une tâche du service avant de revendiquer la
+conformité. Les champs neutres, ids préfixés, attribution, chemins REST et
+transports MCP servent de base aux présentes conventions.
+
+La revue indépendante vérifie les sept rubriques du ticket 01. Pour chaque
+service qui implémente ce contrat, ses tests de conformité couvriront :
+stabilité des ids FR/EN et édition d'une référence rules ; défaut et valeur
+invalide de `lang` ; pagination filtrée, bornes et ordre ; schémas d'erreur
+404/422/500 sans fuite ; sonde et OpenAPI ; appel MCP sur HTTP et stdio avec
+attribution ; logs UTC, corrélation et absence d'un secret sentinelle.
+
+La présente tâche produit le contrat documentaire. Elle ne modifie pas les
+services et ne remplace ni leurs tests ni la revue indépendante.

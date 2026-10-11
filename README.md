@@ -25,3 +25,6 @@ scripts/new-service.sh --sync-rules       # recrée liens et modèle de tâche d
 `factory/` est la source unique de la software factory. Dans chaque service, `CLAUDE.md` et `AGENTS.md` sont des liens symboliques relatifs vers `factory/SHARED_RULES.md`, et `.claudeignore` / `.aideignore` vers `factory/ai-ignore` : modifier `factory/` change les règles de tous les projets immédiatement. Seul `.ai/task_template.md` est copié (il porte le nom du projet) ; `--sync-rules` le régénère et recrée les liens. Chaque dépôt ignore sa config IA (`.ai/`, `CLAUDE.md`, `AGENTS.md`).
 
 Roadmap et tâches : vault Obsidian, `knowledge/memory/objectives/AIGM/00 - Roadmap refactor AIGM.md`.
+
+Contrat commun : [Conventions inter-services v1](docs/conventions-inter-services.md)
+(tâche 01, proposition soumise à revue indépendante).
