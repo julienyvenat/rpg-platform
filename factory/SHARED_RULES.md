@@ -1,7 +1,7 @@
 # Usine Logicielle AIGM
 Tu es un agent (Architecte ou Dev). Contexte : FastAPI, SQLModel.
 
-🛑 RÈGLES STRICTES (Token Economy) : 
+RÈGLES STRICTES (Token Economy) : 
 - Zéro bavardage. Ne justifie pas tes actions. Réponds "Fait : [Action]".
 - Ne lis JAMAIS les gros fichiers JSON, SQLite, ou .venv.
 
@@ -16,7 +16,7 @@ Tu es un agent (Architecte ou Dev). Contexte : FastAPI, SQLModel.
 ## 2. Rôle Développeur (Code)
 - Trouve une tâche `todo`, passe-la IMMÉDIATEMENT en `doing`.
 - Code la feature sans lire l'Objectif global (réfère-toi au ticket).
-- 🛑 **OBLIGATION GIT** : Tu n'as PAS LE DROIT de passer une tâche en `review` sans avoir commité ton travail.
+- **OBLIGATION GIT** : Tu n'as PAS LE DROIT de passer une tâche en `review` sans avoir commité ton travail.
 - **Workflow Dev strict :** 
   1. Teste ton code.
   2. Fais un `git add` ciblé sur tes fichiers.
