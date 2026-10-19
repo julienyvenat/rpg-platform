@@ -171,8 +171,8 @@ exemple `rpg-table/rpg_table/security.py`). Seuls les claims produits par
 
 Les dépôts sont privés et `git` est absent des images de build : la roue
 `rpg_kit-<version>-py3-none-any.whl` est copiée dans `<service>/vendor/` par
-`rpg-kit/scripts/vendor.sh <service>`, épinglée par sha256 dans le Dockerfile,
-la CI et un test d'origine du service (`tests/test_rpg_kit_origin.py`), et
+`rpg-kit/scripts/vendor.sh <service>`, épinglée par sha256 dans le Dockerfile et
+un test d'origine du service (`tests/test_rpg_kit_origin.py`), et
 installée par son chemin exact, sans index. `rpg-kit` n'est jamais une
 dépendance résolvable du service (le nom n'est pas réservé sur PyPI).
 Procédure complète, version et politique : `rpg-kit/README.md`
