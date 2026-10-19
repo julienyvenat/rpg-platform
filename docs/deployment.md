@@ -116,7 +116,7 @@ en garder une copie hors site (gestionnaire de mots de passe) : **sans elle, les
 ```bash
 scripts/platform.sh backup [dossier]                                   # défaut : backups/<projet>-<horodatage> (ignoré par git)
 scripts/platform.sh restore <dossier> [--yes] --identity <fichier>     # DESTRUCTIF ; ou RESTORE_AGE_IDENTITY=<fichier>
-scripts/platform.sh up && scripts/platform.sh smoke
+scripts/platform.sh up && scripts/platform.sh smoke      # après le restore : attendre les healthchecks (~20 s) avant le smoke
 ```
 
 - Contenu : un `<base>.dump.age` (`pg_dump -Fc`, propriétaires et droits conservés) par base, un `<volume>.tar.age` par volume
@@ -129,7 +129,8 @@ scripts/platform.sh up && scripts/platform.sh smoke
 - Restauration : vérifie la liste blanche des noms de fichiers (regex + noms connus ; aucun nom n'est interprété par un shell,
   les noms de base sont passés en arguments positionnels) et les sommes de contrôle, déchiffre **tout** vers un espace
   temporaire en mode 700 (`RPG_RESTORE_TMPDIR`, défaut `$XDG_RUNTIME_DIR` sinon `/tmp`) supprimé en sortie quoi qu'il arrive,
-  refuse toute archive contenant un chemin absolu, un `..`, un lien sortant ou un fichier spécial, et **seulement ensuite**
+  refuse toute archive contenant un chemin absolu, un `..`, un lien (symbolique ou dur), un fichier spécial, un propriétaire
+  autre que l'UID du service (10001 ; 1000 pour `media_data`) ou un bit setuid/setgid/sticky, et **seulement ensuite**
   arrête les services applicatifs du projet (jamais d'autres projets), remplace bases et volumes, puis laisse tout arrêté.
   L'extraction a lieu dans un conteneur sans réseau, racine en lecture seule, `cap-drop ALL` + `CHOWN/FOWNER/DAC_OVERRIDE`.
   Écart assumé : pas de `--no-same-owner`, car les propriétaires numériques (UID 10001 des services) doivent être conservés
@@ -207,7 +208,8 @@ Middleware de chaque routeur HTTPS (défini par service en labels, pas de dépen
 (sans `preload`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`.
 Le hub a en plus un routeur prioritaire pour les routes de connexion humaines (`/api/v1/auth/login|register|reset-requests|reset`,
 `/oauth/authorize/confirm`) avec limitation de débit par IP source (`LOGIN_RATE_AVERAGE`/min, rafale `LOGIN_RATE_BURST`). Les
-routes machine (`service-token`, `/oauth/token`) ne sont pas limitées. Si un autre proxy précède Traefik, l'IP source vue est
+routes machine (`service-token`, `/oauth/token`) ne sont pas limitées côté Traefik : **le NAS doit vérifier que le hub limite
+lui-même les échecs de `client_secret` sur `/oauth/token`** (sinon, force brute possible). Si un autre proxy précède Traefik, l'IP source vue est
 celle de ce proxy : configurer `forwardedHeaders.trustedIPs` sur l'entrypoint ou le critère de limitation.
 
 ## Écarts et choix à connaître

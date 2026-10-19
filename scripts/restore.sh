@@ -4,8 +4,8 @@
 # Identité privée age : option --identity ou variable RESTORE_AGE_IDENTITY. Elle doit être HORS du dépôt et HORS de la sauvegarde,
 # en mode 600/400 (jamais sur le NAS en dehors du moment de la restauration).
 # Déroulé : 1) somme de contrôle des fichiers chiffrés, 2) déchiffrement COMPLET vers un espace temporaire 700 (RPG_RESTORE_TMPDIR,
-# défaut $XDG_RUNTIME_DIR sinon /tmp), supprimé en sortie quoi qu'il arrive, 3) validation des archives (pas de chemin absolu, de
-# « .. », ni de lien sortant) -- tout cela AVANT toute action destructive, 4) arrêt des services applicatifs du projet (pas
+# défaut $XDG_RUNTIME_DIR sinon /tmp), supprimé en sortie quoi qu'il arrive, 3) validation des archives (pas de chemin absolu ni de « .. », aucun lien, propriétaire = UID du
+# service, aucun bit setuid/setgid/sticky) -- tout cela AVANT toute action destructive, 4) arrêt des services applicatifs du projet (pas
 # Postgres), remplacement des bases puis des volumes. Les services restent arrêtés : relancer up puis smoke.
 set -euo pipefail
 
@@ -77,19 +77,23 @@ for db in "${DBS[@]}"; do
 done
 for vol in "${VOLS[@]}"; do
   "$AGE" -d -i "$IDENT" -o "$WORK/$vol.tar" "$SRC/volumes/$vol.tar.age" || die "déchiffrement impossible : volumes/$vol"
-  python3 - "$WORK/$vol.tar" <<'PY' || die "archive $vol refusée (chemin dangereux)"
-import sys, tarfile, posixpath
+  # UID/GID attendu du volume = utilisateur du service (media tourne en 1000, les autres en 10001).
+  case "$vol" in media_data) OWNER=1000 ;; *) OWNER=10001 ;; esac
+  python3 - "$WORK/$vol.tar" "$OWNER" <<'PY' || die "archive $vol refusée (contenu dangereux)"
+import sys, tarfile
+owner = int(sys.argv[2])
 with tarfile.open(sys.argv[1]) as t:
     for m in t:
         n = m.name
         if n.startswith('/') or '..' in n.split('/') or '\0' in n:
             sys.exit('chemin dangereux : %r' % n)
-        if m.issym() or m.islnk():
-            tgt = m.linkname
-            if tgt.startswith('/') or posixpath.normpath(posixpath.join(posixpath.dirname(n), tgt)).startswith('..'):
-                sys.exit('lien sortant : %r -> %r' % (n, tgt))
-        elif not (m.isfile() or m.isdir()):
-            sys.exit('type de membre refusé : %r' % n)
+        # Liens refusés (backup.sh n'en produit pas ; la cible d'un lien dur est relative à la racine de l'archive).
+        if not (m.isfile() or m.isdir()):
+            sys.exit('type de membre refusé (liens et fichiers spéciaux interdits) : %r' % n)
+        if m.uid != owner or m.gid != owner:
+            sys.exit('propriétaire refusé %d:%d (attendu %d) : %r' % (m.uid, m.gid, owner, n))
+        if m.mode & 0o7000:
+            sys.exit('bit setuid/setgid/sticky refusé (%o) : %r' % (m.mode, n))
 PY
 done
 echo "Déchiffrement et validation OK (rien n'a encore été modifié)."
