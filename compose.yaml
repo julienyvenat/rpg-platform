@@ -1,0 +1,484 @@
+# Compose global de la plateforme rpg-platform (tâche 04).
+# Assemble les 7 services + PostgreSQL. LOCAL / préparation NAS : rien n'est déployé par ce fichier.
+#   - Variables : .env (hors git, modèle .env.example). Aucun secret ici.
+#   - Réseaux : `proxy` = réseau de Traefik (externe) ; `db` = réseau interne (sans route externe), PostgreSQL uniquement.
+#   - Images : construites depuis le Dockerfile de chaque dépôt (contexte exporté par scripts/platform.sh).
+#   - Usage local : scripts/platform.sh (voir docs/deployment.md).
+name: rpgplat
+
+x-hardening: &hardening
+  restart: unless-stopped
+  read_only: true
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
+x-tmp: &tmp
+  - /tmp:mode=1777,size=128m
+
+services:
+  # ---------------------------------------------------------------- PostgreSQL
+  # Une base ET un rôle par service (deploy/postgres/init/10-roles.sh). Aucun port publié :
+  # joignable uniquement depuis le réseau interne `db`.
+  rpg-postgres:
+    image: ${POSTGRES_IMAGE:-pgvector/pgvector:pg16}
+    <<: *hardening
+    user: postgres
+    environment:
+      POSTGRES_USER: rpg_admin
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?définir dans .env}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256 --auth-local=scram-sha-256
+      HUB_DB_PASSWORD: ${HUB_DB_PASSWORD:?définir dans .env}
+      TABLE_DB_PASSWORD: ${TABLE_DB_PASSWORD:?définir dans .env}
+      CODEX_DB_PASSWORD: ${CODEX_DB_PASSWORD:?définir dans .env}
+      MEDIA_DB_PASSWORD: ${MEDIA_DB_PASSWORD:?définir dans .env}
+      CHARACTERS_DB_PASSWORD: ${CHARACTERS_DB_PASSWORD:?définir dans .env}
+      GM_AGENTS_DB_PASSWORD: ${GM_AGENTS_DB_PASSWORD:?définir dans .env}
+    command: ["postgres", "-c", "password_encryption=scram-sha-256", "-c", "log_connections=on"]
+    tmpfs:
+      - /tmp:mode=1777,size=64m
+      - /var/run/postgresql:mode=0775,uid=999,gid=999
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./deploy/postgres/init:/docker-entrypoint-initdb.d:ro
+    networks:
+      - db
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rpg_admin -d postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  # ---------------------------------------------------------------- hub (émetteur JWKS)
+  # Initialisation à usage unique : migrations + première clé de signature SI AUCUNE n'existe (idempotent).
+  # Le compte admin se crée à la main (terminal interactif) : voir docs/deployment.md.
+  rpg-hub-init:
+    build: &build-hub
+      context: ${RPG_CONTEXT_ROOT:-.}/rpg-hub
+      args:
+        RPG_UID: ${HUB_UID:-10001}
+        RPG_GID: ${HUB_GID:-10001}
+    image: rpgplat-hub:${RPG_IMAGE_TAG:-local}
+    restart: "no"
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    tmpfs: *tmp
+    volumes:
+      - hub_data:/var/hub
+    environment: &hub-env
+      HUB_DATA_DIR: /var/hub
+      HUB_DATABASE_URL: postgresql+psycopg://hub:${HUB_DB_PASSWORD}@rpg-postgres:5432/hub
+      HUB_FRONTEND_DIR: /app/frontend
+      HUB_ORIGIN: https://hub.${PLATFORM_DOMAIN}
+      HUB_DEVELOPMENT: "false"
+      HUB_REGISTRATION_ENABLED: "false"
+      HUB_CHARACTERS_ORIGIN: https://characters.${PLATFORM_DOMAIN}
+      HUB_CODEX_ORIGIN: https://codex.${PLATFORM_DOMAIN}
+      HUB_RULES_ORIGIN: https://rules.${PLATFORM_DOMAIN}
+      HUB_TABLE_ORIGIN: https://table.${PLATFORM_DOMAIN}
+    entrypoint: ["python", "-c"]
+    command:
+      - |
+        import subprocess, sys
+        subprocess.run(["rpg-hub", "db-upgrade"], check=True)
+        from rpg_hub.api.app import create_app
+        app = create_app()
+        try:
+            if app.state.issuer.jwks()["keys"]:
+                print("Hub signing key already present: no rotation")
+            else:
+                print("Hub first signing key: " + app.state.issuer.rotate())
+        finally:
+            app.state.accounts.close()
+    depends_on:
+      rpg-postgres:
+        condition: service_healthy
+    networks:
+      - db
+
+  rpg-hub:
+    build: *build-hub
+    image: rpgplat-hub:${RPG_IMAGE_TAG:-local}
+    <<: *hardening
+    tmpfs: *tmp
+    volumes:
+      - hub_data:/var/hub
+    environment: *hub-env
+    depends_on:
+      rpg-hub-init:
+        condition: service_completed_successfully
+    networks:
+      - proxy
+      - db
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: ${TRAEFIK_NETWORK:-net-multimedia}
+      traefik.http.routers.rpg-hub.rule: Host(`hub.${PLATFORM_DOMAIN}`)
+      traefik.http.routers.rpg-hub.entrypoints: ${TRAEFIK_HTTPS_ENTRYPOINT:-websecure}
+      traefik.http.routers.rpg-hub.tls: "true"
+      traefik.http.routers.rpg-hub.tls.certresolver: ${TRAEFIK_CERTRESOLVER:-}
+      traefik.http.routers.rpg-hub.service: rpg-hub
+      traefik.http.routers.rpg-hub-http.rule: Host(`hub.${PLATFORM_DOMAIN}`)
+      traefik.http.routers.rpg-hub-http.entrypoints: ${TRAEFIK_HTTP_ENTRYPOINT:-web}
+      traefik.http.routers.rpg-hub-http.middlewares: rpg-hub-https
+      traefik.http.routers.rpg-hub-http.service: rpg-hub
+      traefik.http.middlewares.rpg-hub-https.redirectscheme.scheme: https
+      traefik.http.middlewares.rpg-hub-https.redirectscheme.permanent: "true"
+      traefik.http.services.rpg-hub.loadbalancer.server.port: "8000"
+
+  # ---------------------------------------------------------------- rules (sans base de données)
+  rpg-rules:
+    build:
+      context: ${RPG_CONTEXT_ROOT:-.}/rpg-rules
+    image: rpgplat-rules:${RPG_IMAGE_TAG:-local}
+    <<: *hardening
+    tmpfs: *tmp
+    environment:
+      RULES_ALLOWED_HOSTS: rules.${PLATFORM_DOMAIN},rules.${PLATFORM_DOMAIN}:*
+      RULES_ALLOWED_ORIGINS: https://rules.${PLATFORM_DOMAIN},https://rules.${PLATFORM_DOMAIN}:*
+    depends_on:
+      rpg-hub:
+        condition: service_healthy
+    networks:
+      - proxy
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: ${TRAEFIK_NETWORK:-net-multimedia}
+      traefik.http.routers.rpg-rules.rule: Host(`rules.${PLATFORM_DOMAIN}`)
+      traefik.http.routers.rpg-rules.entrypoints: ${TRAEFIK_HTTPS_ENTRYPOINT:-websecure}
+      traefik.http.routers.rpg-rules.tls: "true"
+      traefik.http.routers.rpg-rules.tls.certresolver: ${TRAEFIK_CERTRESOLVER:-}
+      traefik.http.routers.rpg-rules.service: rpg-rules
+      traefik.http.routers.rpg-rules-http.rule: Host(`rules.${PLATFORM_DOMAIN}`)
+      traefik.http.routers.rpg-rules-http.entrypoints: ${TRAEFIK_HTTP_ENTRYPOINT:-web}
+      traefik.http.routers.rpg-rules-http.middlewares: rpg-rules-https
+      traefik.http.routers.rpg-rules-http.service: rpg-rules
+      traefik.http.middlewares.rpg-rules-https.redirectscheme.scheme: https
+      traefik.http.middlewares.rpg-rules-https.redirectscheme.permanent: "true"
+      traefik.http.services.rpg-rules.loadbalancer.server.port: "8000"
+
+  # ---------------------------------------------------------------- media (volume d'assets /var/media)
+  rpg-media:
+    build:
+      context: ${RPG_CONTEXT_ROOT:-.}/rpg-media
+      args:
+        RPG_UID: ${MEDIA_UID:-10001}
+        RPG_GID: ${MEDIA_GID:-10001}
+    image: rpgplat-media:${RPG_IMAGE_TAG:-local}
+    <<: *hardening
+    tmpfs: *tmp
+    volumes:
+      - media_data:/var/media
+      # Jeton de service hub (rempli à l'intégration) : dossier 700 / fichier 600 appartenant à MEDIA_UID.
+      - type: bind
+        source: ${MEDIA_HUB_TOKEN_DIRECTORY:-./.local/hub-identity/media}
+        target: /run/hub-identity
+        read_only: true
+        bind:
+          create_host_path: false
+    environment:
+      MEDIA_DATA_DIR: /var/media
+      # SQLite sur le volume : l'image media n'embarque pas de pilote PostgreSQL (extra `integration`).
+      MEDIA_DATABASE_URL: sqlite:////var/media/media.sqlite
+      MEDIA_DEVELOPMENT: "false"
+      MEDIA_JWT_ISSUER: https://hub.${PLATFORM_DOMAIN}
+      MEDIA_JWKS_URL: https://hub.${PLATFORM_DOMAIN}/.well-known/jwks.json
+      MEDIA_HUB_ORIGIN: https://hub.${PLATFORM_DOMAIN}
+      MEDIA_HUB_TOKEN_FILE: /run/hub-identity/hub.token
+      MEDIA_ALLOWED_HOSTS: media.${PLATFORM_DOMAIN},media.${PLATFORM_DOMAIN}:*
+      MEDIA_BUDGET_EUR: ${MEDIA_BUDGET_EUR:-0}
+      MEDIA_USD_TO_EUR: ${MEDIA_USD_TO_EUR:-}
+      MEDIA_USER_DAILY_QUOTA: ${MEDIA_USER_DAILY_QUOTA:-100}
+      MEDIA_CAMPAIGN_DAILY_QUOTA: ${MEDIA_CAMPAIGN_DAILY_QUOTA:-500}
+      MEDIA_MAX_ASSET_BYTES: ${MEDIA_MAX_ASSET_BYTES:-20971520}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      MEDIA_OPENAI_IMAGE_MODEL: ${MEDIA_OPENAI_IMAGE_MODEL:-}
+      MEDIA_OPENROUTER_FREE_IMAGE_MODELS: ${MEDIA_OPENROUTER_FREE_IMAGE_MODELS:-}
+      MEDIA_OPENROUTER_FREE_SPEECH_MODELS: ${MEDIA_OPENROUTER_FREE_SPEECH_MODELS:-}
+      MEDIA_OPENROUTER_SPEECH_MODEL: ${MEDIA_OPENROUTER_SPEECH_MODEL:-}
+      MEDIA_OPENROUTER_IMAGE_MODEL: ${MEDIA_OPENROUTER_IMAGE_MODEL:-}
+      MEDIA_GEMINI_IMAGE_MODEL: ${MEDIA_GEMINI_IMAGE_MODEL:-}
+      MEDIA_OPENAI_SPEECH_MODEL: ${MEDIA_OPENAI_SPEECH_MODEL:-tts-1}
+    depends_on:
+      rpg-hub:
+        condition: service_healthy
+    networks:
+      - proxy
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: ${TRAEFIK_NETWORK:-net-multimedia}
+      traefik.http.routers.rpg-media.rule: Host(`media.${PLATFORM_DOMAIN}`)
+      traefik.http.routers.rpg-media.entrypoints: ${TRAEFIK_HTTPS_ENTRYPOINT:-websecure}
+      traefik.http.routers.rpg-media.tls: "true"
+      traefik.http.routers.rpg-media.tls.certresolver: ${TRAEFIK_CERTRESOLVER:-}
+      traefik.http.routers.rpg-media.service: rpg-media
+      traefik.http.routers.rpg-media-http.rule: Host(`media.${PLATFORM_DOMAIN}`)
+      traefik.http.routers.rpg-media-http.entrypoints: ${TRAEFIK_HTTP_ENTRYPOINT:-web}
+      traefik.http.routers.rpg-media-http.middlewares: rpg-media-https
+      traefik.http.routers.rpg-media-http.service: rpg-media
+      traefik.http.middlewares.rpg-media-https.redirectscheme.scheme: https
+      traefik.http.middlewares.rpg-media-https.redirectscheme.permanent: "true"
+      traefik.http.services.rpg-media.loadbalancer.server.port: "8000"
+
+  # ---------------------------------------------------------------- characters (SQLite sur volume)
+  rpg-characters:
+    build:
+      context: ${RPG_CONTEXT_ROOT:-.}/rpg-characters
+      args:
+        CHARACTERS_UID: ${CHARACTERS_UID:-10001}
+        CHARACTERS_GID: ${CHARACTERS_GID:-10001}
+    image: rpgplat-characters:${RPG_IMAGE_TAG:-local}
+    <<: *hardening
+    tmpfs:
+      - /tmp:mode=1777,size=64m
+    volumes:
+      - characters_data:/var/lib/characters
+    environment:
+      CHARACTERS_DATA_DIR: /var/lib/characters
+      CHARACTERS_DEVELOPMENT: "false"
+      CHARACTERS_JWT_ISSUER: https://hub.${PLATFORM_DOMAIN}
+      CHARACTERS_JWKS_URL: https://hub.${PLATFORM_DOMAIN}/.well-known/jwks.json
+      CHARACTERS_RULES_ORIGIN: https://rules.${PLATFORM_DOMAIN}
+      CHARACTERS_RULES_TRANSPORT: ${CHARACTERS_RULES_TRANSPORT:-rest}
+      CHARACTERS_CACHE_TTL: ${CHARACTERS_CACHE_TTL:-300}
+      CHARACTERS_HUB_ORIGIN: https://hub.${PLATFORM_DOMAIN}
+      CHARACTERS_CODEX_ORIGIN: https://codex.${PLATFORM_DOMAIN}
+      CHARACTERS_MEDIA_ORIGIN: https://media.${PLATFORM_DOMAIN}
+      CHARACTERS_UI_ORIGIN: https://characters.${PLATFORM_DOMAIN}
+    depends_on:
+      rpg-hub:
+        condition: service_healthy
+    networks:
+      - proxy
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: ${TRAEFIK_NETWORK:-net-multimedia}
+      traefik.http.routers.rpg-characters.rule: Host(`characters.${PLATFORM_DOMAIN}`)
+      traefik.http.routers.rpg-characters.entrypoints: ${TRAEFIK_HTTPS_ENTRYPOINT:-websecure}
+      traefik.http.routers.rpg-characters.tls: "true"
+      traefik.http.routers.rpg-characters.tls.certresolver: ${TRAEFIK_CERTRESOLVER:-}
+      traefik.http.routers.rpg-characters.service: rpg-characters
+      traefik.http.routers.rpg-characters-http.rule: Host(`characters.${PLATFORM_DOMAIN}`)
+      traefik.http.routers.rpg-characters-http.entrypoints: ${TRAEFIK_HTTP_ENTRYPOINT:-web}
+      traefik.http.routers.rpg-characters-http.middlewares: rpg-characters-https
+      traefik.http.routers.rpg-characters-http.service: rpg-characters
+      traefik.http.middlewares.rpg-characters-https.redirectscheme.scheme: https
+      traefik.http.middlewares.rpg-characters-https.redirectscheme.permanent: "true"
+      traefik.http.services.rpg-characters.loadbalancer.server.port: "8002"
+
+  # ---------------------------------------------------------------- codex (PostgreSQL, extension vector)
+  rpg-codex-migrate:
+    build: &build-codex
+      context: ${RPG_CONTEXT_ROOT:-.}/rpg-codex
+      args:
+        CODEX_UID: ${CODEX_UID:-10001}
+        CODEX_GID: ${CODEX_GID:-10001}
+    image: rpgplat-codex:${RPG_IMAGE_TAG:-local}
+    restart: "no"
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    tmpfs: *tmp
+    volumes:
+      - codex_data:/var/lib/rpg-codex
+    environment: &codex-env
+      CODEX_DATA_DIR: /var/lib/rpg-codex
+      CODEX_DEVELOPMENT: "false"
+      CODEX_DATABASE_URL: postgresql+psycopg://codex:${CODEX_DB_PASSWORD}@rpg-postgres:5432/codex
+      CODEX_UI_ORIGIN: https://codex.${PLATFORM_DOMAIN}
+      CODEX_HUB_ORIGIN: https://hub.${PLATFORM_DOMAIN}
+      CODEX_JWT_ISSUER: https://hub.${PLATFORM_DOMAIN}
+      CODEX_JWKS_URL: https://hub.${PLATFORM_DOMAIN}/.well-known/jwks.json
+      CODEX_ALLOWED_HOSTS: codex.${PLATFORM_DOMAIN},codex.${PLATFORM_DOMAIN}:*
+      CODEX_RULES_ORIGIN: https://rules.${PLATFORM_DOMAIN}
+      CODEX_EMBEDDING_PROVIDER: ${CODEX_EMBEDDING_PROVIDER:-disabled}
+      CODEX_EMBEDDING_MODEL: ${CODEX_EMBEDDING_MODEL:-dev-sha256-v1}
+      CODEX_EMBEDDING_DIMENSIONS: ${CODEX_EMBEDDING_DIMENSIONS:-16}
+      CODEX_EMBEDDING_ORIGIN: ${CODEX_EMBEDDING_ORIGIN:-}
+      CODEX_EMBEDDING_API_KEY: ${CODEX_EMBEDDING_API_KEY:-}
+    command: ["migrate"]
+    depends_on:
+      rpg-postgres:
+        condition: service_healthy
+    networks:
+      - db
+
+  rpg-codex:
+    build: *build-codex
+    image: rpgplat-codex:${RPG_IMAGE_TAG:-local}
+    <<: *hardening
+    tmpfs: *tmp
+    volumes:
+      - codex_data:/var/lib/rpg-codex
+    environment: *codex-env
+    depends_on:
+      rpg-codex-migrate:
+        condition: service_completed_successfully
+      rpg-hub:
+        condition: service_healthy
+    networks:
+      - proxy
+      - db
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: ${TRAEFIK_NETWORK:-net-multimedia}
+      traefik.http.routers.rpg-codex.rule: Host(`codex.${PLATFORM_DOMAIN}`)
+      traefik.http.routers.rpg-codex.entrypoints: ${TRAEFIK_HTTPS_ENTRYPOINT:-websecure}
+      traefik.http.routers.rpg-codex.tls: "true"
+      traefik.http.routers.rpg-codex.tls.certresolver: ${TRAEFIK_CERTRESOLVER:-}
+      traefik.http.routers.rpg-codex.service: rpg-codex
+      traefik.http.routers.rpg-codex-http.rule: Host(`codex.${PLATFORM_DOMAIN}`)
+      traefik.http.routers.rpg-codex-http.entrypoints: ${TRAEFIK_HTTP_ENTRYPOINT:-web}
+      traefik.http.routers.rpg-codex-http.middlewares: rpg-codex-https
+      traefik.http.routers.rpg-codex-http.service: rpg-codex
+      traefik.http.middlewares.rpg-codex-https.redirectscheme.scheme: https
+      traefik.http.middlewares.rpg-codex-https.redirectscheme.permanent: "true"
+      traefik.http.services.rpg-codex.loadbalancer.server.port: "8000"
+
+  # ---------------------------------------------------------------- gm-agents (SQLite sur volume)
+  rpg-gm-agents:
+    build:
+      context: ${RPG_CONTEXT_ROOT:-.}/rpg-gm-agents
+      args:
+        RPG_UID: ${GM_AGENTS_UID:-10001}
+        RPG_GID: ${GM_AGENTS_GID:-10001}
+    image: rpgplat-gm-agents:${RPG_IMAGE_TAG:-local}
+    <<: *hardening
+    tmpfs:
+      - /tmp:mode=1777,size=64m
+    volumes:
+      - gm_agents_data:/var/gm-agents
+    environment:
+      GM_AGENTS_ENV: ${GM_AGENTS_ENV:-production}
+      GM_AGENTS_DATABASE_URL: sqlite:////var/gm-agents/gm-agents.sqlite
+      GM_AGENTS_ALLOWED_HOSTS: gm-agents.${PLATFORM_DOMAIN},gm-agents.${PLATFORM_DOMAIN}:*
+      GM_AGENTS_HUB_URL: https://hub.${PLATFORM_DOMAIN}
+      GM_AGENTS_HUB_SECRET: ${GM_AGENTS_HUB_SECRET:-}
+      GM_AGENTS_ISSUER: https://hub.${PLATFORM_DOMAIN}
+      GM_AGENTS_JWKS_URL: https://hub.${PLATFORM_DOMAIN}/.well-known/jwks.json
+      GM_AGENTS_MEDIA: ${GM_AGENTS_MEDIA:-off}
+      RULES_MCP_URL: https://rules.${PLATFORM_DOMAIN}/mcp
+      CHARACTERS_MCP_URL: https://characters.${PLATFORM_DOMAIN}/mcp
+      CODEX_MCP_URL: https://codex.${PLATFORM_DOMAIN}/mcp
+      MEDIA_MCP_URL: https://media.${PLATFORM_DOMAIN}/mcp
+      TABLE_MCP_URL: https://table.${PLATFORM_DOMAIN}/mcp
+      LLM_PROVIDER: ${LLM_PROVIDER:-openrouter}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      MODEL_ROUTER: ${MODEL_ROUTER:-}
+      MODEL_ARBITER: ${MODEL_ARBITER:-}
+      MODEL_NARRATOR: ${MODEL_NARRATOR:-}
+      MODEL_DIRECTOR: ${MODEL_DIRECTOR:-}
+      MODEL_ARCHITECT: ${MODEL_ARCHITECT:-}
+      LLM_PRICES: ${LLM_PRICES:-}
+      MAX_TOKENS_PER_TURN: ${MAX_TOKENS_PER_TURN:-8000}
+      MAX_TOKENS_PER_SESSION: ${MAX_TOKENS_PER_SESSION:-200000}
+      MAX_COST_EUR_PER_TURN: ${MAX_COST_EUR_PER_TURN:-0.10}
+      MAX_COST_EUR_PER_SESSION: ${MAX_COST_EUR_PER_SESSION:-5.00}
+    depends_on:
+      rpg-hub:
+        condition: service_healthy
+      rpg-rules:
+        condition: service_healthy
+      rpg-characters:
+        condition: service_healthy
+      rpg-codex:
+        condition: service_healthy
+      rpg-media:
+        condition: service_healthy
+    networks:
+      - proxy
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: ${TRAEFIK_NETWORK:-net-multimedia}
+      traefik.http.routers.rpg-gm-agents.rule: Host(`gm-agents.${PLATFORM_DOMAIN}`)
+      traefik.http.routers.rpg-gm-agents.entrypoints: ${TRAEFIK_HTTPS_ENTRYPOINT:-websecure}
+      traefik.http.routers.rpg-gm-agents.tls: "true"
+      traefik.http.routers.rpg-gm-agents.tls.certresolver: ${TRAEFIK_CERTRESOLVER:-}
+      traefik.http.routers.rpg-gm-agents.service: rpg-gm-agents
+      traefik.http.routers.rpg-gm-agents-http.rule: Host(`gm-agents.${PLATFORM_DOMAIN}`)
+      traefik.http.routers.rpg-gm-agents-http.entrypoints: ${TRAEFIK_HTTP_ENTRYPOINT:-web}
+      traefik.http.routers.rpg-gm-agents-http.middlewares: rpg-gm-agents-https
+      traefik.http.routers.rpg-gm-agents-http.service: rpg-gm-agents
+      traefik.http.middlewares.rpg-gm-agents-https.redirectscheme.scheme: https
+      traefik.http.middlewares.rpg-gm-agents-https.redirectscheme.permanent: "true"
+      traefik.http.services.rpg-gm-agents.loadbalancer.server.port: "8000"
+
+  # ---------------------------------------------------------------- table (PostgreSQL)
+  rpg-table:
+    build:
+      context: ${RPG_CONTEXT_ROOT:-.}/rpg-table
+      target: runtime
+      args:
+        TABLE_UID: ${TABLE_UID:-10001}
+        TABLE_GID: ${TABLE_GID:-10001}
+    image: rpgplat-table:${RPG_IMAGE_TAG:-local}
+    <<: *hardening
+    tmpfs:
+      - /tmp:mode=1777,size=64m
+    volumes:
+      - table_data:/var/lib/table
+    environment:
+      TABLE_DATABASE_URL: postgresql+psycopg://table:${TABLE_DB_PASSWORD}@rpg-postgres:5432/table
+      TABLE_DEVELOPMENT: "false"
+      TABLE_ISSUER: https://hub.${PLATFORM_DOMAIN}
+      TABLE_JWKS_URL: https://hub.${PLATFORM_DOMAIN}/.well-known/jwks.json
+      TABLE_HUB_ORIGIN: https://hub.${PLATFORM_DOMAIN}
+      TABLE_GM_AGENTS_ORIGIN: https://gm-agents.${PLATFORM_DOMAIN}
+      TABLE_MEDIA_ORIGIN: https://media.${PLATFORM_DOMAIN}
+      TABLE_CHARACTERS_ORIGIN: https://characters.${PLATFORM_DOMAIN}
+      TABLE_CODEX_ORIGIN: https://codex.${PLATFORM_DOMAIN}
+      TABLE_RULES_ORIGIN: https://rules.${PLATFORM_DOMAIN}
+      TABLE_ALLOWED_HOSTS: table.${PLATFORM_DOMAIN},table.${PLATFORM_DOMAIN}:*
+      TABLE_ALLOWED_ORIGINS: https://table.${PLATFORM_DOMAIN}
+      TABLE_SERVICE_ORIGIN: https://table.${PLATFORM_DOMAIN}
+      TABLE_HUB_SECRET_FILE: ""
+      WEB_CONCURRENCY: "1"
+    depends_on:
+      rpg-postgres:
+        condition: service_healthy
+      rpg-hub:
+        condition: service_healthy
+    networks:
+      - proxy
+      - db
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: ${TRAEFIK_NETWORK:-net-multimedia}
+      traefik.http.routers.rpg-table.rule: Host(`table.${PLATFORM_DOMAIN}`)
+      traefik.http.routers.rpg-table.entrypoints: ${TRAEFIK_HTTPS_ENTRYPOINT:-websecure}
+      traefik.http.routers.rpg-table.tls: "true"
+      traefik.http.routers.rpg-table.tls.certresolver: ${TRAEFIK_CERTRESOLVER:-}
+      traefik.http.routers.rpg-table.service: rpg-table
+      traefik.http.routers.rpg-table-http.rule: Host(`table.${PLATFORM_DOMAIN}`)
+      traefik.http.routers.rpg-table-http.entrypoints: ${TRAEFIK_HTTP_ENTRYPOINT:-web}
+      traefik.http.routers.rpg-table-http.middlewares: rpg-table-https
+      traefik.http.routers.rpg-table-http.service: rpg-table
+      traefik.http.middlewares.rpg-table-https.redirectscheme.scheme: https
+      traefik.http.middlewares.rpg-table-https.redirectscheme.permanent: "true"
+      traefik.http.services.rpg-table.loadbalancer.server.port: "8000"
+
+volumes:
+  postgres_data:
+  hub_data:
+  media_data:
+  characters_data:
+  codex_data:
+  gm_agents_data:
+  table_data:
+
+networks:
+  # Réseau de Traefik. NAS : réseau existant (TRAEFIK_NETWORK, défaut net-multimedia). Local : voir compose.local.yaml.
+  proxy:
+    external: true
+    name: ${TRAEFIK_NETWORK:-net-multimedia}
+  # Réseau interne dédié aux bases : aucune route vers l'extérieur, aucun port publié.
+  db:
+    internal: true

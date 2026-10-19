@@ -1,0 +1,8 @@
+# Certificat local jetable (CA générée par scripts/local-tls.sh). Test local uniquement.
+tls:
+  certificates:
+    - certFile: /etc/traefik/tls/server.pem
+      keyFile: /etc/traefik/tls/server.key
+  options:
+    default:
+      minVersion: VersionTLS12

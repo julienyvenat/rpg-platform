@@ -1,5 +1,9 @@
 /rpg-*/
 .env
+.env.*
+!.env.example
+.build/
+backups/
 .local/
 __pycache__/
 .pytest_cache/
