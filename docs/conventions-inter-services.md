@@ -184,6 +184,17 @@ Un besoin de Julien se note en `human_decision` ; un obstacle technique en
 `blocked`. Seul l'Architecte lit ou modifie l'Objectif global et passe une
 tâche en `done` après revue indépendante PASS et mise à jour de l'Objectif.
 
+## Bibliothèque partagée rpg-kit
+
+Décision du 2026-10-16 : la vérification d'identité n'est plus copiée dans chaque
+service. Le dépôt `rpg-kit` (`../rpg-kit`, pas un service : ni
+API, ni MCP, ni Docker) fournit `rpg_kit.identity`, `jwks`, `secrets` et `hub`.
+Chaque service en embarque la **roue** dans `vendor/`, épinglée par sha256 et
+installée par son chemin exact (procédure : `rpg-kit/README.md`, contrat :
+`identity-v1.md`, « Vendoring de rpg-kit »). Lire un fichier de secret ou de jeton
+passe par `rpg_kit.secrets.read_private_file` (propriétaire, dossier parent, mode
+`0600`, pas de lien symbolique). Les politiques métier restent dans chaque service.
+
 ## Alignement et critères de revue
 
 La spec rules actuelle autorise une réponse bilingue sans `lang` et ses

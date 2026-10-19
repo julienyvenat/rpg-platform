@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Local development issuer: exclusive private files, no production tokens."""
+"""Local development issuer: exclusive private files, no production tokens.
+
+Requires rpg-kit (verification shared library): run it with a Python where rpg-kit is installed,
+e.g. rpg-kit/.venv/bin/python scripts/dev-identity.py ...
+"""
 from __future__ import annotations
 
 import argparse
@@ -15,7 +19,7 @@ import jwt
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from identity_reference import InvalidIdentity, validate_claims, verify_token
+from rpg_kit.identity import InvalidIdentity, validate_claims, verify_token
 
 ISSUER = "urn:rpg:dev:local"
 

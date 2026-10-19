@@ -2,8 +2,10 @@
 
 Contrat de la tâche plateforme 02. Le hub est l'émetteur de production ; les
 services n'émettent pas de jetons utilisateurs. Le script d'émetteur de dev
-permet de développer sans hub. L'implémentation de référence est à **copier**
-dans chaque service : aucun paquet partagé en v1.
+permet de développer sans hub. La vérification d'identité est
+fournie par la **bibliothèque partagée `rpg-kit`** (`../rpg-kit`, décision du
+2026-10-16 : elle remplace la copie de `scripts/identity_reference.py`, retiré).
+Elle est vendue en roue dans chaque service (voir « Vendoring » plus bas).
 
 ## Signature, clés et validation
 
@@ -27,8 +29,9 @@ Si aucune clé connue n'est disponible, refus de l'authentification. Une clé
 déjà en cache reste utilisable seulement jusqu'à l'expiration du cache.
 Les anciennes clés restent publiées pendant 20 min après rotation ; une
 compromission exige leur retrait et invalidation des caches par exploitation.
-Le module de référence vérifie un JWKS déjà obtenu : son téléchargement et
-son cache sont la responsabilité de chaque service.
+`rpg_kit.identity.verify_token` vérifie un JWKS déjà obtenu ; son téléchargement
+et son cache (TTL strict 300 s, un rafraîchissement par 30 s) sont fournis par
+`rpg_kit.jwks` (`JwksCache`, `AsyncJwksCache`).
 
 ## Claims
 
@@ -131,7 +134,8 @@ Ces routes SSO sont à implémenter dans hub et les UI, pas dans l'émetteur dev
 ## Développement sans hub
 
 Installer les dépendances de `requirements-dev.txt` dans un environnement
-dédié. Exécuter depuis la racine :
+dédié **où `rpg-kit` est installé** (le script importe `rpg_kit.identity` ; par
+exemple `rpg-kit/.venv/bin/python`). Exécuter depuis la racine :
 
 ```sh
 python scripts/dev-identity.py init
@@ -150,22 +154,36 @@ Les fichiers ne sont jamais écrasés : utiliser une nouvelle destination.
 ou lu depuis le fichier configuré ; ne jamais servir le dossier de clé.
 L'issuer dev est `urn:rpg:dev:local`. L'activer exige **deux** réglages
 explicites : mode développement et issuer dev configuré. En production,
-le module de référence refuse cet issuer même si mal configuré. Un issuer
+`rpg_kit.identity` refuse cet issuer même si mal configuré. Un issuer
 dev ne s'expose pas sur le NAS. Ce script autorise l'opérateur local à créer
 des identités et rôles de test ; il ne gère ni comptes ni appartenance réelle.
 
 ## Adoption et validation
 
-Référence : `scripts/identity_reference.py`. Copier et tester dans chaque
-service, en ajoutant l'intégration JWKS, middleware, scopes par route et
-contrôles de visibilité spécifiques ; `permits` est un exemple pour les
-fiches, pas une politique universelle de codex. Vérifier les scopes séparément
-avant son appel. Seuls les claims produits par `verify_token` sont acceptés.
+Référence : `rpg-kit` (`rpg_kit.identity`, `rpg_kit.jwks`, `rpg_kit.secrets`,
+`rpg_kit.hub` ; API et garanties dans `rpg-kit/README.md`). Chaque service
+l'utilise sans la copier et y ajoute middleware, scopes par route, contrôles de
+visibilité et politique d'accès (`permits` reste propre à chaque service, par
+exemple `rpg-table/rpg_table/security.py`). Seuls les claims produits par
+`verify_token` sont acceptés.
 
-Les tests plateforme couvrent signature, mauvais issuer/audience/algorithme,
+### Vendoring de rpg-kit
+
+Les dépôts sont privés et `git` est absent des images de build : la roue
+`rpg_kit-<version>-py3-none-any.whl` est copiée dans `<service>/vendor/` par
+`rpg-kit/scripts/vendor.sh <service>`, épinglée par sha256 dans le Dockerfile,
+la CI et un test d'origine du service (`tests/test_rpg_kit_origin.py`), et
+installée par son chemin exact, sans index. `rpg-kit` n'est jamais une
+dépendance résolvable du service (le nom n'est pas réservé sur PyPI).
+Procédure complète, version et politique : `rpg-kit/README.md`
+(« Distribution : roue vendue »). Toute modification de rpg-kit à diffuser
+passe par un changement de version puis un vendoring groupé des services.
+
+Les tests de rpg-kit couvrent signature, mauvais issuer/audience/algorithme,
 expiration, claims manquants ou mal typés, durée maximale, clé inconnue,
-rejet dev en prod, distinction machine/utilisateur, droits et permissions
-des fichiers du script. Les suites des services doivent en plus démontrer
+rejet dev en prod et distinction machine/utilisateur ; les tests plateforme
+(`tests/test_identity.py`) couvrent les droits et permissions des fichiers du
+script d'émetteur dev. Les suites des services doivent en plus démontrer
 absence de fuite de campagne, révocation d'appartenance lors des écritures,
 autorisation par façade et flux SSO/CSRF. Une revue sécurité indépendante est
 requise avant PASS. La bascule vers le hub remplacera explicitement les
