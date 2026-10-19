@@ -13,3 +13,7 @@ CLAUDE.md
 AGENTS.md
 .aideignore
 .claudeignore
+/compose.override.yaml
+*.age.key
+age-identity*
+key.txt

@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Sauvegarde de la plateforme : pg_dump (format custom) de chaque base + archive tar de chaque volume de données.
-#   scripts/platform.sh [-p projet] backup [dossier-destination]      (défaut : ./backups/<horodatage>)
+# Sauvegarde CHIFFRÉE de la plateforme : pg_dump (format custom) de chaque base + archive tar de chaque volume de données,
+# chiffrés à la volée avec age (clé publique) : AUCUN fichier en clair n'est jamais écrit sur le disque.
+#   scripts/platform.sh [-p projet] backup [dossier-destination]      (défaut : ./backups/<projet>-<horodatage>)
+# Destinataire(s) : BACKUP_AGE_RECIPIENT (age1...) dans l'environnement ou .env, ou BACKUP_AGE_RECIPIENTS_FILE (un par ligne).
+# Sans destinataire valide, le script REFUSE de sauvegarder (hub_data contient les clés privées JWT et la clé de chiffrement des
+# secrets du hub : jamais en clair). La clé privée (identité) ne doit pas se trouver sur le NAS, ni dans le dépôt, ni dans backups/.
 # La pile peut tourner pendant la sauvegarde (pg_dump est cohérent par base ; les volumes sont lus en lecture seule).
-# ATTENTION : hub_data contient les clés privées de signature JWT et le chiffrement des secrets du hub : le dossier produit
-# est secret (mode 700/600). Le copier hors NAS uniquement chiffré (age, gpg, restic...).
 # Cohérence des volumes SQLite (media, characters, gm-agents, table) : pour une copie strictement cohérente, arrêter les
 # services applicatifs avant (scripts/platform.sh down ; le volume postgres n'est pas concerné car sauvegardé via pg_dump).
 set -euo pipefail
@@ -13,36 +15,72 @@ PROJECT="${RPG_PROJECT:-rpgplat}"
 if ! docker info >/dev/null 2>&1 && [ -z "${RPG_SG:-}" ]; then
   export RPG_SG=1; exec sg docker -c "$(printf '%q ' "$0" "$@")"
 fi
+die() { echo "erreur : $*" >&2; exit 1; }
+env_value() { sed -n "s/^$1=//p" "$ROOT/.env" 2>/dev/null | tail -1; }
+
+AGE="${AGE_BIN:-$(command -v age || true)}"
+[ -z "$AGE" ] && [ -x "$HOME/go/bin/age" ] && AGE="$HOME/go/bin/age"
+[ -n "$AGE" ] && [ -x "$AGE" ] || die "age introuvable (apt install age, ou go install filippo.io/age/cmd/age@latest ; voir docs/deployment.md)"
+
+# --- Destinataires age (clés publiques uniquement) -> tableau d'options -r
+RECIP_RE='^age1[a-z0-9]{50,}$'
+RECIPS=()
+rec="${BACKUP_AGE_RECIPIENT:-$(env_value BACKUP_AGE_RECIPIENT)}"
+[ -n "$rec" ] && RECIPS+=("$rec")
+rf="${BACKUP_AGE_RECIPIENTS_FILE:-$(env_value BACKUP_AGE_RECIPIENTS_FILE)}"
+if [ -n "$rf" ]; then
+  [ -f "$rf" ] || die "BACKUP_AGE_RECIPIENTS_FILE introuvable : $rf"
+  grep -q 'AGE-SECRET-KEY' "$rf" && die "$rf contient une clé PRIVÉE : n'y mettre que des clés publiques (age1...)"
+  while IFS= read -r line; do
+    line="${line%%#*}"; line="${line//[[:space:]]/}"
+    [ -n "$line" ] && RECIPS+=("$line")
+  done < "$rf"
+fi
+[ "${#RECIPS[@]}" -gt 0 ] || die "aucun destinataire age : définir BACKUP_AGE_RECIPIENT (age1...) ou BACKUP_AGE_RECIPIENTS_FILE. Sauvegarde en clair refusée."
+AGE_ARGS=()
+for r in "${RECIPS[@]}"; do
+  [[ "$r" =~ $RECIP_RE ]] || die "destinataire age invalide (attendu une clé publique age1...)"
+  AGE_ARGS+=(-r "$r")
+done
+
 umask 077
 STAMP="$(date +%Y%m%dT%H%M%S)"
 DEST="${1:-$ROOT/backups/$PROJECT-$STAMP}"
-[ ! -e "$DEST" ] || { echo "erreur : $DEST existe déjà" >&2; exit 1; }
+[ ! -e "$DEST" ] || die "$DEST existe déjà"
 mkdir -p "$DEST/db" "$DEST/volumes"; chmod 700 "$DEST"
+trap 'rc=$?; [ $rc -eq 0 ] || { echo "échec : sauvegarde partielle supprimée ($DEST)" >&2; rm -rf "$DEST"; }' EXIT
 
 PG="$(docker ps -q --filter "label=com.docker.compose.project=$PROJECT" --filter "label=com.docker.compose.service=rpg-postgres" --filter status=running | head -1)"
-[ -n "$PG" ] || { echo "erreur : rpg-postgres n'est pas démarré (projet $PROJECT)" >&2; exit 1; }
+[ -n "$PG" ] || die "rpg-postgres n'est pas démarré (projet $PROJECT)"
 IMAGE="$(docker inspect -f '{{.Config.Image}}' "$PG")"   # image déjà présente : sert aussi à lire les volumes (aucun pull)
 
 DBS="hub table codex media characters gm_agents"
 for db in $DBS; do
-  # Mot de passe admin lu DANS le conteneur : jamais sur une ligne de commande ni dans l'environnement de l'hôte.
-  docker exec "$PG" bash -c "PGPASSWORD=\"\$POSTGRES_PASSWORD\" pg_dump -h 127.0.0.1 -U rpg_admin -Fc '$db'" > "$DEST/db/$db.dump"
-  chmod 600 "$DEST/db/$db.dump"
-  [ -s "$DEST/db/$db.dump" ] || { echo "erreur : dump vide pour $db" >&2; exit 1; }
-  echo "base $db : $(stat -c %s "$DEST/db/$db.dump") octets"
+  # Mot de passe admin lu DANS le conteneur ; nom de base passé en argument positionnel (jamais interpolé dans le script).
+  # Flux : pg_dump -> age -> fichier. pipefail : un pg_dump en échec fait échouer la sauvegarde.
+  docker exec "$PG" sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" exec pg_dump -h 127.0.0.1 -U rpg_admin -Fc "$1"' sh "$db" \
+    | "$AGE" "${AGE_ARGS[@]}" -o "$DEST/db/$db.dump.age"
+  chmod 600 "$DEST/db/$db.dump.age"
+  [ -s "$DEST/db/$db.dump.age" ] || die "sauvegarde vide pour $db"
+  echo "base $db : $(stat -c %s "$DEST/db/$db.dump.age") octets (chiffré)"
 done
 
 for vol in hub_data media_data characters_data codex_data gm_agents_data table_data; do
   full="${PROJECT}_${vol}"
   docker volume inspect "$full" >/dev/null 2>&1 || { echo "volume $full absent : ignoré"; continue; }
-  # Lecture seule, sans réseau, archive écrite par l'hôte (propriétaire = vous).
-  docker run --rm --network none --entrypoint tar -v "$full":/v:ro "$IMAGE" -C /v --numeric-owner -cf - . > "$DEST/volumes/$vol.tar"
-  chmod 600 "$DEST/volumes/$vol.tar"
-  echo "volume $vol : $(stat -c %s "$DEST/volumes/$vol.tar") octets"
+  # Lecture seule, sans réseau, sans capacité sauf contournement des droits de lecture ; flux tar -> age -> fichier.
+  docker run --rm --network none --read-only --cap-drop ALL --cap-add DAC_READ_SEARCH --cap-add DAC_OVERRIDE \
+    --security-opt no-new-privileges --entrypoint tar -v "$full":/v:ro "$IMAGE" -C /v --numeric-owner -cf - . \
+    | "$AGE" "${AGE_ARGS[@]}" -o "$DEST/volumes/$vol.tar.age"
+  chmod 600 "$DEST/volumes/$vol.tar.age"
+  echo "volume $vol : $(stat -c %s "$DEST/volumes/$vol.tar.age") octets (chiffré)"
 done
 # (postgres_data n'est volontairement pas archivé : les dumps font foi ; copier un répertoire de données à chaud n'est pas fiable.)
 
+# Garde-fou : aucun fichier en clair ne doit exister dans la sauvegarde.
+if find "$DEST" -type f ! -name '*.age' | grep -q .; then die "fichier non chiffré détecté dans $DEST"; fi
+
 ( cd "$DEST" && find db volumes -type f | sort | xargs sha256sum > SHA256SUMS )
-{ echo "projet=$PROJECT"; echo "date=$STAMP"; echo "image_postgres=$IMAGE"; } > "$DEST/MANIFEST"
+{ echo "projet=$PROJECT"; echo "date=$STAMP"; echo "image_postgres=$IMAGE"; echo "chiffrement=age"; } > "$DEST/MANIFEST"
 chmod 600 "$DEST/SHA256SUMS" "$DEST/MANIFEST"
-echo "Sauvegarde : $DEST ($(du -sh "$DEST" | cut -f1)) - contient les clés privées du hub : à protéger."
+echo "Sauvegarde chiffrée : $DEST ($(du -sh "$DEST" | cut -f1)). Seule l'identité age privée (hors NAS) permet de la lire."

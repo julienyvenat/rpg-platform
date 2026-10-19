@@ -34,6 +34,8 @@ env_value() { sed -n "s/^$1=//p" .env 2>/dev/null | tail -1; }
 compose() {
   local files=(-f compose.yaml)
   [ "$LOCAL" = 1 ] && files+=(-f compose.local.yaml)
+  # Surcharge opérateur facultative (hors git) : secrets montés, etc. (docs/deployment.md)
+  [ -f compose.override.yaml ] && files+=(-f compose.override.yaml)
   RPG_CONTEXT_ROOT="$ROOT/.build" COMPOSE_PROJECT_NAME="$PROJECT" docker_run compose -p "$PROJECT" "${files[@]}" "$@"
 }
 
@@ -94,7 +96,7 @@ case "$CMD" in
   down) compose down "$@" ;;
   ps) compose ps "$@" ;;
   logs) compose logs "$@" ;;
-  config) compose config "$@" ;;
+  config) echo "attention : la sortie de 'config' contient les mots de passe et clés de .env en clair : ne jamais la coller/partager (issue, chat, logs)" >&2; compose config "$@" ;;
   smoke) RPG_PROJECT="$PROJECT" RPG_LOCAL="$LOCAL" exec "$ROOT/scripts/smoke-test.sh" "$@" ;;
   backup) RPG_PROJECT="$PROJECT" exec "$ROOT/scripts/backup.sh" "$@" ;;
   restore) RPG_PROJECT="$PROJECT" exec "$ROOT/scripts/restore.sh" "$@" ;;

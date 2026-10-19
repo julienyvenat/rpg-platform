@@ -3,7 +3,8 @@
 #   scripts/platform.sh [--local] [-p projet] smoke
 # Vérifie : conteneurs sains, routage Traefik + /healthz de chaque service, JWKS du hub (publique, RS256, sans partie privée),
 # refus des appels sans jeton / avec faux jeton, utilisateurs non root, PostgreSQL non exposé et injoignable depuis
-# l'extérieur, isolation une-base-par-rôle, (local) joignabilité du JWKS hub en HTTPS depuis un service.
+# l'extérieur, isolation une-base-par-rôle, (local) joignabilité du JWKS hub en HTTPS depuis un service, réseau dédié (aucun
+# service sur net-multimedia), en-têtes de sécurité, (local) limitation de débit du login hub.
 # Sortie : une ligne PASS/FAIL par contrôle ; code de sortie 1 si au moins un FAIL.
 set -uo pipefail
 
@@ -43,6 +44,12 @@ body() {
   local opts=()
   [ "$LOCAL" = 1 ] && opts=(--cacert "$ROOT/.local/tls/ca.pem" --resolve "$s.$DOMAIN:$PORT:127.0.0.1")
   "${CURL[@]}" "${opts[@]}" "$(base "$s")$p"
+}
+
+hdrs() {  # hdrs <service> <chemin> -> en-têtes de réponse (minuscules)
+  local s="$1" p="$2" opts=()
+  [ "$LOCAL" = 1 ] && opts=(--cacert "$ROOT/.local/tls/ca.pem" --resolve "$s.$DOMAIN:$PORT:127.0.0.1")
+  "${CURL[@]}" "${opts[@]}" -D - -o /dev/null "$(base "$s")$p" | tr -d '\r' | tr 'A-Z' 'a-z'
 }
 
 cid() { docker_run ps -aq --filter "label=com.docker.compose.project=$PROJECT" --filter "label=com.docker.compose.service=$1" | head -1; }
@@ -166,6 +173,39 @@ import urllib.request, json, sys
 d = json.load(urllib.request.urlopen('https://hub.$DOMAIN/.well-known/jwks.json', timeout=5))
 sys.exit(0 if d['keys'] else 1)"; then pass "rpg-$s récupère le JWKS du hub en HTTPS"; else fail "rpg-$s ne récupère pas le JWKS du hub"; fi
   done
+fi
+
+echo "== 9. Réseau dédié : aucun service sur net-multimedia (ni sur un autre réseau que proxy dédié + db)"
+PROXY_NET="${TRAEFIK_NETWORK:-$(env_value TRAEFIK_NETWORK)}"
+[ -n "$PROXY_NET" ] && [ "$PROXY_NET" != net-multimedia ] && pass "TRAEFIK_NETWORK = $PROXY_NET (dédié, pas net-multimedia)" || fail "TRAEFIK_NETWORK = ${PROXY_NET:-vide} (doit être un réseau dédié, pas net-multimedia)"
+for s in $APPS; do
+  nets="$(docker_run inspect -f '{{range $n, $v := .NetworkSettings.Networks}}{{$n}} {{end}}' "$(cid "rpg-$s")")"
+  bad=""
+  for n in $nets; do [ "$n" = "$PROXY_NET" ] || [ "$n" = "${PROJECT}_db" ] || bad="$bad $n"; done
+  if [ -z "$bad" ] && [[ " $nets " != *" net-multimedia "* ]]; then pass "rpg-$s : réseaux = $nets"; else fail "rpg-$s : réseau(x) non autorisé(s) :$bad (réseaux : $nets)"; fi
+done
+
+echo "== 10. En-têtes de sécurité (middleware Traefik) sur chaque service"
+for s in $APPS; do
+  h="$(hdrs "$s" /healthz)"
+  miss=""
+  printf '%s\n' "$h" | grep -q '^strict-transport-security: max-age=[1-9][0-9]*' || miss="$miss HSTS"
+  printf '%s\n' "$h" | grep -q '^x-content-type-options: nosniff' || miss="$miss nosniff"
+  printf '%s\n' "$h" | grep -q '^x-frame-options: deny' || miss="$miss frame-deny"
+  printf '%s\n' "$h" | grep -q '^referrer-policy: ' || miss="$miss referrer-policy"
+  [ -z "$miss" ] && pass "$s : HSTS, nosniff, X-Frame-Options DENY, Referrer-Policy" || fail "$s : en-têtes manquants :$miss"
+done
+
+if [ "$LOCAL" = 1 ]; then
+  echo "== 11. Limitation de débit des routes de connexion du hub (local uniquement : consomme le quota de la minute)"
+  n429=0
+  for i in $(seq 1 30); do
+    c="$(http hub POST /api/v1/auth/login -H 'Content-Type: application/json' -d '{}')"
+    [ "$c" = 429 ] && n429=$((n429 + 1))
+  done
+  [ "$n429" -ge 1 ] && pass "POST /api/v1/auth/login : 429 après rafale ($n429 refus sur 30)" || fail "aucun 429 sur 30 POST /api/v1/auth/login"
+  c="$(http hub GET /healthz)"
+  [ "$c" = 200 ] && pass "/healthz du hub non limité ($c)" || fail "/healthz du hub : $c"
 fi
 
 echo
