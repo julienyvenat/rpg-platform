@@ -63,8 +63,14 @@ prod). Un réseau `<TRAEFIK_NETWORK>` propre au projet est créé : aucun conten
 L'init crée migrations et première clé de signature, mais **pas de compte** : volontairement interactif, rien en clair.
 
 1. Créer l'administrateur : `docker exec -it <projet>-rpg-hub-1 rpg-hub bootstrap-admin` (terminal interactif requis).
-2. Enregistrer les clients de service (gm-agents, table, media) auprès du hub et placer leurs secrets/jetons selon
-   `docs/identity-v1.md` ; le jeton de media va dans `MEDIA_HUB_TOKEN_DIRECTORY/hub.token` (fichier vide créé par
+2. Enregistrer les clients de service (gm-agents, table, media, codex, characters) auprès du hub avec
+   `rpg-hub register-service-client <service> --global-membership --all-campaigns --grants <leurs grants> --secret-file …`
+   (commandes et grants exacts : `rpg-hub/docs/identity.md`, section « Clients machine »). **`--all-campaigns` est
+   indispensable** : sans lui, tout contrôle d'appartenance portant un `campaign_ref` est refusé (403) et codex, media,
+   characters, gm-agents et table tombent en 503 ; ne pas le remplacer par `--campaigns campaign/<slug>`, qui exigerait de
+   renouveler tous les secrets à chaque nouvelle campagne. Pour modifier un client existant sans toucher à son secret,
+   rejouer la commande sans `--secret-file` ni `--rotate` (seul `--rotate` renouvelle le secret). Placer ensuite les
+   secrets/jetons selon `docs/identity-v1.md` ; le jeton de media va dans `MEDIA_HUB_TOKEN_DIRECTORY/hub.token` (fichier vide créé par
    `prepare` : les générations media restent refusées tant qu'il est vide).
 3. **table** : `TABLE_HUB_SECRET_FILE` vaut `""` dans `compose.yaml` ; tant qu'il n'est pas renseigné, table ne peut **pas**
    s'authentifier auprès du hub (ses routes privées REST/MCP/WS restent refusées). Après avoir enregistré le client machine
