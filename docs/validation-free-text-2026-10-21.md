@@ -129,6 +129,11 @@ et les validations d’effets restent inchangés ; aucune relance automatique no
 Suite530PASS/9SKIP, revue indépendante118tests ciblésPASS ;
 [rapport de revue](../rpg-gm-agents/docs/review-21.md).
 La recette221305 n’est pas requalifiée après cette correction.
+Le correctif711e9d6 est construit et exécuté sur `rpgplat-test` seul :
+quatre empreintes de modules concordent avec le commit, état healthy et
+smokeHTTPS tous contrôlesPASS après recréation de GM uniquement.
+Preuves `e2e/results/accounting-20261021-223352/runtime.json` et `smoke.log`,
+sans nouvel appelLLM. Les autres services n’ont pas été recréés lors de ce contrôle.
 
 ## Résilience et vérifications techniques
 
