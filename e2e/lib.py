@@ -56,6 +56,7 @@ class Hub:
             # Retry the same idempotent request until normal renewal, never rewrite grants.
             creation = svc == 'characters' and method == 'POST' and path == '/api/v1/characters'
             binding = svc == 'table' and method == 'POST' and path.endswith('/agent-session')
-            if result.status_code != 503 or not (creation or binding) or time.monotonic() >= deadline:
+            transient = result.status_code == 503 or binding and result.status_code == 404
+            if not transient or not (creation or binding) or time.monotonic() >= deadline:
                 return result
             time.sleep(5)

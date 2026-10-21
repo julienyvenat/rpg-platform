@@ -66,7 +66,11 @@ def main():
     rec.data["ws_event_types"] = dict(types)
     rolls = [e for e in allev if "roll" in e["type"]]
     rec.check("combat: au moins un jet de des (evenement roll.*) diffuse a la table", len(rolls) >= 1, dict(types))
-    rec.check("combat suivi cote table: evenement combat.* ou token.* diffuse", any(e["type"].startswith("combat") for e in allev), dict(types))
+    combat_updates = [e for e in allev if e['type']=='state.updated' and e.get('payload',{}).get('state',{}).get('combat')]
+    rec.check('combat suivi cote table: state.updated contient le combat autoritaire',bool(combat_updates),dict(types))
+    rec.data['combat_updates'] = [{'event_id':e.get('event_id'),'seq':e.get('seq'),
+        'round':e['payload']['state']['combat'].get('round'),
+        'order':e['payload']['state']['combat'].get('order')} for e in combat_updates]
     snap = mj.api("table", "GET", base + "/state").json(); rec.data["table_state_after"] = {k: snap.get(k) for k in ("phase", "combat", "tokens", "version")}
     # etat de la fiche apres combat
     ch = jo.api("characters", "GET", f"/api/v1/characters/{W['char']}").json()
