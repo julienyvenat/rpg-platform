@@ -7,7 +7,7 @@
 # secrets du hub : jamais en clair). La clé privée (identité) ne doit pas se trouver sur le NAS, ni dans le dépôt, ni dans backups/.
 # La pile peut tourner pendant la sauvegarde (pg_dump est cohérent par base ; les volumes sont lus en lecture seule).
 # Cohérence des volumes SQLite (media, characters, gm-agents, table) : pour une copie strictement cohérente, arrêter les
-# services applicatifs avant (scripts/platform.sh down ; le volume postgres n'est pas concerné car sauvegardé via pg_dump).
+# services applicatifs avant, en conservant Postgres démarré pour pg_dump (ne pas utiliser down).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -16,7 +16,7 @@ if ! docker info >/dev/null 2>&1 && [ -z "${RPG_SG:-}" ]; then
   export RPG_SG=1; exec sg docker -c "$(printf '%q ' "$0" "$@")"
 fi
 die() { echo "erreur : $*" >&2; exit 1; }
-env_value() { sed -n "s/^$1=//p" "$ROOT/.env" 2>/dev/null | tail -1; }
+env_value() { python3 "$ROOT/scripts/env-value.py" "$1"; }
 
 AGE="${AGE_BIN:-$(command -v age || true)}"
 [ -z "$AGE" ] && [ -x "$HOME/go/bin/age" ] && AGE="$HOME/go/bin/age"
