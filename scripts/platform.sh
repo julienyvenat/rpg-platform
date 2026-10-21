@@ -75,6 +75,24 @@ cmd_export_contexts() {
   done
 }
 
+# Dossier du secret hub d'un service (monté en lecture seule sur /run/hub-identity, fichier hub.secret placé PAR L'OPÉRATEUR).
+# Crée le dossier s'il manque (700) ; n'écrase, ne déplace et ne chmod rien d'existant, ne crée jamais hub.secret.
+# prepare_secret_dir <service> <PREFIXE_VARIABLES>   ex. table TABLE (TABLE_HUB_SECRET_DIRECTORY, TABLE_UID)
+prepare_secret_dir() {
+  local svc="$1" prefix="$2" dir uid
+  dir="$(env_value "${prefix}_HUB_SECRET_DIRECTORY")"; dir="${dir:-./.local/hub-identity/$svc}"
+  uid="$(env_value "${prefix}_UID")"; uid="${uid:-10001}"
+  if [ ! -d "$dir" ]; then
+    (umask 077; mkdir -p "$dir"); chmod 700 "$dir"
+    echo "dossier de secret hub $svc créé ($dir, 700)"
+  fi
+  if [ "$(stat -c %u "$dir")" != "$uid" ]; then
+    echo "attention : $dir appartient à l'UID $(stat -c %u "$dir"), pas à ${prefix}_UID ($uid) : $svc ne pourra pas lire son secret ; à corriger : sudo chown $uid:$(env_value "${prefix}_GID" | grep . || echo "$uid") $dir" >&2
+  fi
+  [ "$(stat -c %a "$dir")" = 700 ] || echo "attention : $dir n'est pas en mode 700 ($(stat -c %a "$dir"))" >&2
+  [ -f "$dir/hub.secret" ] || echo "note : $dir/hub.secret absent : $svc n'obtiendra aucun jeton de service tant que le client machine n'est pas enregistré et son secret placé (docs/deployment.md)" >&2
+}
+
 cmd_prepare() {
   [ -f .env ] || die ".env absent : lancer scripts/platform.sh env-init"
   local dir token
@@ -84,6 +102,9 @@ cmd_prepare() {
   mkdir -p "$dir"; chmod 700 "$dir"
   token="$dir/hub.token"
   [ -e "$token" ] || { : > "$token"; chmod 600 "$token"; echo "jeton media vide créé ($token) : les générations restent refusées tant que le hub n'en émet pas un"; }
+  prepare_secret_dir table TABLE
+  prepare_secret_dir codex CODEX
+  prepare_secret_dir characters CHARACTERS
   if [ "$LOCAL" = 1 ]; then "$ROOT/scripts/local-tls.sh" "$(env_value PLATFORM_DOMAIN)"; fi
   cmd_export_contexts
 }

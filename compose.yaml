@@ -215,6 +215,9 @@ services:
       MEDIA_JWKS_URL: https://hub.${PLATFORM_DOMAIN}/.well-known/jwks.json
       MEDIA_HUB_ORIGIN: https://hub.${PLATFORM_DOMAIN}
       MEDIA_HUB_TOKEN_FILE: /run/hub-identity/hub.token
+      # Secret du client machine `media` (recommandé : media obtient et renouvelle ses jetons lui-même) : fichier `hub.secret`
+      # DANS le même dossier que hub.token (MEDIA_HUB_TOKEN_DIRECTORY), mode 600, propriétaire MEDIA_UID. Absent = aucun jeton émis.
+      MEDIA_HUB_SECRET_FILE: /run/hub-identity/hub.secret
       MEDIA_ALLOWED_HOSTS: media.${PLATFORM_DOMAIN},media.${PLATFORM_DOMAIN}:*
       MEDIA_BUDGET_EUR: ${MEDIA_BUDGET_EUR:-0}
       MEDIA_USD_TO_EUR: ${MEDIA_USD_TO_EUR:-}
@@ -270,7 +273,17 @@ services:
       - /tmp:mode=1777,size=64m
     volumes:
       - characters_data:/var/lib/characters
+      # Secret du client machine `characters` : dossier 700 / fichier hub.secret 600 appartenant à CHARACTERS_UID.
+      - type: bind
+        source: ${CHARACTERS_HUB_SECRET_DIRECTORY:-./.local/hub-identity/characters}
+        target: /run/hub-identity
+        read_only: true
+        bind:
+          create_host_path: false
     environment:
+      CHARACTERS_HUB_SECRET_FILE: /run/hub-identity/hub.secret
+      # Anti DNS-rebinding du MCP : sans cette liste, POST /mcp répond 421 pour characters.<domaine>.
+      CHARACTERS_ALLOWED_HOSTS: characters.${PLATFORM_DOMAIN},characters.${PLATFORM_DOMAIN}:*
       CHARACTERS_DATA_DIR: /var/lib/characters
       CHARACTERS_DEVELOPMENT: "false"
       CHARACTERS_JWT_ISSUER: https://hub.${PLATFORM_DOMAIN}
@@ -353,7 +366,16 @@ services:
     tmpfs: *tmp
     volumes:
       - codex_data:/var/lib/rpg-codex
-    environment: *codex-env
+      # Secret du client machine `codex` : dossier 700 / fichier hub.secret 600 appartenant à CODEX_UID.
+      - type: bind
+        source: ${CODEX_HUB_SECRET_DIRECTORY:-./.local/hub-identity/codex}
+        target: /run/hub-identity
+        read_only: true
+        bind:
+          create_host_path: false
+    environment:
+      <<: *codex-env
+      CODEX_HUB_SECRET_FILE: /run/hub-identity/hub.secret
     depends_on:
       rpg-codex-migrate:
         condition: service_completed_successfully
@@ -411,6 +433,8 @@ services:
       CODEX_MCP_URL: https://codex.${PLATFORM_DOMAIN}/mcp
       MEDIA_MCP_URL: https://media.${PLATFORM_DOMAIN}/mcp
       TABLE_MCP_URL: https://table.${PLATFORM_DOMAIN}/mcp
+      # Vue joueur du codex : n'activer (valeur exacte `projection`) qu'APRÈS déploiement du codex patché ; vide = fermé.
+      GM_AGENTS_CODEX_PLAYER_VIEW: ${GM_AGENTS_CODEX_PLAYER_VIEW:-}
       LLM_PROVIDER: ${LLM_PROVIDER:-openrouter}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
@@ -474,6 +498,13 @@ services:
       - /tmp:mode=1777,size=64m
     volumes:
       - table_data:/var/lib/table
+      # Secret du client machine `table` : dossier 700 / fichier hub.secret 600 appartenant à TABLE_UID.
+      - type: bind
+        source: ${TABLE_HUB_SECRET_DIRECTORY:-./.local/hub-identity/table}
+        target: /run/hub-identity
+        read_only: true
+        bind:
+          create_host_path: false
     environment:
       TABLE_DATABASE_URL: postgresql+psycopg://table:${TABLE_DB_PASSWORD}@rpg-postgres:5432/table
       TABLE_DEVELOPMENT: "false"
@@ -488,7 +519,7 @@ services:
       TABLE_ALLOWED_HOSTS: table.${PLATFORM_DOMAIN},table.${PLATFORM_DOMAIN}:*
       TABLE_ALLOWED_ORIGINS: https://table.${PLATFORM_DOMAIN}
       TABLE_SERVICE_ORIGIN: https://table.${PLATFORM_DOMAIN}
-      TABLE_HUB_SECRET_FILE: ""
+      TABLE_HUB_SECRET_FILE: /run/hub-identity/hub.secret
       WEB_CONCURRENCY: "1"
     depends_on:
       rpg-postgres:
