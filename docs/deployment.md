@@ -214,9 +214,10 @@ Grants par service (exacts) :
 | codex | `rpg-hub`: hub:membership |
 | characters | `rpg-hub`: hub:membership, hub:read ; `rpg-codex`: codex:read ; `rpg-media`: media:read, media:generate |
 
-Pour characters, la liste vient du rapport de `rpg-characters` (commit `445a14b`) ; `rpg-hub/docs/identity.md` n'y mentionne encore
-que les grants du hub : celle ci-dessus est la bonne (sans `rpg-codex`/`rpg-media`, characters n'obtient pas de jeton vers
-codex et media). Un scope demandé hors grants donne 403.
+Pour characters, la liste vient du rapport de `rpg-characters` (commit `445a14b`) et `rpg-hub/docs/identity.md` est aligné dessus :
+sans `rpg-codex`/`rpg-media`, characters n'obtient pas de jeton vers codex et media. Un scope demandé hors grants donne 403.
+**Attention : `media:generate` donne à characters la capacité de dépenser** (génération d'images facturée) dès que le budget media est
+> 0 (`MEDIA_BUDGET_EUR`) ; à 0 (défaut) aucune dépense n'est possible.
 
 ### 5. Récupérer les secrets (création) et les placer
 
