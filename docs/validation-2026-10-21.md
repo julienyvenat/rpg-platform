@@ -67,3 +67,7 @@ La tâche plateforme05 et gm14 restent `doing` : décision du modèle, mesure qu
 ## Validation du code
 
 Revues indépendantes PASS : hub D1 (49 tests et vrais consommateurs), characters D9/D6 (15 tests et contrôles de droits), gm D3–D6 (81 puis 60 tests), table D8/D12 (30 tests et TypeScript), hub D10 (CLI/proxy). Suite GM hors services réels : 463 PASS, 9 skips explicitement déclarés ; les tests ciblés postérieurs couvrent les derniers correctifs. Ces nombres appartiennent à des exécutions distinctes et ne sont pas additionnés en un total artificiel.
+
+## Banc qualitatif complémentaire
+
+[Diagnostic live borné](../rpg-gm-agents/docs/bench-live-validation-2026-10-21.md) :23/80 essais, arrêt préventif à0,114864EUR sur0,12EUR, code3 **INCOMPLET**. Plusieurs attentes de fixtures étaient incorrectes ; les corrections du banc ont 92 tests ciblés PASS et une revue indépendante. Les critères de l'architecte restent en échec sur l'essai enregistré. Aucun taux global de justesse SRD, aucune adoption automatique du modèle et aucune clôture de gm14 ne sont déduits de ce diagnostic.
