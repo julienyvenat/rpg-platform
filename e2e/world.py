@@ -8,15 +8,18 @@ from creation_choices import valid_choices
 EDITION = "dnd5e-srd-5.2.1"
 PROJECT = "rpgplat-test"
 RUNTIME_PROBE = ['docker','exec',PROJECT+'-rpg-gm-agents-1','python','-c',
-    "import json; from rpg_gm_agents.config import Settings; s=Settings.from_env(); s.validate_free_only(); print(json.dumps({'free_only':s.free_only,'media_mode':s.media_mode,'provider':s.provider,'models':dict(s.models)}))"]
+    "import json; from rpg_gm_agents.config import Settings; s=Settings.from_env(); s.validate_free_only(); print(json.dumps({'free_only':s.free_only,'media_mode':s.media_mode,'provider':s.provider,'models':dict(s.models),'max_tokens_per_turn':s.limits.max_tokens_per_turn,'max_tokens_per_session':s.limits.max_tokens_per_session}))"]
+
+TABLE_RUNTIME_PROBE = ['docker','exec',PROJECT+'-rpg-table-1','python','-c',
+    "import json; from rpg_table.config import Settings; s=Settings.from_env(); print(json.dumps({'turn_timeout_s':s.agent_turn_timeout_s}))"]
 
 def sh(cmd, **kw):
     # Exact test indexing command or read-only logs; no arbitrary shell capability.
     args = shlex.split(cmd)
     indexing = args == ['docker','exec',PROJECT+'-rpg-codex-1','python','-m','rpg_codex.cli','index-worker']
     logs = args[:2] == ['docker','logs'] and args[-1].startswith(PROJECT+'-')
-    if not (indexing or logs or args == RUNTIME_PROBE):
-        raise ValueError('Only isolated test indexing and logs are allowed')
+    if not (indexing or logs or args == RUNTIME_PROBE or args == TABLE_RUNTIME_PROBE):
+        raise ValueError('Only isolated test indexing, runtime probes and logs are allowed')
     return subprocess.run(['sg','docker','-c',shlex.join(args)],capture_output=True,text=True,**kw)
 
 def build_world(rec):

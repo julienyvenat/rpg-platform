@@ -74,3 +74,25 @@ conteneurs test et vérifie que les conteneurs production n’ont pas redémarr�
 Après succès, clé et sauvegarde de fixture sont supprimées ; en cas d’échec,
 leurs chemins privés restent indiqués dans le rapport pour récupération. Ce
 n’est jamais une sauvegarde production.
+
+## Durée de vie du jeton machine
+
+```bash
+python3 e2e/token_lifetime_probe.py
+```
+
+Cette sonde vise exclusivement le conteneur Table de test et son vrai Hub :
+elle simule l’âge d’une entrée de cache, vérifie son renouvellement avant
+un long tour et la réutilisation du jeton frais. Aucun tour ni appel LLM
+n’est démarré. Les résultats ne contiennent aucun JWT ni secret.
+
+## Comparaison de profils serveur
+
+Le résultat contient les modèles, plafonds de jetons et le timeout Table lus
+dans les conteneurs. L’attente du client vaut timeoutTable+30s pour laisser
+la borne serveur et sa réconciliation produire un résultat terminal.
+
+Le défaut reste60kjetons/tour et120s. L’essai gratuit120k/240s est un profil
+**expérimental distinct**, avec session1500k et coût nul strict. Ses résultats
+ne remplacent pas les essais précédents ; l’adopter demande une recette
+réussie et des latences acceptables. Le nombre de tours d’outils reste borné.

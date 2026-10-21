@@ -509,6 +509,7 @@ services:
     environment:
       TABLE_DATABASE_URL: postgresql+psycopg://table:${TABLE_DB_PASSWORD}@rpg-postgres:5432/table
       TABLE_DEVELOPMENT: "false"
+      TABLE_AGENT_TURN_TIMEOUT_S: ${TABLE_AGENT_TURN_TIMEOUT_S:-120}
       TABLE_ISSUER: https://hub.${PLATFORM_DOMAIN}
       TABLE_JWKS_URL: https://hub.${PLATFORM_DOMAIN}/.well-known/jwks.json
       TABLE_HUB_ORIGIN: https://hub.${PLATFORM_DOMAIN}

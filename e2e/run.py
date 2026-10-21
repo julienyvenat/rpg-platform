@@ -25,11 +25,16 @@ def main():
     rec = Rec(); out = ROOT / "e2e/results" / time.strftime("%Y%m%d-%H%M%S"); out.mkdir(parents=True)
     rec.out = out
     t_start = time.time(); since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t_start))
+    action_timeout = 150
     if not WITH_MEDIA:
         probe = sh(shlex.join(RUNTIME_PROBE))
         config = json.loads(probe.stdout) if probe.returncode == 0 else {}
+        table_probe = sh(shlex.join(TABLE_RUNTIME_PROBE))
+        table_config = json.loads(table_probe.stdout) if table_probe.returncode == 0 else {}
+        config['table_turn_timeout_s'] = table_config.get('turn_timeout_s')
+        action_timeout = table_config.get('turn_timeout_s', 120) + 30
         rec.data['runtime'] = config
-        valid = probe.returncode == 0 and config.get('free_only') is True and config.get('media_mode') == 'off'
+        valid = probe.returncode == 0 and table_probe.returncode == 0 and 30 <= table_config.get('turn_timeout_s',0) <= 240 and config.get('free_only') is True and config.get('media_mode') == 'off'
         rec.check('livraison: serveur gratuit strict et texte seul',valid,config)
         if not valid:
             (out/'results.json').write_text(json.dumps({'checks':rec.checks,'data':rec.data},indent=2))
@@ -51,16 +56,20 @@ def main():
     hb = Heartbeat([(jo, S, W["char_ref"]), (mj, S, None)]); hb.start()
     turns = []
     for i, text in enumerate(TURNS, 1):
-        n0 = len(wsj.snapshot()); ts0 = time.time()
-        t = action_turn(jo, S, W["char_ref"], text); time.sleep(1.5)
+        n0 = len(wsj.snapshot()); nm0 = len(wsm.snapshot()); ts0 = time.time()
+        t = action_turn(jo, S, W["char_ref"], text, timeout=action_timeout); time.sleep(1.5)
         evs = wsj.snapshot()[n0:]; t["n"] = i; t["t0"] = ts0; t["t1"] = time.time()
         t["events"] = dict(collections.Counter(e["type"] + (":" + e["payload"].get("event", "") if e["type"] == "agent.event" else "") for e in evs))
         t["narration"] = [json.dumps(e["payload"].get("data", {}), ensure_ascii=False)[:600] for e in evs if e["type"] == "agent.narration"]
+        t["errors"] = [e.get("payload", {}).get("data", {})
+                       for e in evs if e["type"] == "agent.error"]
+        t["gm_errors"] = [e.get("payload", {}).get("data", {}).get("error", {})
+                          for e in wsm.snapshot()[nm0:] if e["type"] == "agent.error"]
         t["view"] = {k: v for k, v in (t.get("view") or {}).items() if k in ("status", "error_code", "gm_turn_id")}
         if t.get('action_id') and t.get('status') == 'completed':
             mj.api('table','POST',base+'/actions/'+t['action_id'].removeprefix('action/')+'/events/refresh')
         turns.append(t)
-        rec.check(f"tour {i}: termine 'completed' ({t['seconds']} s)", t.get("status") == "completed", f"{t.get('status')} {t.get('error','')} {t.get('view')}")
+        rec.check(f"tour {i}: termine 'completed' ({t['seconds']} s)", t.get("status") == "completed", f"{t.get('status')} {t.get('error','')} {t.get('view')} {t.get('gm_errors', [])}")
     rec.data["turns"] = turns
     time.sleep(6)
     for turn in turns[-3:]:
