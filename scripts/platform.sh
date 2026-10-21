@@ -49,7 +49,7 @@ docker_run() {  # docker direct, ou via `sg docker` si la session n'a pas (encor
   if docker info >/dev/null 2>&1; then docker "$@"; else sg docker -c "$(printf '%q ' docker "$@")"; fi
 }
 
-env_value() { sed -n "s/^$1=//p" .env 2>/dev/null | tail -1; }
+env_value() { python3 "$ROOT/scripts/env-value.py" "$1"; }
 
 compose() {
   local files=(-f compose.yaml)

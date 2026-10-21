@@ -13,7 +13,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 PROJECT="${RPG_PROJECT:-rpgplat}"
 LOCAL="${RPG_LOCAL:-0}"
-env_value() { sed -n "s/^$1=//p" .env 2>/dev/null | tail -1; }
+env_value() { python3 "$ROOT/scripts/env-value.py" "$1"; }
 DOMAIN="${PLATFORM_DOMAIN:-$(env_value PLATFORM_DOMAIN)}"
 PORT="${LOCAL_HTTPS_PORT:-$(env_value LOCAL_HTTPS_PORT)}"; PORT="${PORT:-18443}"
 [ -n "$DOMAIN" ] || { echo "PLATFORM_DOMAIN introuvable (.env)" >&2; exit 2; }

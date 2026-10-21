@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Read operator configuration literally; never source/evaluate a dotenv file.
 
-For backup recipients and numeric service owners only. Shell environment wins,
+For public routing/backup configuration and numeric service owners only. Shell environment wins,
 then the last COMPOSE_ENV_FILES entry; default file is .env. Interpolation is
-deliberately unsupported and will be rejected by the caller's value validator.
+deliberately unsupported; callers must validate their own value constraints.
 """
 import os
 import re
