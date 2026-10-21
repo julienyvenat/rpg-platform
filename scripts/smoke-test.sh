@@ -209,7 +209,11 @@ if [ "$LOCAL" = 1 ]; then
   [ "$c" = 200 ] && pass "/healthz du hub non limité ($c)" || fail "/healthz du hub : $c"
 fi
 
+if [ "$LOCAL" != 1 ]; then
+  echo "== 12. Jeton VALIDE du hub accepté par chaque service : ignorée en production (aucun jeton forgé ; --local uniquement)"
+else
 echo "== 12. Jeton VALIDE du hub accepté par chaque service (chemin réel rpg-kit : JWKS -> signature, émetteur, audience)"
+# JETON FORGÉ DE TEST, hors circuit d'autorisation (ni client machine ni grants) : d'où la limitation à --local.
 # Le hub de la pile signe un jeton de service de 5 min (lecture seule : clé de signature lue, rien n'est écrit ni journalisé
 # côté hub). Chaque service doit l'ACCEPTER : un 401 signifie qu'il rejette un jeton valide (JWKS injoignable ou certificat
 # non reconnu par rpg-kit, émetteur/JWKS mal configurés). 200/403/404/503 prouvent que l'authentification est passée
@@ -242,6 +246,7 @@ authprobe characters characters:read GET /api/v1/characters
 authprobe codex codex:read GET /api/v1/universes
 authprobe gm-agents gm-agents:run POST /api/v1/sessions '{}'
 authprobe table table:read GET "/api/v1/sessions/$ZERO/state"
+fi
 
 echo
 if [ "$FAILS" = 0 ]; then echo "SMOKE : TOUS LES CONTRÔLES PASSENT"; exit 0; else echo "SMOKE : $FAILS contrôle(s) en échec"; exit 1; fi

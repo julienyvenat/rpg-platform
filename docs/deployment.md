@@ -392,9 +392,11 @@ interne / injoignable depuis `rules` (réseau proxy), isolation des rôles (acc�
 aucun service sur `net-multimedia` (réseaux = proxy dédié + `db` uniquement), en-têtes de sécurité (HSTS, nosniff,
 X-Frame-Options DENY, Referrer-Policy) sur chaque service, et (local) récupération du JWKS du hub en HTTPS depuis chaque
 service + 429 sur rafale de `POST /api/v1/auth/login` (consomme le quota de la minute : local uniquement). `rules` est public par conception (pas de contrôle 401).
-Section 12 (local et prod) : le hub de la pile signe un jeton de service de 5 minutes (lecture de la clé, rien d'écrit) et le
+Section 12 (**`--local` uniquement** ; en production : « ignorée en production », aucun jeton forgé) : le hub de la pile signe un jeton de service de 5 minutes (lecture de la clé, rien d'écrit) et le
 smoke l'envoie à media, characters, codex, gm-agents et table : un **401** (jeton valide rejeté : TLS/JWKS cassé côté rpg-kit) est un
-ÉCHEC ; 200/403/404/503 prouvent que la vérification est passée. La section 8 (JWKS via urllib) ne prouve pas cela.
+ÉCHEC ; 200/403/404/503 prouvent que la vérification est passée. La section 8 (JWKS via urllib) ne prouve pas cela. Ce jeton est un **jeton forgé de test, hors circuit d'autorisation**
+(sujet `service/rules`, aucun client machine ni grants) passé en argument de `curl` donc visible dans `ps` pendant 5 minutes : c'est
+la raison de la limitation à `--local` (pile jetable).
 
 ## Réseau Traefik (dédié) et en-têtes de sécurité
 
