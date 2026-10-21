@@ -9,10 +9,12 @@ EDITION = "dnd5e-srd-5.2.1"
 PROJECT = "rpgplat-test"
 
 def sh(cmd, **kw):
-    # Read-only logs from the explicitly isolated project; no arbitrary shell capability.
+    # Exact test indexing command or read-only logs; no arbitrary shell capability.
     args = shlex.split(cmd)
-    if args[:2] != ['docker','logs'] or not args[-1].startswith(PROJECT+'-'):
-        raise ValueError('Only isolated test-project logs are allowed')
+    indexing = args == ['docker','exec',PROJECT+'-rpg-codex-1','python','-m','rpg_codex.cli','index-worker']
+    logs = args[:2] == ['docker','logs'] and args[-1].startswith(PROJECT+'-')
+    if not (indexing or logs):
+        raise ValueError('Only isolated test indexing and logs are allowed')
     return subprocess.run(['sg','docker','-c',shlex.join(args)],capture_output=True,text=True,**kw)
 
 def build_world(rec):

@@ -4,6 +4,7 @@ Ce scénario reprend celui de Claude et cible exclusivement la pile isolée
 `rpgplat-test`, domaines `*.jdr.test`, TLS loopback18443. Les mots de passe
 jetables, la CA, les configurations et résultats restent dans le dossier
 `rpg-platform-test` voisin (ou `RPG_E2E_ROOT`, dont le nom est vérifié).
+Le worker d’indexation du codex de test est exécuté pour traiter les écritures normales.
 Aucune commande ne déploie en production et aucun grant n'est réécrit pendant
 la partie. `--all-campaigns` doit être provisionné selon le runbook.
 
@@ -17,6 +18,7 @@ Depuis rpg-platform :
 
 ```bash
 python3 e2e/run.py
+npm ci --prefix e2e
 node e2e/ui.mjs
 ```
 

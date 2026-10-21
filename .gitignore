@@ -17,3 +17,6 @@ AGENTS.md
 *.age.key
 age-identity*
 key.txt
+
+/e2e/node_modules/
+/e2e/results/
