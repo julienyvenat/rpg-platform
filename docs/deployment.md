@@ -441,6 +441,14 @@ celle de ce proxy : configurer `forwardedHeaders.trustedIPs` sur l'entrypoint ou
 - Image Postgres : `pgvector/pgvector:pg16` (codex exige l'extension `vector`, absente de l'image `postgres` officielle).
 - Les services sont durcis (read_only, cap_drop ALL, no-new-privileges, UID 10001). Exceptions : media tourne avec
   `MEDIA_UID` (doit posséder le dossier de jeton) ; Postgres sous l'UID 999 de l'image.
+- **`platform.sh run` est un passthrough compose** : `run -v /:/h <service> ...` donnerait un accès root à l'hôte. Pas d'élévation de
+  privilège (l'opérateur est déjà dans le groupe `docker`, équivalent root), mais à savoir : ne jamais relayer `run` à un tiers ni
+  l'exposer (CI, webhook), et toujours l'utiliser avec `--rm --no-deps` (sans `--no-deps`, `run` démarre les dépendances).
+- **Limite connue : `GM_AGENTS_HUB_SECRET` est une variable d'environnement** du conteneur gm-agents, donc lisible par quiconque
+  peut faire `docker inspect` (groupe `docker`/root). gm-agents ne supporte pas encore de secret par fichier
+  (`HUB_SECRET_FILE` absent de `rpg-gm-agents` ; table, media, codex et characters, eux, lisent `*_HUB_SECRET_FILE`). Migration
+  possible le jour où gm-agents l'implémente : monter le fichier en lecture seule (comme table) et retirer la variable de `.env`.
+  Rien n'est implémenté ici.
 - Le Traefik de `compose.local.yaml` monte `docker.sock` en lecture seule et garde ses capabilities (essai local
   seulement ; il n'existe pas en production).
 
