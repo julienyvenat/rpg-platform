@@ -54,6 +54,13 @@ scripts/platform.sh --local -p rpgplat-test smoke        # contrôles
 scripts/platform.sh --local -p rpgplat-test down -v      # nettoyage du projet de test (volumes inclus)
 ```
 
+**Garde-fous du script** (refus immédiat, code 2, avant toute action et pour toute commande, y compris `prepare`, `build`, `run`,
+`backup`, `restore`) : `--local` est **refusé** quand le projet résolu est `rpgplat` (défaut, `-p rpgplat` ou `RPG_PROJECT=rpgplat`),
+car il recréerait des conteneurs de production avec `compose.local.yaml` (bundle CA de test monté sur certifi) et écrirait la CA
+locale dans le `.local/` de production : toujours `-p <autre nom>`. Inversement un projet `rpgplat-test*` ou `rpgplat-scratch*` est
+refusé **sans** `--local` (il réutiliserait `.env`, `compose.override.yaml` et les dossiers de secrets de production). L'usage
+de production (`scripts/platform.sh up`, projet `rpgplat`, sans `--local`) n'est pas affecté.
+
 Le mode `--local` ajoute `compose.local.yaml` : un Traefik de test limité aux conteneurs de CE projet (contrainte sur le
 label compose), publié sur `127.0.0.1:${LOCAL_HTTPS_PORT:-18443}` uniquement, une CA jetable (`.local/tls`, 30 jours) et
 des alias réseau pour que les services résolvent `hub.jdr.test` etc. vers ce Traefik (le JWKS reste en HTTPS, comme en

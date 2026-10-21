@@ -4,6 +4,13 @@
 # Commandes : env-init | prepare | build | up | run | down | ps | logs | config | smoke | backup | restore
 #   --local : ajoute compose.local.yaml (Traefik de test sur 127.0.0.1:${LOCAL_HTTPS_PORT}, CA locale + bundle système, réseau propre).
 #   -p      : nom de projet compose (défaut rpgplat ; utiliser rpgplat-test pour un essai à côté d'une vraie pile).
+# Garde-fous (avant toute action, toutes commandes) :
+#   - `--local` est REFUSÉ si le projet résolu est `rpgplat` (défaut, -p rpgplat ou RPG_PROJECT=rpgplat) : c'est la production
+#     (compose.local.yaml recréerait ses conteneurs, `prepare` écrirait la CA de test dans son .local/). Exiger `-p <autre nom>`.
+#   - un projet `rpgplat-test*` / `rpgplat-scratch*` est REFUSÉ sans `--local` (il réutiliserait .env, compose.override.yaml et
+#     les dossiers de secrets de production).
+#   - `run` est un passthrough compose : `run -v /:/h ...` donne un accès root à l'hôte (l'opérateur est déjà dans le groupe docker) ;
+#     toujours `run --no-deps`. Voir docs/deployment.md.
 # Rien ne publie, ne pousse ni ne touche aux conteneurs hors du projet nommé.
 set -euo pipefail
 
@@ -20,6 +27,19 @@ while [ $# -gt 0 ]; do
 done
 CMD="${1:-}"
 [ -n "$CMD" ] && shift
+
+# Garde-fous production / essai (avant toute action, y compris prepare/build/backup/restore/run).
+if [ -n "$CMD" ]; then
+  _p="${PROJECT,,}"
+  if [ "$LOCAL" = 1 ] && [ "$_p" = rpgplat ]; then
+    echo "erreur : --local sur le projet 'rpgplat' (production) refusé : utiliser -p <autre nom>, ex. -p rpgplat-test" >&2; exit 2
+  fi
+  if [ "$LOCAL" != 1 ]; then
+    case "$_p" in rpgplat-test*|rpgplat-scratch*)
+      echo "erreur : le projet '$PROJECT' (essai) exige --local : sans lui il réutiliserait .env, compose.override.yaml et les secrets de production" >&2; exit 2 ;;
+    esac
+  fi
+fi
 
 SERVICES_REPOS="rpg-rules rpg-media rpg-characters rpg-codex rpg-gm-agents rpg-hub rpg-table"
 
