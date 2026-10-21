@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Pilote le compose global de la plateforme.
 #   scripts/platform.sh [--local] [-p <projet>] <commande> [args compose...]
-# Commandes : env-init | prepare | build | up | down | ps | logs | config | smoke | backup | restore
+# Commandes : env-init | prepare | build | up | run | down | ps | logs | config | smoke | backup | restore
 #   --local : ajoute compose.local.yaml (Traefik de test sur 127.0.0.1:${LOCAL_HTTPS_PORT}, CA locale + bundle système, réseau propre).
 #   -p      : nom de projet compose (défaut rpgplat ; utiliser rpgplat-test pour un essai à côté d'une vraie pile).
 # Rien ne publie, ne pousse ni ne touche aux conteneurs hors du projet nommé.
@@ -154,6 +154,7 @@ case "$CMD" in
   prepare) cmd_prepare ;;
   build) cmd_prepare; compose build "$@"; if [ "$LOCAL" = 1 ]; then local_certifi_paths; fi ;;
   up) cmd_prepare; compose build; if [ "$LOCAL" = 1 ]; then local_certifi_paths; fi; compose up -d --wait --wait-timeout "${WAIT_TIMEOUT:-300}" "$@" ;;
+  run) compose run "$@" ;;
   down) compose down "$@" ;;
   ps) compose ps "$@" ;;
   logs) compose logs "$@" ;;

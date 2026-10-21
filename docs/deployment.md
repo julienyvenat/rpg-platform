@@ -31,7 +31,9 @@ génère des mots de passe aléatoires (mode 600, rien n'est affiché).
 - `LOGIN_RATE_AVERAGE` / `LOGIN_RATE_BURST` : limitation de débit des routes de connexion du hub (défaut 10 par minute, rafale 5)
 - `BACKUP_AGE_RECIPIENT` : clé publique age des sauvegardes (voir « Sauvegarde et restauration »)
 - `POSTGRES_ADMIN_PASSWORD` + un `<SERVICE>_DB_PASSWORD` par service (>= 24 caractères URL-safe, vérifié par l'init)
-- `MEDIA_UID`/`MEDIA_GID` : propriétaire du dossier de jeton du hub pour media (`MEDIA_HUB_TOKEN_DIRECTORY`)
+- `MEDIA_UID`/`MEDIA_GID` : propriétaire du dossier de jeton/secret du hub pour media (`MEDIA_HUB_TOKEN_DIRECTORY`) ; `TABLE_*`, `CODEX_*`,
+  `CHARACTERS_*` `_UID`/`_GID` (défaut 10001) et `<SERVICE>_HUB_SECRET_DIRECTORY` : dossier du secret hub de table, codex, characters (voir le runbook)
+- `GM_AGENTS_CODEX_PLAYER_VIEW` : vide = fermé ; `projection` seulement après déploiement du codex patché (runbook, section 6)
 - gm-agents : `LLM_PROVIDER`, `OPENROUTER_API_KEY`, `MODEL_*`, `LLM_PRICES` (obligatoires en production)
 - `RPG_IMAGE_TAG`, `POSTGRES_IMAGE` (surcharges optionnelles)
 - Variables d'origine des services : `CHARACTERS_UI_ORIGIN`, `CODEX_UI_ORIGIN` et `CODEX_HUB_ORIGIN` sont **actives** (lues par
@@ -55,7 +57,10 @@ scripts/platform.sh --local -p rpgplat-test down -v      # nettoyage du projet d
 Le mode `--local` ajoute `compose.local.yaml` : un Traefik de test limité aux conteneurs de CE projet (contrainte sur le
 label compose), publié sur `127.0.0.1:${LOCAL_HTTPS_PORT:-18443}` uniquement, une CA jetable (`.local/tls`, 30 jours) et
 des alias réseau pour que les services résolvent `hub.jdr.test` etc. vers ce Traefik (le JWKS reste en HTTPS, comme en
-prod). Un réseau `<TRAEFIK_NETWORK>` propre au projet est créé : aucun conteneur existant n'est touché. Accès manuel :
+prod). `prepare` génère `.local/tls/ca-bundle.pem` (certificats système + CA locale) et `build`/`up` relèvent dans chaque image
+le chemin du `cacert.pem` de certifi : le bundle est monté sur ce fichier, car rpg-kit crée ses clients httpx avec `trust_env=False`
+(`SSL_CERT_FILE` y est ignoré). Les sorties HTTPS publiques (OpenRouter) restent donc possibles. Les secrets hub des services
+se placent comme en prod (`.local/hub-identity/<service>/hub.secret`, propriétaire = UID du service). Un réseau `<TRAEFIK_NETWORK>` propre au projet est créé : aucun conteneur existant n'est touché. Accès manuel :
 `curl --cacert .local/tls/ca.pem --resolve hub.jdr.test:18443:127.0.0.1 https://hub.jdr.test:18443/healthz`.
 
 ## Mise en route de l'identité (manuel, une fois)
@@ -63,32 +68,230 @@ prod). Un réseau `<TRAEFIK_NETWORK>` propre au projet est créé : aucun conten
 L'init crée migrations et première clé de signature, mais **pas de compte** : volontairement interactif, rien en clair.
 
 1. Créer l'administrateur : `docker exec -it <projet>-rpg-hub-1 rpg-hub bootstrap-admin` (terminal interactif requis).
-2. Enregistrer les clients de service (gm-agents, table, media, codex, characters) auprès du hub avec
-   `rpg-hub register-service-client <service> --global-membership --all-campaigns --grants <leurs grants> --secret-file …`
-   (commandes et grants exacts : `rpg-hub/docs/identity.md`, section « Clients machine »). **`--all-campaigns` est
-   indispensable** : sans lui, tout contrôle d'appartenance portant un `campaign_ref` est refusé (403) et codex, media,
-   characters, gm-agents et table tombent en 503 ; ne pas le remplacer par `--campaigns campaign/<slug>`, qui exigerait de
-   renouveler tous les secrets à chaque nouvelle campagne. Pour modifier un client existant sans toucher à son secret,
-   rejouer la commande sans `--secret-file` ni `--rotate` (seul `--rotate` renouvelle le secret). Placer ensuite les
-   secrets/jetons selon `docs/identity-v1.md` ; le jeton de media va dans `MEDIA_HUB_TOKEN_DIRECTORY/hub.token` (fichier vide créé par
-   `prepare` : les générations media restent refusées tant qu'il est vide).
-3. **table** : `TABLE_HUB_SECRET_FILE` vaut `""` dans `compose.yaml` ; tant qu'il n'est pas renseigné, table ne peut **pas**
-   s'authentifier auprès du hub (ses routes privées REST/MCP/WS restent refusées). Après avoir enregistré le client machine
-   `table` au hub, mettre son secret (seul contenu du fichier) dans un fichier hôte hors dépôt, **régulier, mode 600,
-   propriétaire `TABLE_UID`** (10001 par défaut), puis le monter via `compose.override.yaml` (ignoré par git, chargé
-   automatiquement par `scripts/platform.sh`) :
-
-   ```yaml
-   services:
-     rpg-table:
-       environment:
-         TABLE_HUB_SECRET_FILE: /run/secrets/table-hub.secret
-       volumes:
-         - /chemin/prive/table-hub.secret:/run/secrets/table-hub.secret:ro
-   ```
-
-   (même mécanique que `GM_AGENTS_HUB_SECRET` dans `.env` pour gm-agents ; cf. `rpg-table/docs/docker.md`.)
+2. Enregistrer les clients de service (gm-agents, table, media, codex, characters) et placer leurs secrets : procédure exacte,
+   grants par service, `--global-membership --all-campaigns`, lecture du secret par `docker exec … cat` et propriétaires
+   dans le « Runbook production » ci-dessous (sections 4 et 5). Le jeton de media va dans `MEDIA_HUB_TOKEN_DIRECTORY` :
+   `hub.secret` (recommandé) ou `hub.token` (repli ; fichier vide créé par `prepare`, les générations media restent refusées
+   tant qu'il est vide).
+3. **table, codex, characters, media** : leurs secrets se montent via les dossiers déclarés dans `compose.yaml`
+   (`*_HUB_SECRET_DIRECTORY`, voir le runbook, section 1) ; plus besoin de `compose.override.yaml` pour cela.
 4. Rotation des clés : procédure du hub (docs/identity-v1.md) ; sauvegarder avant.
+
+## Runbook production : clients machine, secrets de service et déploiement (RIEN n'est exécuté par ce dépôt)
+
+Contexte : chaque service obtient et renouvelle ses jetons du hub à partir d'un **secret** de client machine (fichier 600,
+propriétaire = UID du service) : `MEDIA_HUB_SECRET_FILE`, `TABLE_HUB_SECRET_FILE`, `CODEX_HUB_SECRET_FILE`,
+`CHARACTERS_HUB_SECRET_FILE` ; gm-agents lit `GM_AGENTS_HUB_SECRET` (variable d'environnement de `.env`). Sans secret, le
+service n'obtient aucun jeton : ses appels vers le hub (appartenance, lecture) sont refusés (401/403/503 selon le service).
+
+### 1. Dossiers et variables (`compose.yaml`)
+
+| Service | Dossier hôte (variable, défaut) | Propriétaire | Cible dans le conteneur | Variable du service |
+|---|---|---|---|---|
+| media | `MEDIA_HUB_TOKEN_DIRECTORY` (`./.local/hub-identity/media`) | `MEDIA_UID` | `/run/hub-identity/hub.secret` (à côté de `hub.token`) | `MEDIA_HUB_SECRET_FILE` |
+| table | `TABLE_HUB_SECRET_DIRECTORY` (`./.local/hub-identity/table`) | `TABLE_UID` | `/run/hub-identity/hub.secret` | `TABLE_HUB_SECRET_FILE` |
+| codex | `CODEX_HUB_SECRET_DIRECTORY` (`./.local/hub-identity/codex`) | `CODEX_UID` | `/run/hub-identity/hub.secret` | `CODEX_HUB_SECRET_FILE` |
+| characters | `CHARACTERS_HUB_SECRET_DIRECTORY` (`./.local/hub-identity/characters`) | `CHARACTERS_UID` | `/run/hub-identity/hub.secret` | `CHARACTERS_HUB_SECRET_FILE` |
+| gm-agents | (aucun) | | | `GM_AGENTS_HUB_SECRET` dans `.env` (600) |
+
+Chaque dossier est monté en **lecture seule** (`bind.create_host_path: false` : un dossier absent fait échouer `up` au lieu d'être
+créé par Docker en root). Règle : dossier **700**, fichier `hub.secret` **600**, même propriétaire = UID du
+service (les services vérifient propriétaire, mode et absence de lien symbolique ; un parent trop ouvert est refusé). Les
+valeurs par défaut des `*_UID`/`*_GID` sont 10001 (media : l'UID de l'opérateur, 1000 en prod). `scripts/platform.sh prepare`
+(lancé par `up` et `build`) crée les dossiers **manquants** en 700, n'écrase/ne déplace/ne chmod rien d'existant, ne crée
+jamais `hub.secret`, et signale (stderr) un propriétaire différent de `<SERVICE>_UID`, un mode différent de 700 et un
+`hub.secret` absent. Il ne change pas le propriétaire (cela demande `sudo`, à faire à la main, voir 3).
+
+`*_ALLOWED_HOSTS` (protection anti DNS rebinding) : présent pour rules, media, codex, gm-agents, table et characters
+(`CHARACTERS_ALLOWED_HOSTS` ajouté : sans lui `POST /mcp` répond 421 pour `characters.<domaine>`). Le hub n'a pas de variable : il
+déduit ses hôtes de `HUB_ORIGIN`.
+
+### 2. Sauvegardes AVANT tout (les migrations ne se défont pas)
+
+Le hub (migration **0003**, colonne `all_campaigns` des allocations de services) et le codex (migration **7**, identifiants
+d'entités et de relations uniques par univers) migrent leur base à la mise à jour : **aucune migration n'a de retour arrière
+automatique**. Le retour arrière est la **restauration d'une sauvegarde faite avant**.
+
+```bash
+cd /chemin/vers/rpg-platform                 # dossier de production
+scripts/platform.sh backup                   # chiffrée (age), contient les dumps pg_dump -Fc de hub ET codex + volumes
+ls -l backups/                               # vérifier le dossier horodaté, SHA256SUMS, MANIFEST ; copier l'identité age hors du NAS
+```
+
+Vérifier que `hub.dump.age` et `codex.dump.age` sont présents et non vides, et que `age -d` (identité privée sur votre poste)
+déchiffre bien un dump. Les dumps Postgres sont cohérents à chaud ; arrêter les services applicatifs avant ne sert que pour les
+SQLite (media, characters, gm-agents, table), pas modifiés par cette opération.
+
+### 3. Ordre de déploiement (ne recréer QUE les services concernés)
+
+Principe : `scripts/platform.sh up --no-deps <services>` construit les images (`git archive HEAD` de chaque dépôt) mais ne
+**recrée que les conteneurs nommés** (les autres gardent leur image jusqu'à leur propre recréation). Ne jamais lancer `down`.
+Les services à exécution unique se lancent par `scripts/platform.sh run --rm --no-deps <service>` (`up --wait` échoue sur un
+conteneur qui se termine, même avec le code 0).
+
+0. Contrôles préalables (lecture seule) : `git status` propre dans `rpg-platform` et dans chaque `rpg-*` ; les HEAD sont les
+   commits à déployer (hub >= `baa1c6f`, codex >= `c2c3cb2` avec la migration 7, characters >= `445a14b`) ;
+   `scripts/platform.sh config >/dev/null` (la sortie contient des secrets : ne pas l'afficher) ; DNS/hairpin inchangés.
+1. `scripts/platform.sh prepare` : crée les dossiers de secret manquants (table, codex, characters). Corriger les propriétaires :
+   ```bash
+   sudo chown 10001:10001 .local/hub-identity/table .local/hub-identity/codex .local/hub-identity/characters   # = <SERVICE>_UID:GID
+   stat -c '%u:%g %a %n' .local/hub-identity/*                                                                  # attendu : UID service, 700
+   ```
+2. **Hub d'abord** (migration 0003) :
+   ```bash
+   scripts/platform.sh build rpg-hub-init rpg-hub
+   scripts/platform.sh run --rm --no-deps rpg-hub-init     # db-upgrade (0003) ; ne crée pas de clé si une existe
+   scripts/platform.sh up --no-deps rpg-hub                # recrée le hub, attend healthy
+   curl -fsS https://hub.jdr.yvenat.eu/.well-known/jwks.json | head -c 200
+   ```
+   Pendant la recréation du hub, les routes machine et la connexion sont brièvement indisponibles : choisir un moment calme
+   (non vérifié : durée de validité du cache JWKS des services pendant cette coupure).
+3. **Enregistrer / mettre à jour les clients machine** (section 4 ci-dessous), placer les secrets (section 5).
+4. **Codex** (migration 7) puis les autres, un par un, en vérifiant l'état entre chaque :
+   ```bash
+   scripts/platform.sh build rpg-codex-migrate rpg-codex rpg-media rpg-characters rpg-table rpg-gm-agents
+   scripts/platform.sh run --rm --no-deps rpg-codex-migrate      # schéma 7 ; sortie attendue : version 7
+   scripts/platform.sh up --no-deps rpg-codex
+   scripts/platform.sh up --no-deps rpg-media rpg-characters
+   scripts/platform.sh up --no-deps rpg-table
+   scripts/platform.sh up --no-deps rpg-gm-agents          # seulement après avoir renseigné LLM_* / GM_AGENTS_HUB_SECRET (section 6)
+   ```
+   `rpg-rules` et `rpg-postgres` ne sont pas touchés. (`scripts/platform.sh build` reconstruit les images ; `compose.override.yaml`
+   de production, s'il existe, est chargé automatiquement : voir section 7.)
+5. Contrôle : `scripts/platform.sh smoke` (la section 12 émet un jeton de 5 min par le hub et vérifie que chaque service
+   l'accepte ; elle échoue sur un 401) ; `docker logs rpgplat-rpg-<service>-1 --since 10m` sans `service_token` en erreur.
+6. **Retour arrière** : restaurer la sauvegarde de l'étape 2 (`scripts/platform.sh restore <dossier> --identity <fichier>` :
+   destructif, arrête les services applicatifs du projet, remplace bases et volumes) puis relancer les images **précédentes**
+   (`RPG_IMAGE_TAG` ou reconstruction depuis les commits antérieurs). Recréer seulement un conteneur avec l'ancienne image
+   ne suffit pas : le schéma hub 0003 / codex 7 resterait en place.
+
+### 4. Enregistrement des clients machine (une fois, par un opérateur)
+
+Le hub est `HUB=rpgplat-rpg-hub-1`. Les clients **table, gm-agents et media existent déjà** en production (leurs secrets sont
+dans `secrets-prod/`) : les mettre à jour **sans** `--secret-file` ni `--rotate` (grants, `--global-membership` et
+`--all-campaigns` sont remplacés par la commande ; **le secret n'est pas touché**, rien à redistribuer ; un flag omis repasse à
+faux : toujours rejouer la définition complète). **codex et characters sont à créer** : `--secret-file` obligatoire, écrit
+en 600 dans le tmpfs du conteneur. Si une commande de mise à jour répond que le client est inconnu, c'est une création :
+ajouter `--secret-file /tmp/<service>.secret`. `--rotate` n'est utilisé que pour changer volontairement un secret.
+
+`--global-membership --all-campaigns` est **indispensable** pour les cinq clients : sans `--all-campaigns`, tout contrôle
+d'appartenance portant un `campaign_ref` est refusé (403) et codex, media, characters, gm-agents et table tombent en 503. Ne
+pas le remplacer par `--campaigns campaign/<slug>` (renouvellement de tous les secrets à chaque campagne). Portée complète :
+`rpg-hub/docs/identity.md` (commits `299b72a`, `baa1c6f`).
+
+```bash
+HUB=rpgplat-rpg-hub-1
+
+# table, gm-agents, media : MISE À JOUR (client existant, secret conservé)
+docker exec $HUB rpg-hub register-service-client table --global-membership --all-campaigns \
+  --grants '{"rpg-hub":["hub:read","hub:membership","hub:append"],"rpg-media":["media:read"],"rpg-characters":["characters:read"],"rpg-codex":["codex:read"],"rpg-rules":["rules:read"],"rpg-gm-agents":["gm-agents:run"]}'
+docker exec $HUB rpg-hub register-service-client gm-agents --global-membership --all-campaigns \
+  --grants '{"rpg-hub":["hub:read","hub:membership"],"rpg-rules":["rules:read"],"rpg-characters":["characters:read","characters:state"],"rpg-codex":["codex:read","codex:write"],"rpg-media":["media:read","media:generate"],"rpg-table":["table:read","table:state","table:write"]}'
+docker exec $HUB rpg-hub register-service-client media --global-membership --all-campaigns \
+  --grants '{"rpg-hub":["hub:membership"]}'
+
+# codex, characters : CRÉATION (secret écrit dans le tmpfs du conteneur hub)
+docker exec $HUB rpg-hub register-service-client codex --secret-file /tmp/codex.secret --global-membership --all-campaigns \
+  --grants '{"rpg-hub":["hub:membership"]}'
+docker exec $HUB rpg-hub register-service-client characters --secret-file /tmp/characters.secret --global-membership --all-campaigns \
+  --grants '{"rpg-hub":["hub:membership","hub:read"],"rpg-codex":["codex:read"],"rpg-media":["media:read","media:generate"]}'
+```
+
+Grants par service (exacts) :
+
+| Client | Audience -> scopes |
+|---|---|
+| table | `rpg-hub`: hub:read, hub:membership, hub:append ; `rpg-media`: media:read ; `rpg-characters`: characters:read ; `rpg-codex`: codex:read ; `rpg-rules`: rules:read ; `rpg-gm-agents`: gm-agents:run |
+| gm-agents | `rpg-hub`: hub:read, hub:membership ; `rpg-rules`: rules:read ; `rpg-characters`: characters:read, characters:state ; `rpg-codex`: codex:read, codex:write ; `rpg-media`: media:read, media:generate ; `rpg-table`: table:read, table:state, table:write |
+| media | `rpg-hub`: hub:membership |
+| codex | `rpg-hub`: hub:membership |
+| characters | `rpg-hub`: hub:membership, hub:read ; `rpg-codex`: codex:read ; `rpg-media`: media:read, media:generate |
+
+Pour characters, la liste vient du rapport de `rpg-characters` (commit `445a14b`) ; `rpg-hub/docs/identity.md` n'y mentionne encore
+que les grants du hub : celle ci-dessus est la bonne (sans `rpg-codex`/`rpg-media`, characters n'obtient pas de jeton vers
+codex et media). Un scope demandé hors grants donne 403.
+
+### 5. Récupérer les secrets (création) et les placer
+
+Le secret créé est dans le **tmpfs** du conteneur hub : `docker cp` ne lit pas les tmpfs (il copierait un fichier vide ou
+échouerait). Le lire par `docker exec … cat` redirigé, avec un umask 077, puis supprimer l'original :
+
+```bash
+HUB=rpgplat-rpg-hub-1
+(umask 077; docker exec $HUB cat /tmp/codex.secret > .local/hub-identity/codex/hub.secret) && docker exec $HUB rm /tmp/codex.secret
+(umask 077; docker exec $HUB cat /tmp/characters.secret > .local/hub-identity/characters/hub.secret) && docker exec $HUB rm /tmp/characters.secret
+sudo chown 10001:10001 .local/hub-identity/codex/hub.secret .local/hub-identity/characters/hub.secret   # = CODEX_UID / CHARACTERS_UID
+stat -c '%u:%g %a %n' .local/hub-identity/*/hub.secret        # attendu : UID du service, 600
+```
+
+Ne jamais afficher le contenu (`cat` sans redirection), ne pas le coller dans un terminal partagé, un journal ou un chat.
+Un secret de client existant (table, media, gm-agents) n'est **pas** relu : ils gardent leurs fichiers actuels (section 7 pour
+table et media ; `GM_AGENTS_HUB_SECRET` dans `.env` pour gm-agents).
+
+### 6. Variables du MJ (gm-agents) et media
+
+- `.env` (hors git, 600) : `LLM_PROVIDER` (`openrouter`), `OPENROUTER_API_KEY` (ou `OPENAI_API_KEY`/`GEMINI_API_KEY` selon le fournisseur),
+  `MODEL_ROUTER`, `MODEL_ARBITER`, `MODEL_NARRATOR`, `MODEL_DIRECTOR`, `MODEL_ARCHITECT`, `LLM_PRICES` (tarifs EUR par million de jetons de
+  **chaque** modèle utilisé : un modèle sans tarif voit ses appels refusés), plafonds `MAX_COST_EUR_PER_TURN` / `MAX_COST_EUR_PER_SESSION`
+  (modèle `.env.example` : 0.10 / 1.00 EUR) et `GM_AGENTS_HUB_SECRET` (secret du client `gm-agents`, voir 7 pour sa source).
+- `GM_AGENTS_CODEX_PLAYER_VIEW=projection` : **à n'activer qu'APRÈS le déploiement du codex patché** (>= `289f46b`, argument
+  `view="player"` ; `git -C rpg-codex merge-base --is-ancestor 289f46b HEAD`). Avant cela, le codex déployé refuserait l'argument
+  inconnu et la narration des tours joueurs perdrait son lore. Activation : ajouter la variable à `.env`, puis
+  `scripts/platform.sh up --no-deps rpg-gm-agents` (gm-agents seul). Retour arrière : vider la variable et recréer gm-agents
+  (retour au refus fermé `player_view_unavailable`). Seule la valeur exacte `projection` active. Détail :
+  `rpg-gm-agents/docs/player-view-codex.md`.
+- **media** : le modèle gratuit (OpenRouter) est **indisponible** actuellement. Tant qu'aucun modèle payant n'est configuré
+  (`MEDIA_BUDGET_EUR` > 0 et `MEDIA_OPENROUTER_IMAGE_MODEL` / `MEDIA_OPENAI_IMAGE_MODEL` / `MEDIA_GEMINI_IMAGE_MODEL` avec la clé
+  correspondante), les générations d'images échouent ; le reste de media (assets, `/healthz`) fonctionne. Budget par défaut : 0 EUR
+  (aucune dépense). Ne pas présenter la génération comme opérationnelle avant d'avoir testé un modèle payant.
+
+### 7. Bascule de `compose.override.yaml` de production (media, table) : sans conflit, sans coupure imprévue
+
+L'override actuel (hors git) monte `/home/julieny/secrets-prod/table-hub.secret` sur `/run/secrets/table-hub.secret` et
+`.../media-hub.secret` sur `/run/secrets/media-hub.secret`, et fixe `TABLE_HUB_SECRET_FILE` / `MEDIA_HUB_SECRET_FILE` à ces
+chemins. Le nouveau `compose.yaml` monte le **dossier** sur `/run/hub-identity` (cible différente) : les deux montages
+coexistent, **aucun conflit de point de montage**, et l'override, plus tard dans la liste des fichiers, **l'emporte** sur
+la variable : tant qu'il est présent, table et media lisent exactement les mêmes fichiers qu'aujourd'hui.
+
+**Étape A (par défaut, aucun changement de comportement)** : déployer le nouveau `compose.yaml` en laissant l'override. Rien
+d'autre à faire pour table et media (le dossier `.local/hub-identity/table` est seulement créé et monté, non lu). `config` après
+déploiement : `TABLE_HUB_SECRET_FILE` et `MEDIA_HUB_SECRET_FILE` valent toujours `/run/secrets/...`.
+
+**Étape B (facultative : supprimer l'override)**, à faire plus tard, un service à la fois, après l'étape A validée. Les fichiers de
+`secrets-prod/` ne sont ni modifiés ni supprimés (ils servent de retour arrière). `install` copie : la source reste intacte.
+
+```bash
+cd /chemin/vers/rpg-platform
+# 1. copier les secrets au bon endroit, bon propriétaire, bon mode
+sudo install -m 600 -o 10001 -g 10001 /home/julieny/secrets-prod/table-hub.secret .local/hub-identity/table/hub.secret   # table : TABLE_UID:TABLE_GID
+install -m 600 /home/julieny/secrets-prod/media-hub.secret ./.local/hub-identity/media/hub.secret                          # media : MEDIA_UID (1000 = vous)
+stat -c '%u:%g %a %n' .local/hub-identity/table .local/hub-identity/table/hub.secret .local/hub-identity/media/hub.secret
+cmp <(sudo cat /home/julieny/secrets-prod/table-hub.secret) <(sudo cat .local/hub-identity/table/hub.secret) && echo identique-table
+# 2. mettre l'override de côté (hors du dépôt suivi ; .local/ est ignoré par git), jamais le supprimer
+mv compose.override.yaml .local/compose.override.yaml.bak
+# 3. valider sans rien afficher, puis recréer UNIQUEMENT table et media
+scripts/platform.sh config >/dev/null && echo config-ok
+scripts/platform.sh up --no-deps rpg-table rpg-media
+# 4. vérifier : variable et jeton
+docker exec rpgplat-rpg-table-1 printenv TABLE_HUB_SECRET_FILE        # /run/hub-identity/hub.secret
+docker exec rpgplat-rpg-media-1 printenv MEDIA_HUB_SECRET_FILE        # /run/hub-identity/hub.secret
+scripts/platform.sh smoke
+```
+
+Si `MEDIA_HUB_TOKEN_DIRECTORY` est surchargé dans `.env`, utiliser ce dossier à la place de `./.local/hub-identity/media`.
+**Retour arrière de l'étape B** : `mv .local/compose.override.yaml.bak compose.override.yaml` puis
+`scripts/platform.sh up --no-deps rpg-table rpg-media`. Garder l'override indéfiniment est aussi valide : les deux
+configurations sont supportées. Les secrets de `secrets-prod/` ne doivent pas être supprimés tant que l'override sert de
+retour arrière.
+
+`GM_AGENTS_HUB_SECRET` reste une variable de `.env` (aucun fichier monté) : `secrets-prod/gm-agents-hub.secret` n'est utilisé que
+si vous l'y copiez ; ne rien changer sauf rotation voulue.
+
+### 8. Contrôles de fin
+
+`scripts/platform.sh smoke` sans `--local` : tous les contrôles passent ; un 401 en section 12 signifie qu'un service rejette un
+jeton valide du hub (secret absent ou illisible, JWKS injoignable : hairpin DNS, voir « Ce qu'il reste pour le NAS ») : lire les
+logs du service. Ne rien marquer terminé avant la revue indépendante.
 
 ## DNS à créer (prod)
 
@@ -182,6 +385,9 @@ interne / injoignable depuis `rules` (réseau proxy), isolation des rôles (acc�
 aucun service sur `net-multimedia` (réseaux = proxy dédié + `db` uniquement), en-têtes de sécurité (HSTS, nosniff,
 X-Frame-Options DENY, Referrer-Policy) sur chaque service, et (local) récupération du JWKS du hub en HTTPS depuis chaque
 service + 429 sur rafale de `POST /api/v1/auth/login` (consomme le quota de la minute : local uniquement). `rules` est public par conception (pas de contrôle 401).
+Section 12 (local et prod) : le hub de la pile signe un jeton de service de 5 minutes (lecture de la clé, rien d'écrit) et le
+smoke l'envoie à media, characters, codex, gm-agents et table : un **401** (jeton valide rejeté : TLS/JWKS cassé côté rpg-kit) est un
+ÉCHEC ; 200/403/404/503 prouvent que la vérification est passée. La section 8 (JWKS via urllib) ne prouve pas cela.
 
 ## Réseau Traefik (dédié) et en-têtes de sécurité
 
