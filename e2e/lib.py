@@ -10,6 +10,7 @@ if ROOT.name != 'rpg-platform-test':
 PORT = int(os.environ.get('LOCAL_HTTPS_PORT', '18443'))
 if PORT != 18443:
     raise RuntimeError('E2E only targets loopback test TLS on port18443')
+WITH_MEDIA = os.environ.get("RPG_E2E_WITH_MEDIA", "0") == "1"
 DOMAIN = "jdr.test"
 CA = str(ROOT / ".local/tls/ca.pem")
 

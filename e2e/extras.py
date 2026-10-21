@@ -5,6 +5,7 @@ from datetime import datetime, timezone, timedelta
 from lib import *
 from world import EDITION, sh, PROJECT
 from creation_choices import valid_choices
+from game import Heartbeat
 import httpx
 
 def second_campaign(rec, W):
@@ -27,9 +28,7 @@ def second_campaign(rec, W):
     rec.check("2e campagne: joueur invite", r.status_code == 200, r.text[:200])
     probe = jo.api("characters", "POST", "/api/v1/characters", json={"name": "Probe", "universe_ref": "codex:" + U, "campaign_ref": cid, "expected_version": 0, "operation_id": str(uuid.uuid4()), "choices": valid_choices(httpx.get(url("rules", f"/api/v1/editions/{EDITION}/character-mechanics"), params={"lang": "en", "version": "1.2.0"}, verify=CA, timeout=30, trust_env=False).json(), "wizard", "human", "sage")})
     rec.data["probe2_all_campaigns_characters"] = [probe.status_code, probe.text[:160]]
-    if probe.status_code >= 300:
-        from world import explicit_campaigns
-        explicit_campaigns(rec, mj); mj.forget(); jo.forget()
+    rec.check('D1 seconde campagne: aucune réallocation ni rotation', probe.status_code in (200,201), probe.status_code)
     snap = httpx.get(url("rules", f"/api/v1/editions/{EDITION}/character-mechanics"), params={"lang": "en", "version": "1.2.0"}, verify=CA, timeout=30, trust_env=False).json()
     r = jo.api("characters", "POST", "/api/v1/characters", json={"name": "Elara", "universe_ref": "codex:" + U, "campaign_ref": cid, "expected_version": 0, "operation_id": str(uuid.uuid4()), "choices": valid_choices(snap, "wizard", "human", "sage")})
     rec.check("2e campagne: personnage cree (characters verifie univers/campagne aupres de codex+hub)", r.status_code in (200, 201), f"{r.status_code} {r.text[:200]}")
@@ -41,13 +40,21 @@ def second_campaign(rec, W):
     S = g["id"].split("/")[-1]; mj.forget(); jo.forget()
     jo.api("hub", "PUT", f"/api/v1/sessions/{S}/presence", json={"character_ref": ref}); mj.api("hub", "PUT", f"/api/v1/sessions/{S}/presence", json={})
     r = mj.api("table", "POST", f"/api/v1/sessions/{S}/table"); rec.check("2e campagne: table creee", r.status_code == 201, r.text[:200])
-    r = mj.api("table", "POST", f"/api/v1/sessions/{S}/agent-session", json={"operation_id": str(uuid.uuid4()), "lang": "fr"})
+    hb = Heartbeat([(jo,S,ref),(mj,S,None)])
+    hb.start()
+    try:
+        r = mj.api("table", "POST", f"/api/v1/sessions/{S}/agent-session", json={"operation_id": str(uuid.uuid4()), "lang": "fr"})
+    finally:
+        hb.stop = True
+        hb.join(timeout=60)
+    rec.check('2e campagne: présence maintenue pendant renouvellement JWT',not hb.is_alive() and hb.fail == 0,hb.fail)
     rec.check("2e campagne: session MJ IA liee (clients gm-agents/table couvrent la nouvelle campagne)", r.status_code in (200, 201) and r.json().get("status") == "ready", f"{r.status_code} {r.text[:200]}")
-    r = mj.api("media", "POST", "/api/v1/images", json={"image": {"type": "scene", "prompt": "tavern", "width": 512, "height": 512, "lang": "en"}, "campaign_ref": cid, "provider": "fake-image"})
-    j = mj.api("media", "GET", "/api/v1/jobs/" + r.json()["id"].split("/")[1], params={"wait_seconds": 20}).json()
-    a = j["asset_ids"][0].split("/")[1]
-    f = mj.api("media", "GET", f"/api/v1/assets/{a}/file")
-    rec.check("2e campagne: media sert l'asset (hub 403 sur une autre campagne n'est plus un 503 global)", f.status_code == 200, f"{f.status_code} {f.text[:150]}")
+    if WITH_MEDIA:
+        r = mj.api("media", "POST", "/api/v1/images", json={"image": {"type": "scene", "prompt": "tavern", "width": 512, "height": 512, "lang": "en"}, "campaign_ref": cid, "provider": "fake-image"})
+        j = mj.api("media", "GET", "/api/v1/jobs/" + r.json()["id"].split("/")[1], params={"wait_seconds": 20}).json()
+        a = j["asset_ids"][0].split("/")[1]
+        f = mj.api("media", "GET", f"/api/v1/assets/{a}/file")
+        rec.check("2e campagne: media sert l'asset (hub 403 sur une autre campagne n'est plus un 503 global)", f.status_code == 200, f"{f.status_code} {f.text[:150]}")
     return {"campaign": cid, "char": ident, "char_version": ch["version"], "session": S}
 
 def archive_cycle(rec, W, X):

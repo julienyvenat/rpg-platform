@@ -9,8 +9,9 @@ Aucune commande ne déploie en production et aucun grant n'est réécrit pendant
 la partie. `--all-campaigns` doit être provisionné selon le runbook.
 
 Prérequis : pile test saine sur les HEAD locaux relus, comptes e2e déjà créés,
-clients UI et machine enregistrés, secrets privés en place, modèle LLM de test
-configuré et tarif/plafonds explicites. Python : httpx, websockets ; UI :
+clients UI et machine enregistrés, secrets privés en place, modèle LLM gratuit configuré côté serveur, `GM_AGENTS_FREE_ONLY=true`,
+`GM_AGENTS_MEDIA=off` et tarifs explicitement nuls. Le scénario contrôle ces
+réglages dans le conteneur avant de créer la partie. Python : httpx, websockets ; UI :
 Playwright et Chromium. Utiliser le modèle test existant n'adopte pas ce modèle
 en production. La configuration de test actuelle borne la session à0,30EUR.
 
@@ -26,8 +27,7 @@ Le scénario crée un univers, une campagne, un personnage validé, une session
 hub et une table ; le MJ place les vrais pions PJ/PNJ (nom PNJ seulementEN pour
 vérifier le repliFR). Dix tours sont joués par le MJIA avec WebSocket, dés et
 combat démarré par le moteur. Sont aussi vérifiés : nouvelle campagne sans
-réallocation manuelle, archive/restauration, médias fixtures, récupération
-privée des échecs média tardifs, journal et export, logs de chaque service,
+réallocation manuelle, archive/restauration, absence de génération image/voix, coût nul, journal et export, logs de chaque service,
 lectures du codex, appels fiche complète/métadonnées d'autorité et latences.
 
 Un JWT machine n'embarque que les campagnes existantes à son émission. Une
@@ -35,10 +35,42 @@ création ou liaison idempotente peut donc attendre le renouvellement normal
 (maximum310secondes), avec le même operation_id. Aucun redémarrage ni ajout
 explicite de campagne ne masque ce délai.
 
-Les résultats distinguent les échecs techniques des blocages produit : image
-ou voix réelle refusée par la politique « gratuit seulement » reste un blocage
-visible, jamais un PASS. Les fixtures prouvent uniquement la chaîne technique.
-Les résultats sont écrits hors dépôt ; `progress.json` conserve les contrôles
-réalisés même si une erreur interrompt le scénario.
+Par défaut, la recette cible la livraison **texte seul, modèles gratuits**.
+Elle exige dix tours terminés, le combat autoritaire, les recherches du codex,
+les droits, la reprise de liaison et la présence, sans appel image/voix ni coût
+calculé. Le client LLM impose également les prix fournisseur nuls et vérifie le
+coût annoncé dans chaque réponse ; les paramètres du scénario ne remplacent
+pas cette protection serveur.
 
-Codes de sortie :0 tous contrôles PASS ;1 échec technique ;2 contrôles techniques réussis mais exigences produit bloquées (médias réels). La revue globale ne doit jamais transformer2 en PASS.
+Le mode historique `RPG_E2E_WITH_MEDIA=1` active explicitement les essais média,
+réels et fixtures. Il est hors périmètre de cette livraison. Dans ce mode, une
+image ou voix refusée par la politique gratuite reste un blocage visible ; les
+fixtures prouvent uniquement la chaîne technique.
+
+Les résultats sont écrits hors dépôt ; `progress.json` conserve les contrôles
+réalisés même si une erreur interrompt le scénario. Une campagne créée après
+l’émission du JWT garde son heartbeat pendant l’attente du renouvellement.
+
+Codes de sortie : 0 tous contrôles PASS ; 1 échec technique ; 2 exigences produit
+bloquées dans le mode média optionnel. Ne jamais convertir un résultat brut en
+PASS sur la base d’une preuve complémentaire.
+
+## Répétition sauvegarde/restauration isolée
+
+Après la partie, copier les scripts `backup.sh`, `restore.sh` et `env-value.py`
+actuels dans le dossier test, puis exécuter :
+
+```bash
+python3 e2e/backup_rehearsal.py
+```
+
+Ce scénario arrête seulement les applications `rpgplat-test`, garde Postgres
+démarré, crée une identité age jetable hors dépôt, sauvegarde et restaure les
+six bases et six volumes. Il compare les lignes triées par table, les états de
+séquences et les octets/modes/UID/GID/mtime des volumes. Un hash de dump SQL
+global ne convient pas : l’ordre physique des tables peut changer à restauration.
+Les résultats ne contiennent que comptes et empreintes. Il redémarre les mêmes
+conteneurs test et vérifie que les conteneurs production n’ont pas redémarré.
+Après succès, clé et sauvegarde de fixture sont supprimées ; en cas d’échec,
+leurs chemins privés restent indiqués dans le rapport pour récupération. Ce
+n’est jamais une sauvegarde production.

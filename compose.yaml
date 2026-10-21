@@ -428,6 +428,7 @@ services:
       GM_AGENTS_ISSUER: https://hub.${PLATFORM_DOMAIN}
       GM_AGENTS_JWKS_URL: https://hub.${PLATFORM_DOMAIN}/.well-known/jwks.json
       GM_AGENTS_MEDIA: ${GM_AGENTS_MEDIA:-off}
+      GM_AGENTS_FREE_ONLY: ${GM_AGENTS_FREE_ONLY:-true}
       RULES_MCP_URL: https://rules.${PLATFORM_DOMAIN}/mcp
       CHARACTERS_MCP_URL: https://characters.${PLATFORM_DOMAIN}/mcp
       CODEX_MCP_URL: https://codex.${PLATFORM_DOMAIN}/mcp

@@ -25,6 +25,15 @@ def main():
     rec = Rec(); out = ROOT / "e2e/results" / time.strftime("%Y%m%d-%H%M%S"); out.mkdir(parents=True)
     rec.out = out
     t_start = time.time(); since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t_start))
+    if not WITH_MEDIA:
+        probe = sh(shlex.join(RUNTIME_PROBE))
+        config = json.loads(probe.stdout) if probe.returncode == 0 else {}
+        rec.data['runtime'] = config
+        valid = probe.returncode == 0 and config.get('free_only') is True and config.get('media_mode') == 'off'
+        rec.check('livraison: serveur gratuit strict et texte seul',valid,config)
+        if not valid:
+            (out/'results.json').write_text(json.dumps({'checks':rec.checks,'data':rec.data},indent=2))
+            return 1
     W = build_world(rec); mj, jo = W["mj"], W["jo"]; S = W["session"]; base = "/api/v1/sessions/" + S
     t_world = time.time() - t_start
     r = mj.api("table", "POST", base + "/table"); rec.check("table: table creee par le MJ", r.status_code == 201, r.text[:200])
@@ -60,7 +69,10 @@ def main():
     time.sleep(1)
     allev = wsj.snapshot()
     private_media=[e for e in wsm.snapshot() if e['type']=='agent.media.failed']
-    rec.check('D8: echec media tardif visible au MJ',bool(private_media))
+    if WITH_MEDIA:
+        rec.check('D8: echec media tardif visible au MJ',bool(private_media))
+    else:
+        rec.check('texte seul: aucun événement de génération média',not any(e['type'] in ('agent.media.requested','agent.media.failed','scene.ready','audio.ready') for e in wsm.snapshot()+allev))
     rec.check('D8: echec media absent du flux joueur',not any(e['type']=='agent.media.failed' for e in allev))
     types = collections.Counter(e["type"] for e in allev)
     rec.data["ws_event_types"] = dict(types)
@@ -87,29 +99,34 @@ def main():
     (out / "journal.md").write_text(md.text)
     X = second_campaign(rec, W); rec.data['second_campaign'] = X
     rec.data['archive_cycle'] = archive_cycle(rec, W, X)
-    # media : fournisseurs reels (attendu: refus catalogue) puis fixtures
-    media = {}
-    for kind, body, prov in (("images", {"image": {"type": "scene", "prompt": "A smoky harbor tavern, warm lantern light, fantasy illustration", "width": 512, "height": 512, "lang": "en"}}, "fake-image"),
-                             ("speech", {"speech": {"text": "Bienvenue au Flacon rouille.", "lang": "fr"}}, "fake-speech")):
-        for label, extra in (("fournisseur reel OpenRouter", {}), ("fixture " + prov, {"provider": prov})):
-            b2 = json.loads(json.dumps(body))
-            if prov == "fake-speech" and extra: b2["speech"]["format"] = "wav"
-            r = mj.api("media", "POST", "/api/v1/" + kind, json={**b2, "campaign_ref": W["campaign"], **extra})
-            if r.status_code != 202:
-                media[f"{kind}/{label}"] = {"http": r.status_code, "body": r.text[:200]}; continue
-            jid = r.json()["id"].split("/")[1]; t0 = time.time()
-            v = mj.api("media", "GET", "/api/v1/jobs/" + jid, params={"wait_seconds": 30}).json()
-            media[f"{kind}/{label}"] = {"status": v["status"], "error_code": v["error_code"], "provider": v["provider"], "model": v["model"], "assets": v["asset_ids"], "seconds": round(time.time() - t0, 2)}
-            if v["asset_ids"]:
-                a = v["asset_ids"][0].split("/")[1]
-                f = mj.api("media", "GET", f"/api/v1/assets/{a}/file"); media[f"{kind}/{label}"]["file"] = {"http": f.status_code, "bytes": len(f.content), "ctype": f.headers.get("content-type")}
-    rec.data["media"] = media
-    rec.check("media: image generee (fixture fake-image) et fichier servi", media.get("images/fixture fake-image", {}).get("status") == "done" and media["images/fixture fake-image"].get("file", {}).get("http") == 200, media)
-    rec.check("media: voix generee (fixture fake-speech) et fichier servi", media.get("speech/fixture fake-speech", {}).get("status") == "done" and media["speech/fixture fake-speech"].get("file", {}).get("http") == 200, media)
-    rec.product('media: image reelle OpenRouter (modele gratuit)', media.get('images/fournisseur reel OpenRouter', {}).get('status') == 'done', media.get('images/fournisseur reel OpenRouter'))
-    rec.product('media: voix reelle OpenRouter', media.get('speech/fournisseur reel OpenRouter', {}).get('status') == 'done', media.get('speech/fournisseur reel OpenRouter'))
-    mj_media_events = [e["type"] for e in allev if e["type"] in ("scene.ready", "audio.ready", "map.updated")]
-    rec.data["table_media_events"] = mj_media_events
+    if WITH_MEDIA:
+        # media : fournisseurs reels (attendu: refus catalogue) puis fixtures
+        media = {}
+        for kind, body, prov in (("images", {"image": {"type": "scene", "prompt": "A smoky harbor tavern, warm lantern light, fantasy illustration", "width": 512, "height": 512, "lang": "en"}}, "fake-image"),
+                                 ("speech", {"speech": {"text": "Bienvenue au Flacon rouille.", "lang": "fr"}}, "fake-speech")):
+            for label, extra in (("fournisseur reel OpenRouter", {}), ("fixture " + prov, {"provider": prov})):
+                b2 = json.loads(json.dumps(body))
+                if prov == "fake-speech" and extra: b2["speech"]["format"] = "wav"
+                r = mj.api("media", "POST", "/api/v1/" + kind, json={**b2, "campaign_ref": W["campaign"], **extra})
+                if r.status_code != 202:
+                    media[f"{kind}/{label}"] = {"http": r.status_code, "body": r.text[:200]}; continue
+                jid = r.json()["id"].split("/")[1]; t0 = time.time()
+                v = mj.api("media", "GET", "/api/v1/jobs/" + jid, params={"wait_seconds": 30}).json()
+                media[f"{kind}/{label}"] = {"status": v["status"], "error_code": v["error_code"], "provider": v["provider"], "model": v["model"], "assets": v["asset_ids"], "seconds": round(time.time() - t0, 2)}
+                if v["asset_ids"]:
+                    a = v["asset_ids"][0].split("/")[1]
+                    f = mj.api("media", "GET", f"/api/v1/assets/{a}/file"); media[f"{kind}/{label}"]["file"] = {"http": f.status_code, "bytes": len(f.content), "ctype": f.headers.get("content-type")}
+        rec.data["media"] = media
+        rec.check("media: image generee (fixture fake-image) et fichier servi", media.get("images/fixture fake-image", {}).get("status") == "done" and media["images/fixture fake-image"].get("file", {}).get("http") == 200, media)
+        rec.check("media: voix generee (fixture fake-speech) et fichier servi", media.get("speech/fixture fake-speech", {}).get("status") == "done" and media["speech/fixture fake-speech"].get("file", {}).get("http") == 200, media)
+        rec.product('media: image reelle OpenRouter (modele gratuit)', media.get('images/fournisseur reel OpenRouter', {}).get('status') == 'done', media.get('images/fournisseur reel OpenRouter'))
+        rec.product('media: voix reelle OpenRouter', media.get('speech/fournisseur reel OpenRouter', {}).get('status') == 'done', media.get('speech/fournisseur reel OpenRouter'))
+        mj_media_events = [e["type"] for e in allev if e["type"] in ("scene.ready", "audio.ready", "map.updated")]
+        rec.data["table_media_events"] = mj_media_events
+    else:
+        r = mj.api('media','GET','/api/v1/assets',params={'campaign_ref':W['campaign']})
+        rec.check('media: lecture seule du catalogue, sans génération',r.status_code==200,r.status_code)
+        rec.data['media_mode'] = 'off'
     # cout et budget gm-agents
     s = mj.api("gm-agents", "GET", f"/api/v1/sessions/{gm}", aud="rpg-gm-agents")
     rec.data["gm_session"] = s.json() if s.status_code == 200 else {"http": s.status_code}
@@ -124,6 +141,11 @@ def main():
     def count(svc, pat): return len(re.findall(pat, logs[svc]))
     ga = logs["gm-agents"]
     tools = collections.Counter((m.group(2), m.group(1), m.group(3)) for m in re.finditer(r'"tool": "([^"]+)", "upstream": "([^"]+)", "role": "[^"]*", "ok": (true|false)', ga))
+    if not WITH_MEDIA:
+        rec.check('texte seul: aucun POST de génération dans les logs media',not any('"method": "POST"' in line and re.search(r'/api/v1/(images|speech)',line) for line in logs['media'].splitlines()))
+        rec.check('gratuit strict: coût de session nul',rec.data['gm_session'].get('spent_eur') == 0,rec.data['gm_session'].get('spent_eur'))
+        calls = [json.loads(line) for line in ga.splitlines() if '"event": "tool.call"' in line]
+        rec.check('texte seul: aucun appel generate_image/generate_speech',not any(c.get('tool') in ('generate_image','generate_speech') for c in calls))
     rec.data["gm_agents_tool_calls"] = {f"{u}:{t}:ok={o}": n for (u, t, o), n in tools.items()}
     proof = {
       "hub": count("hub", r'"method": "POST"') , "rules": count("rules", r'"route": "/mcp"|/api/v1/editions'), "characters": count("characters", r'"route": "/mcp"'),
