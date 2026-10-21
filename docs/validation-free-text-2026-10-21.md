@@ -1,14 +1,16 @@
 # Validation de la livraison texte gratuite — 21 octobre 2026
 
-## Périmètre et verdict courant
+> Mise à jour : Julien a demandé une **bêta sans sauvegarde préalable**, en acceptant les limites connues. [Compte rendu de livraison](beta-2026-10-21.md). Les FAIL de recette ci-dessous restent inchangés ; ils ne sont plus un préalable imposé à cette bêta.
+
+## Périmètre et verdict de recette
 
 Décision utilisateur : MJ automatique texte seul, modèles gratuits configurés
 côté serveur, aucune image/voix, aucun recours payant. Le choix du modèle par le
 MJ est différé dans la tâche gm20. Le banc qualitatif reste complémentaire.
 
-**Livraison pas encore validée** : le socle technique et l’aller-retour de
+**Recette complète pas encore validée** : le socle technique et l’aller-retour de
 sauvegarde sont vérifiés, mais les premières recettes avec modèles gratuits
-échouent. Aucun push ni changement de production. L’ancienne partie payante
+échouent. Ce verdict ne décrit pas la disponibilité de la bêta autorisée ensuite. L’ancienne partie payante
 10/10 ne prouve pas ce nouveau périmètre.
 
 ## Code candidat et protection gratuite
@@ -171,11 +173,11 @@ Les anciens rapports restent inchangés, avec un supplément de nettoyage. Le
 scénario reproductible est [backup_rehearsal.py](../e2e/backup_rehearsal.py).
 Cette preuve utilise les configurations et secrets déjà présents. Elle ne valide pas une reconstruction complète d’un NAS perdu et ne remplace pas une sauvegarde de production.
 
-## Conditions restantes de livraison
+## Conditions du plan initial (avant décision bêta)
 
 1. Valider une partie technique complète avec une configuration gratuite réelle.
 2. Fournir la clé **publique** age pour sauvegarder la production avant ses
-   migrations ; l’identité privée reste hors NAS. La question est déjà posée.
+   migrations ; l’identité privée reste hors NAS. Cette condition a été levée par Julien pour la bêta ; aucune clé n’est demandée pour cette livraison.
 3. Exécuter le [plan de livraison](deployment-plan-2026-10-21.md) avec manifeste
    Git/images, sauvegarde production et contrôles après migration. Aucun push
    n’est inclus sans destination et instruction explicites.

@@ -1,6 +1,8 @@
 # Livraison proposée après validation — 21 octobre 2026
 
-**Préparation uniquement. Aucun push ni déploiement de cette livraison n'est autorisé par ce document.** La production existante `rpgplat` continue de tourner ; les essais ont visé `rpgplat-test`.
+> Décision ultérieure de Julien : livraison bêta autorisée sans sauvegarde préalable, avec les limites gratuites connues. Voir [le compte rendu bêta](beta-2026-10-21.md). Les conditions ci-dessous décrivent le plan initial ; elles ne constituent plus un blocage de cette bêta.
+
+**Plan initial de préparation**, antérieur à la décision bêta ci-dessus. Il ne constitue pas à lui seul une autorisation de déploiement ; celle de Julien est consignée dans le compte rendu bêta. Les preuves de recette initiales visent `rpgplat-test`, la bêta est livrée sur `rpgplat`.
 
 ## Révisions candidates
 
