@@ -36,7 +36,7 @@ création ou liaison idempotente peut donc attendre le renouvellement normal
 explicite de campagne ne masque ce délai.
 
 Par défaut, la recette cible la livraison **texte seul, modèles gratuits**.
-Elle exige dix tours terminés, le combat autoritaire, les recherches du codex,
+Elle exige dix tours au statut `completed`, le combat autoritaire, les recherches du codex,
 les droits, la reprise de liaison et la présence, sans appel image/voix ni coût
 calculé. Le client LLM impose également les prix fournisseur nuls et vérifie le
 coût annoncé dans chaque réponse ; les paramètres du scénario ne remplacent
@@ -96,3 +96,8 @@ Le défaut reste60kjetons/tour et120s. L’essai gratuit120k/240s est un profil
 **expérimental distinct**, avec session1500k et coût nul strict. Ses résultats
 ne remplacent pas les essais précédents ; l’adopter demande une recette
 réussie et des latences acceptables. Le nombre de tours d’outils reste borné.
+
+Les erreurs du flux MJ et les refus mécaniques sont enregistrés séparément
+dans les artefacts privés. Un statut `completed` peut contenir un refus
+explicite ; il prouve la fin du traitement et ne mesure pas la justesse du
+modèle ni la résolution effective de toutes les actions demandées.

@@ -65,6 +65,8 @@ def main():
                        for e in evs if e["type"] == "agent.error"]
         t["gm_errors"] = [e.get("payload", {}).get("data", {}).get("error", {})
                           for e in wsm.snapshot()[nm0:] if e["type"] == "agent.error"]
+        t["gm_refusals"] = [e.get("payload", {}).get("data", {})
+                            for e in wsm.snapshot()[nm0:] if e["type"] == "agent.resolution.refused"]
         t["view"] = {k: v for k, v in (t.get("view") or {}).items() if k in ("status", "error_code", "gm_turn_id")}
         if t.get('action_id') and t.get('status') == 'completed':
             mj.api('table','POST',base+'/actions/'+t['action_id'].removeprefix('action/')+'/events/refresh')

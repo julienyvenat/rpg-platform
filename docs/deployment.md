@@ -121,13 +121,16 @@ automatique**. Le retour arrière est la **restauration d'une sauvegarde faite a
 
 ```bash
 cd /chemin/vers/rpg-platform                 # dossier de production
+export COMPOSE_ENV_FILES=.env.production     # configuration de production, sans afficher son contenu
 scripts/platform.sh backup                   # chiffrée (age), contient les dumps pg_dump -Fc de hub ET codex + volumes
-ls -l backups/                               # vérifier le dossier horodaté, SHA256SUMS, MANIFEST ; copier l'identité age hors du NAS
+ls -l backups/                               # vérifier le dossier horodaté, SHA256SUMS, MANIFEST
 ```
 
 Vérifier que `hub.dump.age` et `codex.dump.age` sont présents et non vides, et que `age -d` (identité privée sur votre poste)
-déchiffre bien un dump. Les dumps Postgres sont cohérents à chaud ; arrêter les services applicatifs avant ne sert que pour les
-SQLite (media, characters, gm-agents, table), pas modifiés par cette opération.
+déchiffre bien un dump. Pour l’ensemble cohérent des données, arrêter les applications pendant une fenêtre sans partie,
+en conservant Postgres démarré pour les dumps. Ne pas utiliser `down`. L’identité privée age reste sur le poste externe ;
+seule sa clé publique est configurée sur le NAS. Les dumps Postgres sont cohérents par base, pas une transaction globale
+entre services en cours d’écriture.
 
 ### 3. Ordre de déploiement (ne recréer QUE les services concernés)
 
@@ -347,11 +350,18 @@ scripts/platform.sh up && scripts/platform.sh smoke      # après le restore : a
   les noms de base sont passés en arguments positionnels) et les sommes de contrôle, déchiffre **tout** vers un espace
   temporaire en mode 700 (`RPG_RESTORE_TMPDIR`, défaut `$XDG_RUNTIME_DIR` sinon `/tmp`) supprimé en sortie quoi qu'il arrive,
   refuse toute archive contenant un chemin absolu, un `..`, un lien (symbolique ou dur), un fichier spécial, un propriétaire
-  autre que l'UID du service (10001 ; 1000 pour `media_data`) ou un bit setuid/setgid/sticky, et **seulement ensuite**
+  autre que les UID/GID configurés du service (`<SERVICE>_UID`/`<SERVICE>_GID`, défaut10001) ou un bit setuid/setgid/sticky, et **seulement ensuite**
   arrête les services applicatifs du projet (jamais d'autres projets), remplace bases et volumes, puis laisse tout arrêté.
   L'extraction a lieu dans un conteneur sans réseau, racine en lecture seule, `cap-drop ALL` + `CHOWN/FOWNER/DAC_OVERRIDE`.
   Écart assumé : pas de `--no-same-owner`, car les propriétaires numériques (UID 10001 des services) doivent être conservés
   pour que les services puissent réécrire dans leur volume.
+- Configuration effective : environnement du processus prioritaire, puis fichiers `COMPOSE_ENV_FILES` dans l’ordre
+  (dernier gagnant), sinon `.env`. Lecture littérale sans exécution ni interpolation ; utiliser des valeurs publiques
+  littérales pour domaine, réseau, destinataire et UID/GID. Les mêmes fichiers doivent décrire les propriétaires au restore.
+- Limite de portée : les archives de données n’incluent ni `.env.production`, ni `compose.override.yaml`, ni les secrets
+  montés hors volumes. Les sauvegarder séparément, chiffrés et hors NAS, avec le manifeste Git/images pour reconstruire
+  une machine perdue. Le replay isolé prouve le remplacement des données avec configuration et secrets déjà présents,
+  pas une reconstruction complète du NAS.
 - Éprouvée en local : marqueur écrit en base et dans un volume (propriétaire 10001), sauvegarde chiffrée, suppression des
   marqueurs, restauration, marqueurs et propriétaire retrouvés, smoke de nouveau complet.
 

@@ -1,5 +1,7 @@
 # Validation de la plateforme — 21 octobre 2026
 
+> Rapport historique de la partie avec le modèle payant de test, antérieur à la décision texte seul gratuite. État courant : [livraison texte gratuite](validation-free-text-2026-10-21.md). Les résultats ci-dessous restent inchangés ; leurs réserves produit ne définissent plus le périmètre actuel.
+
 ## Verdict et portée
 
 La troisième partie sur `rpgplat-test` termine **10 tours sur 10** avec le modèle déjà configuré en test : `openai/gpt-4.1-mini` via OpenRouter. Elle ne valide ni le choix du modèle de production, ni les médias réels. Aucun push ni déploiement production effectué.
