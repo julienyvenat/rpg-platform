@@ -17,7 +17,10 @@ try {
   await page.goto('https://hub.jdr.test/login');
   await page.locator('input:not([type=password])').first().fill('e2e-mj');
   await page.locator('input[type=password]').first().fill(users['e2e-mj']);
+  const loginReply = page.waitForResponse(r => new URL(r.url()).pathname === '/api/v1/auth/login' && r.request().method() === 'POST');
   await page.locator('button[type=submit], form button').first().click();
+  const expectedSubject = (await (await loginReply).json()).user.id;
+  if (!expectedSubject) throw new Error('Login did not establish a subject');
   await page.waitForURL(/dashboard/); await shot('01-dashboard');
   rec('hub UI: connexion du MJ, tableau de bord', /dashboard/.test(page.url()));
   const txt = await page.locator('main').innerText();
@@ -28,13 +31,28 @@ try {
   const jt = await page.locator('main').innerText();
   rec('hub UI: journal de partie affiche des entrees', jt.length > 200, jt.slice(0, 200));
   for (const svc of ['characters', 'codex']) {
-    await page.goto(`https://${svc}.jdr.test/`); await page.waitForLoadState('networkidle'); await page.waitForTimeout(1500);
-    if (/oauth\/authorize/.test(page.url()) || /consent|Autoriser|Authorize/i.test(await page.locator('body').innerText())) {
-      const btn = page.locator('button:has-text("Autoriser"), button:has-text("Authorize"), button:has-text("Continuer"), button[type=submit]').first();
-      if (await btn.count()) { await btn.click(); await page.waitForLoadState('networkidle'); await page.waitForTimeout(1500); }
+    await page.goto(`https://${svc}.jdr.test/`);
+    const anonymous = await page.goto(`https://${svc}.jdr.test/auth/me`);
+    if (anonymous.status() !== 401) throw new Error(`${svc}: fresh context should be anonymous, got ${anonymous.status()}`);
+    await page.goto(`https://${svc}.jdr.test/`);
+    await page.getByRole('button', {name: 'Se connecter avec RPG Hub', exact: true}).click();
+    await page.waitForLoadState('networkidle');
+    if (new URL(page.url()).hostname === 'hub.jdr.test') {
+      await page.getByRole('button', {name: 'Continuer / Continue', exact: true}).click();
     }
-    await shot('04-' + svc); const t = await page.locator('body').innerText();
-    rec(`SSO ${svc}: arrivee sur l'UI ${svc} connectee`, page.url().includes(svc + '.jdr.test') && !/invalid_client|403|erreur/i.test(t.slice(0, 300)), page.url() + ' ' + t.slice(0, 160));
+    await page.waitForURL(u => u.hostname === `${svc}.jdr.test` && u.pathname === '/');
+    await page.waitForLoadState('networkidle');
+    // Navigate to the same-origin API: the server-rendered landing deliberately
+    // has connect-src 'none', so evaluating fetch there is blocked by its CSP.
+    const me = await page.goto(`https://${svc}.jdr.test/auth/me`);
+    const principal = await me.json();
+    const identity = {status: me.status(), subject: principal.subject};
+    await page.goto(`https://${svc}.jdr.test/`);
+    await shot('04-' + svc);
+    const text = await page.locator('body').innerText();
+    rec(`SSO ${svc}: callback et identité MJ authentifiée`,
+      identity.status === 200 && identity.subject === expectedSubject && text.includes('Connexion active pour'),
+      JSON.stringify({url: page.url(), status: identity.status, subject: identity.subject}));
   }
 } catch (e) { rec('exception', false, String(e).slice(0, 300)); await shot('99-erreur').catch(() => {}); }
 fs.writeFileSync(out + '/results.json', JSON.stringify(res, null, 1)); console.log('UI RESULTS', out);

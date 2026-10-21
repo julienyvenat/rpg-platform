@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Partie de bout en bout (pile de TEST rpgplat-test). Usage : python3 e2e/run.py  -> results/<horodatage>/"""
-import sys, json, time, uuid, re, collections, subprocess
+import sys, json, time, uuid, re, collections, subprocess, statistics
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from rec import Rec
@@ -123,9 +123,6 @@ def main():
         (out / f"log-{svc}.txt").write_text(txt)
     def count(svc, pat): return len(re.findall(pat, logs[svc]))
     ga = logs["gm-agents"]
-    successful_codex = sum(1 for line in ga.splitlines() if '"event": "tool.call"' in line
-                           and '"tool": "search_lore"' in line and '"upstream": "codex"' in line
-                           and '"ok": true' in line)
     tools = collections.Counter((m.group(2), m.group(1), m.group(3)) for m in re.finditer(r'"tool": "([^"]+)", "upstream": "([^"]+)", "role": "[^"]*", "ok": (true|false)', ga))
     rec.data["gm_agents_tool_calls"] = {f"{u}:{t}:ok={o}": n for (u, t, o), n in tools.items()}
     proof = {
@@ -143,19 +140,24 @@ def main():
         except Exception: return None
     gl = [(ts(l), l) for l in logs["gm-agents"].splitlines() if '"event": "tool.call"' in l]
     for t in turns:
-        c = collections.Counter(); 
+        c = collections.Counter(); lore_ok = 0
         for tt, l in gl:
             if tt and t["t0"] <= tt <= t["t1"] + 1 and not json.loads(l).get("cached", False):
                 m = re.search(r'"tool": "([^"]+)", "upstream": "([^"]+)"', l)
                 if m: c[m.group(2) + ":" + m.group(1)] += 1
+                event = json.loads(l)
+                if t["t0"] <= tt <= t["t1"] and event.get("upstream") == "codex" and event.get("tool") == "search_lore" and event.get("ok") is True:
+                    lore_ok += 1
         t["tool_calls"] = dict(c)
+        t["successful_lore_reads"] = lore_ok
     rec.data['authority_reads_per_turn'] = [t['tool_calls'].get('characters:get_character_authority', 0) for t in turns]
-    rec.check('D4: codex lu en tour joueur', successful_codex>=10)
+    rec.data['successful_lore_reads_per_turn'] = [t['successful_lore_reads'] for t in turns]
+    rec.check('D4: codex lu avec succès dans chaque tour joueur', len(turns)==10 and all(t['successful_lore_reads']>=1 for t in turns),rec.data['successful_lore_reads_per_turn'])
     rec.data["get_character_per_turn"] = [t["tool_calls"].get("characters:get_character", 0) for t in turns]
     rec.check('D6: au plus4lectures completes par tour (hors metadata fraiches)', all(n<=4 for n in rec.data['get_character_per_turn']), rec.data['get_character_per_turn'])
     lat = [t["seconds"] for t in turns if t.get("status") == "completed"]
     if lat:
-        ls = sorted(lat); rec.data["latency"] = {"n": len(ls), "min": ls[0], "median": ls[len(ls)//2], "max": ls[-1], "mean": round(sum(ls)/len(ls), 2)}
+        ls = sorted(lat); rec.data["latency"] = {"n": len(ls), "min": ls[0], "median": round(statistics.median(ls), 3), "max": ls[-1], "mean": round(sum(ls)/len(ls), 2)}
     rec.data["world_setup_seconds"] = round(t_world, 1); rec.data["total_seconds"] = round(time.time() - t_start, 1)
     rec.data["ids"] = {k: v for k, v in W.items() if isinstance(v, str)}
     (out / "results.json").write_text(json.dumps({"checks": rec.checks, "notes": rec.notes, "data": rec.data}, indent=1, ensure_ascii=False, default=str))
