@@ -55,7 +55,7 @@ conservés ; applicationsTEST toujours arrêtées. Images antérieures conservé
 sous `before-description-20261023`, pas de sauvegarde selon décision bêta existante.
 
 Audit de livraison indépendant : **PASS_WITH_DOCUMENTED_SMOKE_EXCEPTIONS**,
-16contrôles validés. Preuves `.local/releases/description-20261023/` : manifestes,
+17contrôles validés. Preuves `.local/releases/description-20261023/` : manifestes,
 `runtime.json`, `tests.json`, `live-proposal.json`, `review.json`, `schemas.json`.
 
 Réserve opérationnelle explicite : le smoke général a2FAIL car les conteneurs
