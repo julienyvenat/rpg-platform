@@ -101,3 +101,10 @@ Les erreurs du flux MJ et les refus mécaniques sont enregistrés séparément
 dans les artefacts privés. Un statut `completed` peut contenir un refus
 explicite ; il prouve la fin du traitement et ne mesure pas la justesse du
 modèle ni la résolution effective de toutes les actions demandées.
+
+Après livraison du chat sur la pile de test, `node e2e/chat.mjs` vérifie les deux
+salons avec deux vrais navigateurs authentifiés Hub : échanges joueur/MJ, reprise
+WebSocket, texte échappé, historique après rechargement et absence de POST de tour
+IA pour une conversation ordinaire. Les secrets et captures restent dans le
+répertoire isolé voisin. Le script utilise la partie indiquée dans son
+`.local/world.json` ; il ne cible jamais la production.

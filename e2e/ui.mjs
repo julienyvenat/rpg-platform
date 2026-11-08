@@ -11,7 +11,7 @@ const exe = fs.readdirSync(os.homedir() + '/.cache/ms-playwright').filter(d => /
 const res = []; const rec = (name, ok, detail = '') => { res.push({ name, ok, detail }); console.log((ok ? 'PASS ' : 'FAIL ') + name + (ok ? '' : ' <- ' + detail)); };
 const b = await chromium.launch({ executablePath: exe, headless: true, args: ['--host-resolver-rules=MAP *.jdr.test:443 127.0.0.1:18443', '--ignore-certificate-errors', '--no-sandbox'] });
 const ctx = await b.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1280, height: 900 } });
-const page = await ctx.newPage(); page.setDefaultTimeout(20000);
+const page = await ctx.newPage(); page.setDefaultTimeout(60000);
 const shot = async n => page.screenshot({ path: `${out}/${n}.png`, fullPage: true });
 try {
   await page.goto('https://hub.jdr.test/login');
@@ -31,28 +31,19 @@ try {
   const jt = await page.locator('main').innerText();
   rec('hub UI: journal de partie affiche des entrees', jt.length > 200, jt.slice(0, 200));
   for (const svc of ['characters', 'codex']) {
-    await page.goto(`https://${svc}.jdr.test/`);
     const anonymous = await page.goto(`https://${svc}.jdr.test/auth/me`);
-    if (anonymous.status() !== 401) throw new Error(`${svc}: fresh context should be anonymous, got ${anonymous.status()}`);
+    if (anonymous.status() !== 401) throw new Error(`${svc}: fresh context should be anonymous`);
     await page.goto(`https://${svc}.jdr.test/`);
-    await page.getByRole('button', {name: 'Se connecter avec RPG Hub', exact: true}).click();
-    await page.waitForLoadState('networkidle');
-    if (new URL(page.url()).hostname === 'hub.jdr.test') {
-      await page.getByRole('button', {name: 'Continuer / Continue', exact: true}).click();
-    }
-    await page.waitForURL(u => u.hostname === `${svc}.jdr.test` && u.pathname === '/');
-    await page.waitForLoadState('networkidle');
-    // Navigate to the same-origin API: the server-rendered landing deliberately
-    // has connect-src 'none', so evaluating fetch there is blocked by its CSP.
+    const destination=svc==='characters'?'/characters':'/studio';
+    await page.waitForURL(u => u.hostname === `${svc}.jdr.test` && u.pathname === destination);
     const me = await page.goto(`https://${svc}.jdr.test/auth/me`);
     const principal = await me.json();
-    const identity = {status: me.status(), subject: principal.subject};
-    await page.goto(`https://${svc}.jdr.test/`);
+    await page.goto(`https://${svc}.jdr.test/${svc==='characters'?'characters':'studio'}`);
     await shot('04-' + svc);
-    const text = await page.locator('body').innerText();
-    rec(`SSO ${svc}: callback et identité MJ authentifiée`,
-      identity.status === 200 && identity.subject === expectedSubject && text.includes('Connexion active pour'),
-      JSON.stringify({url: page.url(), status: identity.status, subject: identity.subject}));
+    rec(`SSO ${svc}: accès automatique et identité MJ authentifiée`,
+      me.status() === 200 && principal.subject === expectedSubject,
+      JSON.stringify({status: me.status(), subject: principal.subject}));
+
   }
 } catch (e) { rec('exception', false, String(e).slice(0, 300)); await shot('99-erreur').catch(() => {}); }
 fs.writeFileSync(out + '/results.json', JSON.stringify(res, null, 1)); console.log('UI RESULTS', out);

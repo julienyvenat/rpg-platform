@@ -67,7 +67,18 @@ done
 for s in hub-init codex-migrate; do
   c="$(cid "rpg-$s")"
   st="$([ -n "$c" ] && docker_run inspect -f '{{.State.Status}}/{{.State.ExitCode}}' "$c")"
-  [ "$st" = "exited/0" ] && pass "rpg-$s (une fois) : $st" || fail "rpg-$s (une fois) : ${st:-absent}"
+  case "$st" in
+    exited/0) pass "rpg-$s (une fois) : $st" ;;
+    "")
+      service="${s%-*}"
+      if [ "$service" = hub ]; then app=hub; else app=codex; fi
+      if docker_run exec -i "$(cid "rpg-$app")" python - "$app" < "$ROOT/scripts/check-schema.py" >/dev/null 2>&1; then
+        pass "rpg-$s absent : schéma effectif $app validé en lecture seule"
+      else
+        fail "rpg-$s absent : schéma effectif $app périmé, incomplet ou inaccessible"
+      fi ;;
+    *) fail "rpg-$s (une fois) : $st" ;;
+  esac
 done
 
 echo "== 2. Routage Traefik par sous-domaine + /healthz"

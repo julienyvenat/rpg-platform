@@ -117,38 +117,38 @@ services:
       - proxy
       - db
     labels:
-      traefik.enable: "true"
-      traefik.docker.network: ${TRAEFIK_NETWORK:-proxy-rpg}
-      traefik.http.routers.rpg-hub.rule: Host(`hub.${PLATFORM_DOMAIN}`)
-      traefik.http.routers.rpg-hub.entrypoints: ${TRAEFIK_HTTPS_ENTRYPOINT:-websecure}
-      traefik.http.routers.rpg-hub.tls: "true"
-      traefik.http.routers.rpg-hub.tls.certresolver: ${TRAEFIK_CERTRESOLVER:-}
-      traefik.http.routers.rpg-hub.service: rpg-hub
-      traefik.http.routers.rpg-hub.middlewares: rpg-hub-headers
+      - "traefik.enable=true"
+      - "traefik.docker.network=${TRAEFIK_NETWORK:-proxy-rpg}"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-hub.rule=Host(`hub.${PLATFORM_DOMAIN}`)"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-hub.entrypoints=${TRAEFIK_HTTPS_ENTRYPOINT:-websecure}"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-hub.tls=true"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-hub.tls.certresolver=${TRAEFIK_CERTRESOLVER:-}"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-hub.service=${COMPOSE_PROJECT_NAME:?}-rpg-hub"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-hub.middlewares=${COMPOSE_PROJECT_NAME:?}-rpg-hub-headers"
       # Routes de connexion (humaines) : limitation de débit par IP source. Les routes machine (service-token, /oauth/token)
       # ne sont PAS limitées ici : tous les services y arrivent par la même IP.
-      traefik.http.routers.rpg-hub-auth.rule: Host(`hub.${PLATFORM_DOMAIN}`) && (Path(`/api/v1/auth/login`) || Path(`/api/v1/auth/register`) || Path(`/api/v1/auth/reset-requests`) || Path(`/api/v1/auth/reset`) || Path(`/oauth/authorize/confirm`))
-      traefik.http.routers.rpg-hub-auth.priority: "1000"
-      traefik.http.routers.rpg-hub-auth.entrypoints: ${TRAEFIK_HTTPS_ENTRYPOINT:-websecure}
-      traefik.http.routers.rpg-hub-auth.tls: "true"
-      traefik.http.routers.rpg-hub-auth.tls.certresolver: ${TRAEFIK_CERTRESOLVER:-}
-      traefik.http.routers.rpg-hub-auth.service: rpg-hub
-      traefik.http.routers.rpg-hub-auth.middlewares: rpg-hub-headers,rpg-hub-ratelimit
-      traefik.http.middlewares.rpg-hub-ratelimit.ratelimit.average: ${LOGIN_RATE_AVERAGE:-10}
-      traefik.http.middlewares.rpg-hub-ratelimit.ratelimit.period: 1m
-      traefik.http.middlewares.rpg-hub-ratelimit.ratelimit.burst: ${LOGIN_RATE_BURST:-5}
-      traefik.http.routers.rpg-hub-http.rule: Host(`hub.${PLATFORM_DOMAIN}`)
-      traefik.http.routers.rpg-hub-http.entrypoints: ${TRAEFIK_HTTP_ENTRYPOINT:-web}
-      traefik.http.routers.rpg-hub-http.middlewares: rpg-hub-https
-      traefik.http.routers.rpg-hub-http.service: rpg-hub
-      traefik.http.middlewares.rpg-hub-https.redirectscheme.scheme: https
-      traefik.http.middlewares.rpg-hub-https.redirectscheme.permanent: "true"
-      traefik.http.middlewares.rpg-hub-headers.headers.stsSeconds: "31536000"
-      traefik.http.middlewares.rpg-hub-headers.headers.stsIncludeSubdomains: "true"
-      traefik.http.middlewares.rpg-hub-headers.headers.contentTypeNosniff: "true"
-      traefik.http.middlewares.rpg-hub-headers.headers.frameDeny: "true"
-      traefik.http.middlewares.rpg-hub-headers.headers.referrerPolicy: strict-origin-when-cross-origin
-      traefik.http.services.rpg-hub.loadbalancer.server.port: "8000"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-hub-auth.rule=Host(`hub.${PLATFORM_DOMAIN}`) && (Path(`/api/v1/auth/login`) || Path(`/api/v1/auth/register`) || Path(`/api/v1/auth/reset-requests`) || Path(`/api/v1/auth/reset`) || Path(`/oauth/authorize/confirm`))"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-hub-auth.priority=1000"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-hub-auth.entrypoints=${TRAEFIK_HTTPS_ENTRYPOINT:-websecure}"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-hub-auth.tls=true"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-hub-auth.tls.certresolver=${TRAEFIK_CERTRESOLVER:-}"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-hub-auth.service=${COMPOSE_PROJECT_NAME:?}-rpg-hub"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-hub-auth.middlewares=${COMPOSE_PROJECT_NAME:?}-rpg-hub-headers,${COMPOSE_PROJECT_NAME:?}-rpg-hub-ratelimit"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-hub-ratelimit.ratelimit.average=${LOGIN_RATE_AVERAGE:-10}"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-hub-ratelimit.ratelimit.period=1m"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-hub-ratelimit.ratelimit.burst=${LOGIN_RATE_BURST:-5}"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-hub-http.rule=Host(`hub.${PLATFORM_DOMAIN}`)"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-hub-http.entrypoints=${TRAEFIK_HTTP_ENTRYPOINT:-web}"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-hub-http.middlewares=${COMPOSE_PROJECT_NAME:?}-rpg-hub-https"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-hub-http.service=${COMPOSE_PROJECT_NAME:?}-rpg-hub"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-hub-https.redirectscheme.scheme=https"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-hub-https.redirectscheme.permanent=true"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-hub-headers.headers.stsSeconds=31536000"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-hub-headers.headers.stsIncludeSubdomains=true"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-hub-headers.headers.contentTypeNosniff=true"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-hub-headers.headers.frameDeny=true"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-hub-headers.headers.referrerPolicy=strict-origin-when-cross-origin"
+      - "traefik.http.services.${COMPOSE_PROJECT_NAME:?}-rpg-hub.loadbalancer.server.port=8000"
 
   # ---------------------------------------------------------------- rules (sans base de données)
   rpg-rules:
@@ -166,26 +166,26 @@ services:
     networks:
       - proxy
     labels:
-      traefik.enable: "true"
-      traefik.docker.network: ${TRAEFIK_NETWORK:-proxy-rpg}
-      traefik.http.routers.rpg-rules.rule: Host(`rules.${PLATFORM_DOMAIN}`)
-      traefik.http.routers.rpg-rules.entrypoints: ${TRAEFIK_HTTPS_ENTRYPOINT:-websecure}
-      traefik.http.routers.rpg-rules.tls: "true"
-      traefik.http.routers.rpg-rules.tls.certresolver: ${TRAEFIK_CERTRESOLVER:-}
-      traefik.http.routers.rpg-rules.service: rpg-rules
-      traefik.http.routers.rpg-rules.middlewares: rpg-rules-headers
-      traefik.http.routers.rpg-rules-http.rule: Host(`rules.${PLATFORM_DOMAIN}`)
-      traefik.http.routers.rpg-rules-http.entrypoints: ${TRAEFIK_HTTP_ENTRYPOINT:-web}
-      traefik.http.routers.rpg-rules-http.middlewares: rpg-rules-https
-      traefik.http.routers.rpg-rules-http.service: rpg-rules
-      traefik.http.middlewares.rpg-rules-https.redirectscheme.scheme: https
-      traefik.http.middlewares.rpg-rules-https.redirectscheme.permanent: "true"
-      traefik.http.middlewares.rpg-rules-headers.headers.stsSeconds: "31536000"
-      traefik.http.middlewares.rpg-rules-headers.headers.stsIncludeSubdomains: "true"
-      traefik.http.middlewares.rpg-rules-headers.headers.contentTypeNosniff: "true"
-      traefik.http.middlewares.rpg-rules-headers.headers.frameDeny: "true"
-      traefik.http.middlewares.rpg-rules-headers.headers.referrerPolicy: strict-origin-when-cross-origin
-      traefik.http.services.rpg-rules.loadbalancer.server.port: "8000"
+      - "traefik.enable=true"
+      - "traefik.docker.network=${TRAEFIK_NETWORK:-proxy-rpg}"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-rules.rule=Host(`rules.${PLATFORM_DOMAIN}`)"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-rules.entrypoints=${TRAEFIK_HTTPS_ENTRYPOINT:-websecure}"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-rules.tls=true"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-rules.tls.certresolver=${TRAEFIK_CERTRESOLVER:-}"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-rules.service=${COMPOSE_PROJECT_NAME:?}-rpg-rules"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-rules.middlewares=${COMPOSE_PROJECT_NAME:?}-rpg-rules-headers"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-rules-http.rule=Host(`rules.${PLATFORM_DOMAIN}`)"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-rules-http.entrypoints=${TRAEFIK_HTTP_ENTRYPOINT:-web}"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-rules-http.middlewares=${COMPOSE_PROJECT_NAME:?}-rpg-rules-https"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-rules-http.service=${COMPOSE_PROJECT_NAME:?}-rpg-rules"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-rules-https.redirectscheme.scheme=https"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-rules-https.redirectscheme.permanent=true"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-rules-headers.headers.stsSeconds=31536000"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-rules-headers.headers.stsIncludeSubdomains=true"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-rules-headers.headers.contentTypeNosniff=true"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-rules-headers.headers.frameDeny=true"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-rules-headers.headers.referrerPolicy=strict-origin-when-cross-origin"
+      - "traefik.http.services.${COMPOSE_PROJECT_NAME:?}-rpg-rules.loadbalancer.server.port=8000"
 
   # ---------------------------------------------------------------- media (volume d'assets /var/media)
   rpg-media:
@@ -239,26 +239,26 @@ services:
     networks:
       - proxy
     labels:
-      traefik.enable: "true"
-      traefik.docker.network: ${TRAEFIK_NETWORK:-proxy-rpg}
-      traefik.http.routers.rpg-media.rule: Host(`media.${PLATFORM_DOMAIN}`)
-      traefik.http.routers.rpg-media.entrypoints: ${TRAEFIK_HTTPS_ENTRYPOINT:-websecure}
-      traefik.http.routers.rpg-media.tls: "true"
-      traefik.http.routers.rpg-media.tls.certresolver: ${TRAEFIK_CERTRESOLVER:-}
-      traefik.http.routers.rpg-media.service: rpg-media
-      traefik.http.routers.rpg-media.middlewares: rpg-media-headers
-      traefik.http.routers.rpg-media-http.rule: Host(`media.${PLATFORM_DOMAIN}`)
-      traefik.http.routers.rpg-media-http.entrypoints: ${TRAEFIK_HTTP_ENTRYPOINT:-web}
-      traefik.http.routers.rpg-media-http.middlewares: rpg-media-https
-      traefik.http.routers.rpg-media-http.service: rpg-media
-      traefik.http.middlewares.rpg-media-https.redirectscheme.scheme: https
-      traefik.http.middlewares.rpg-media-https.redirectscheme.permanent: "true"
-      traefik.http.middlewares.rpg-media-headers.headers.stsSeconds: "31536000"
-      traefik.http.middlewares.rpg-media-headers.headers.stsIncludeSubdomains: "true"
-      traefik.http.middlewares.rpg-media-headers.headers.contentTypeNosniff: "true"
-      traefik.http.middlewares.rpg-media-headers.headers.frameDeny: "true"
-      traefik.http.middlewares.rpg-media-headers.headers.referrerPolicy: strict-origin-when-cross-origin
-      traefik.http.services.rpg-media.loadbalancer.server.port: "8000"
+      - "traefik.enable=true"
+      - "traefik.docker.network=${TRAEFIK_NETWORK:-proxy-rpg}"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-media.rule=Host(`media.${PLATFORM_DOMAIN}`)"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-media.entrypoints=${TRAEFIK_HTTPS_ENTRYPOINT:-websecure}"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-media.tls=true"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-media.tls.certresolver=${TRAEFIK_CERTRESOLVER:-}"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-media.service=${COMPOSE_PROJECT_NAME:?}-rpg-media"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-media.middlewares=${COMPOSE_PROJECT_NAME:?}-rpg-media-headers"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-media-http.rule=Host(`media.${PLATFORM_DOMAIN}`)"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-media-http.entrypoints=${TRAEFIK_HTTP_ENTRYPOINT:-web}"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-media-http.middlewares=${COMPOSE_PROJECT_NAME:?}-rpg-media-https"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-media-http.service=${COMPOSE_PROJECT_NAME:?}-rpg-media"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-media-https.redirectscheme.scheme=https"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-media-https.redirectscheme.permanent=true"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-media-headers.headers.stsSeconds=31536000"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-media-headers.headers.stsIncludeSubdomains=true"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-media-headers.headers.contentTypeNosniff=true"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-media-headers.headers.frameDeny=true"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-media-headers.headers.referrerPolicy=strict-origin-when-cross-origin"
+      - "traefik.http.services.${COMPOSE_PROJECT_NAME:?}-rpg-media.loadbalancer.server.port=8000"
 
   # ---------------------------------------------------------------- characters (SQLite sur volume)
   rpg-characters:
@@ -302,26 +302,26 @@ services:
     networks:
       - proxy
     labels:
-      traefik.enable: "true"
-      traefik.docker.network: ${TRAEFIK_NETWORK:-proxy-rpg}
-      traefik.http.routers.rpg-characters.rule: Host(`characters.${PLATFORM_DOMAIN}`)
-      traefik.http.routers.rpg-characters.entrypoints: ${TRAEFIK_HTTPS_ENTRYPOINT:-websecure}
-      traefik.http.routers.rpg-characters.tls: "true"
-      traefik.http.routers.rpg-characters.tls.certresolver: ${TRAEFIK_CERTRESOLVER:-}
-      traefik.http.routers.rpg-characters.service: rpg-characters
-      traefik.http.routers.rpg-characters.middlewares: rpg-characters-headers
-      traefik.http.routers.rpg-characters-http.rule: Host(`characters.${PLATFORM_DOMAIN}`)
-      traefik.http.routers.rpg-characters-http.entrypoints: ${TRAEFIK_HTTP_ENTRYPOINT:-web}
-      traefik.http.routers.rpg-characters-http.middlewares: rpg-characters-https
-      traefik.http.routers.rpg-characters-http.service: rpg-characters
-      traefik.http.middlewares.rpg-characters-https.redirectscheme.scheme: https
-      traefik.http.middlewares.rpg-characters-https.redirectscheme.permanent: "true"
-      traefik.http.middlewares.rpg-characters-headers.headers.stsSeconds: "31536000"
-      traefik.http.middlewares.rpg-characters-headers.headers.stsIncludeSubdomains: "true"
-      traefik.http.middlewares.rpg-characters-headers.headers.contentTypeNosniff: "true"
-      traefik.http.middlewares.rpg-characters-headers.headers.frameDeny: "true"
-      traefik.http.middlewares.rpg-characters-headers.headers.referrerPolicy: strict-origin-when-cross-origin
-      traefik.http.services.rpg-characters.loadbalancer.server.port: "8002"
+      - "traefik.enable=true"
+      - "traefik.docker.network=${TRAEFIK_NETWORK:-proxy-rpg}"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-characters.rule=Host(`characters.${PLATFORM_DOMAIN}`)"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-characters.entrypoints=${TRAEFIK_HTTPS_ENTRYPOINT:-websecure}"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-characters.tls=true"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-characters.tls.certresolver=${TRAEFIK_CERTRESOLVER:-}"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-characters.service=${COMPOSE_PROJECT_NAME:?}-rpg-characters"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-characters.middlewares=${COMPOSE_PROJECT_NAME:?}-rpg-characters-headers"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-characters-http.rule=Host(`characters.${PLATFORM_DOMAIN}`)"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-characters-http.entrypoints=${TRAEFIK_HTTP_ENTRYPOINT:-web}"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-characters-http.middlewares=${COMPOSE_PROJECT_NAME:?}-rpg-characters-https"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-characters-http.service=${COMPOSE_PROJECT_NAME:?}-rpg-characters"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-characters-https.redirectscheme.scheme=https"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-characters-https.redirectscheme.permanent=true"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-characters-headers.headers.stsSeconds=31536000"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-characters-headers.headers.stsIncludeSubdomains=true"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-characters-headers.headers.contentTypeNosniff=true"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-characters-headers.headers.frameDeny=true"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-characters-headers.headers.referrerPolicy=strict-origin-when-cross-origin"
+      - "traefik.http.services.${COMPOSE_PROJECT_NAME:?}-rpg-characters.loadbalancer.server.port=8002"
 
   # ---------------------------------------------------------------- codex (PostgreSQL, extension vector)
   rpg-codex-migrate:
@@ -386,26 +386,26 @@ services:
       - proxy
       - db
     labels:
-      traefik.enable: "true"
-      traefik.docker.network: ${TRAEFIK_NETWORK:-proxy-rpg}
-      traefik.http.routers.rpg-codex.rule: Host(`codex.${PLATFORM_DOMAIN}`)
-      traefik.http.routers.rpg-codex.entrypoints: ${TRAEFIK_HTTPS_ENTRYPOINT:-websecure}
-      traefik.http.routers.rpg-codex.tls: "true"
-      traefik.http.routers.rpg-codex.tls.certresolver: ${TRAEFIK_CERTRESOLVER:-}
-      traefik.http.routers.rpg-codex.service: rpg-codex
-      traefik.http.routers.rpg-codex.middlewares: rpg-codex-headers
-      traefik.http.routers.rpg-codex-http.rule: Host(`codex.${PLATFORM_DOMAIN}`)
-      traefik.http.routers.rpg-codex-http.entrypoints: ${TRAEFIK_HTTP_ENTRYPOINT:-web}
-      traefik.http.routers.rpg-codex-http.middlewares: rpg-codex-https
-      traefik.http.routers.rpg-codex-http.service: rpg-codex
-      traefik.http.middlewares.rpg-codex-https.redirectscheme.scheme: https
-      traefik.http.middlewares.rpg-codex-https.redirectscheme.permanent: "true"
-      traefik.http.middlewares.rpg-codex-headers.headers.stsSeconds: "31536000"
-      traefik.http.middlewares.rpg-codex-headers.headers.stsIncludeSubdomains: "true"
-      traefik.http.middlewares.rpg-codex-headers.headers.contentTypeNosniff: "true"
-      traefik.http.middlewares.rpg-codex-headers.headers.frameDeny: "true"
-      traefik.http.middlewares.rpg-codex-headers.headers.referrerPolicy: strict-origin-when-cross-origin
-      traefik.http.services.rpg-codex.loadbalancer.server.port: "8000"
+      - "traefik.enable=true"
+      - "traefik.docker.network=${TRAEFIK_NETWORK:-proxy-rpg}"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-codex.rule=Host(`codex.${PLATFORM_DOMAIN}`)"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-codex.entrypoints=${TRAEFIK_HTTPS_ENTRYPOINT:-websecure}"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-codex.tls=true"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-codex.tls.certresolver=${TRAEFIK_CERTRESOLVER:-}"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-codex.service=${COMPOSE_PROJECT_NAME:?}-rpg-codex"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-codex.middlewares=${COMPOSE_PROJECT_NAME:?}-rpg-codex-headers"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-codex-http.rule=Host(`codex.${PLATFORM_DOMAIN}`)"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-codex-http.entrypoints=${TRAEFIK_HTTP_ENTRYPOINT:-web}"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-codex-http.middlewares=${COMPOSE_PROJECT_NAME:?}-rpg-codex-https"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-codex-http.service=${COMPOSE_PROJECT_NAME:?}-rpg-codex"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-codex-https.redirectscheme.scheme=https"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-codex-https.redirectscheme.permanent=true"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-codex-headers.headers.stsSeconds=31536000"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-codex-headers.headers.stsIncludeSubdomains=true"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-codex-headers.headers.contentTypeNosniff=true"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-codex-headers.headers.frameDeny=true"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-codex-headers.headers.referrerPolicy=strict-origin-when-cross-origin"
+      - "traefik.http.services.${COMPOSE_PROJECT_NAME:?}-rpg-codex.loadbalancer.server.port=8000"
 
   # ---------------------------------------------------------------- gm-agents (SQLite sur volume)
   rpg-gm-agents:
@@ -465,26 +465,26 @@ services:
     networks:
       - proxy
     labels:
-      traefik.enable: "true"
-      traefik.docker.network: ${TRAEFIK_NETWORK:-proxy-rpg}
-      traefik.http.routers.rpg-gm-agents.rule: Host(`gm-agents.${PLATFORM_DOMAIN}`)
-      traefik.http.routers.rpg-gm-agents.entrypoints: ${TRAEFIK_HTTPS_ENTRYPOINT:-websecure}
-      traefik.http.routers.rpg-gm-agents.tls: "true"
-      traefik.http.routers.rpg-gm-agents.tls.certresolver: ${TRAEFIK_CERTRESOLVER:-}
-      traefik.http.routers.rpg-gm-agents.service: rpg-gm-agents
-      traefik.http.routers.rpg-gm-agents.middlewares: rpg-gm-agents-headers
-      traefik.http.routers.rpg-gm-agents-http.rule: Host(`gm-agents.${PLATFORM_DOMAIN}`)
-      traefik.http.routers.rpg-gm-agents-http.entrypoints: ${TRAEFIK_HTTP_ENTRYPOINT:-web}
-      traefik.http.routers.rpg-gm-agents-http.middlewares: rpg-gm-agents-https
-      traefik.http.routers.rpg-gm-agents-http.service: rpg-gm-agents
-      traefik.http.middlewares.rpg-gm-agents-https.redirectscheme.scheme: https
-      traefik.http.middlewares.rpg-gm-agents-https.redirectscheme.permanent: "true"
-      traefik.http.middlewares.rpg-gm-agents-headers.headers.stsSeconds: "31536000"
-      traefik.http.middlewares.rpg-gm-agents-headers.headers.stsIncludeSubdomains: "true"
-      traefik.http.middlewares.rpg-gm-agents-headers.headers.contentTypeNosniff: "true"
-      traefik.http.middlewares.rpg-gm-agents-headers.headers.frameDeny: "true"
-      traefik.http.middlewares.rpg-gm-agents-headers.headers.referrerPolicy: strict-origin-when-cross-origin
-      traefik.http.services.rpg-gm-agents.loadbalancer.server.port: "8000"
+      - "traefik.enable=true"
+      - "traefik.docker.network=${TRAEFIK_NETWORK:-proxy-rpg}"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-gm-agents.rule=Host(`gm-agents.${PLATFORM_DOMAIN}`)"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-gm-agents.entrypoints=${TRAEFIK_HTTPS_ENTRYPOINT:-websecure}"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-gm-agents.tls=true"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-gm-agents.tls.certresolver=${TRAEFIK_CERTRESOLVER:-}"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-gm-agents.service=${COMPOSE_PROJECT_NAME:?}-rpg-gm-agents"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-gm-agents.middlewares=${COMPOSE_PROJECT_NAME:?}-rpg-gm-agents-headers"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-gm-agents-http.rule=Host(`gm-agents.${PLATFORM_DOMAIN}`)"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-gm-agents-http.entrypoints=${TRAEFIK_HTTP_ENTRYPOINT:-web}"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-gm-agents-http.middlewares=${COMPOSE_PROJECT_NAME:?}-rpg-gm-agents-https"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-gm-agents-http.service=${COMPOSE_PROJECT_NAME:?}-rpg-gm-agents"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-gm-agents-https.redirectscheme.scheme=https"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-gm-agents-https.redirectscheme.permanent=true"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-gm-agents-headers.headers.stsSeconds=31536000"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-gm-agents-headers.headers.stsIncludeSubdomains=true"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-gm-agents-headers.headers.contentTypeNosniff=true"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-gm-agents-headers.headers.frameDeny=true"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-gm-agents-headers.headers.referrerPolicy=strict-origin-when-cross-origin"
+      - "traefik.http.services.${COMPOSE_PROJECT_NAME:?}-rpg-gm-agents.loadbalancer.server.port=8000"
 
   # ---------------------------------------------------------------- table (PostgreSQL)
   rpg-table:
@@ -533,26 +533,26 @@ services:
       - proxy
       - db
     labels:
-      traefik.enable: "true"
-      traefik.docker.network: ${TRAEFIK_NETWORK:-proxy-rpg}
-      traefik.http.routers.rpg-table.rule: Host(`table.${PLATFORM_DOMAIN}`)
-      traefik.http.routers.rpg-table.entrypoints: ${TRAEFIK_HTTPS_ENTRYPOINT:-websecure}
-      traefik.http.routers.rpg-table.tls: "true"
-      traefik.http.routers.rpg-table.tls.certresolver: ${TRAEFIK_CERTRESOLVER:-}
-      traefik.http.routers.rpg-table.service: rpg-table
-      traefik.http.routers.rpg-table.middlewares: rpg-table-headers
-      traefik.http.routers.rpg-table-http.rule: Host(`table.${PLATFORM_DOMAIN}`)
-      traefik.http.routers.rpg-table-http.entrypoints: ${TRAEFIK_HTTP_ENTRYPOINT:-web}
-      traefik.http.routers.rpg-table-http.middlewares: rpg-table-https
-      traefik.http.routers.rpg-table-http.service: rpg-table
-      traefik.http.middlewares.rpg-table-https.redirectscheme.scheme: https
-      traefik.http.middlewares.rpg-table-https.redirectscheme.permanent: "true"
-      traefik.http.middlewares.rpg-table-headers.headers.stsSeconds: "31536000"
-      traefik.http.middlewares.rpg-table-headers.headers.stsIncludeSubdomains: "true"
-      traefik.http.middlewares.rpg-table-headers.headers.contentTypeNosniff: "true"
-      traefik.http.middlewares.rpg-table-headers.headers.frameDeny: "true"
-      traefik.http.middlewares.rpg-table-headers.headers.referrerPolicy: strict-origin-when-cross-origin
-      traefik.http.services.rpg-table.loadbalancer.server.port: "8000"
+      - "traefik.enable=true"
+      - "traefik.docker.network=${TRAEFIK_NETWORK:-proxy-rpg}"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-table.rule=Host(`table.${PLATFORM_DOMAIN}`)"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-table.entrypoints=${TRAEFIK_HTTPS_ENTRYPOINT:-websecure}"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-table.tls=true"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-table.tls.certresolver=${TRAEFIK_CERTRESOLVER:-}"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-table.service=${COMPOSE_PROJECT_NAME:?}-rpg-table"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-table.middlewares=${COMPOSE_PROJECT_NAME:?}-rpg-table-headers"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-table-http.rule=Host(`table.${PLATFORM_DOMAIN}`)"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-table-http.entrypoints=${TRAEFIK_HTTP_ENTRYPOINT:-web}"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-table-http.middlewares=${COMPOSE_PROJECT_NAME:?}-rpg-table-https"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-table-http.service=${COMPOSE_PROJECT_NAME:?}-rpg-table"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-table-https.redirectscheme.scheme=https"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-table-https.redirectscheme.permanent=true"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-table-headers.headers.stsSeconds=31536000"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-table-headers.headers.stsIncludeSubdomains=true"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-table-headers.headers.contentTypeNosniff=true"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-table-headers.headers.frameDeny=true"
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-table-headers.headers.referrerPolicy=strict-origin-when-cross-origin"
+      - "traefik.http.services.${COMPOSE_PROJECT_NAME:?}-rpg-table.loadbalancer.server.port=8000"
 
 volumes:
   postgres_data:
