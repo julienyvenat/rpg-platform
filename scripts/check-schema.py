@@ -6,6 +6,7 @@ an error in the shell caller even when a previous schema happens to be valid.
 """
 import importlib
 import os
+import re
 from pathlib import Path
 import sys
 
@@ -35,6 +36,18 @@ def expected(service):
     raise ValueError('Unsupported service')
 
 
+def predicate_key(value):
+    """Canonical simple equality, including PostgreSQL's reflected text casts.
+
+    Complex predicates are compared exactly; never erase boolean grouping.
+    Quoted literal contents (including ::text) remain unchanged.
+    """
+    value = str(value).strip()
+    clean = re.sub(r"'(?:''|[^'])*'|::text\b", lambda match: '' if match.group() == '::text' else match.group(), value)
+    match = re.fullmatch(r"\s*\(*\s*\"?([a-z_][a-z0-9_]*)\"?\s*\)*\s*=\s*\(*\s*('(?:''|[^'])*')\s*\)*\s*", clean)
+    return ('equal', *match.groups()) if match else ('exact', value)
+
+
 def verify(connection, metadata, versions, service):
     """SELECT/PRAGMA/SQLAlchemy inspection only, including structural constraints."""
     if connection.dialect.name == 'sqlite':
@@ -62,14 +75,26 @@ def verify(connection, metadata, versions, service):
                 raise ValueError('Missing nullability constraint')
         if set(inspector.get_pk_constraint(name)['constrained_columns']) != {c.name for c in table.primary_key.columns}:
             raise ValueError('Primary key differs')
+        indexes = inspector.get_indexes(name)
         unique = {frozenset(item['column_names']) for item in inspector.get_unique_constraints(name)}
-        unique |= {frozenset(item['column_names']) for item in inspector.get_indexes(name) if item.get('unique')
+        unique |= {frozenset(item['column_names']) for item in indexes if item.get('unique')
                    and all(item['column_names'])
                    and not any(key.endswith('_where') and value is not None for key, value in item.get('dialect_options', {}).items())}
         expected_unique = {frozenset(c.name for c in item.columns) for item in table.constraints if isinstance(item, UniqueConstraint)}
-        expected_unique |= {frozenset(c.name for c in item.columns) for item in table.indexes if item.unique}
+        expected_unique |= {frozenset(c.name for c in item.columns) for item in table.indexes
+                            if item.unique and item.dialect_options[connection.dialect.name].get('where') is None}
         if not expected_unique <= unique:
             raise ValueError('Missing uniqueness constraint')
+        for wanted in table.indexes:
+            predicate = wanted.dialect_options[connection.dialect.name].get('where')
+            if not wanted.unique or predicate is None:
+                continue
+            actual_index = next((item for item in indexes if item['name'] == wanted.name), None)
+            actual_predicate = actual_index.get('dialect_options', {}).get(connection.dialect.name + '_where') if actual_index else None
+            if (not actual_index or not actual_index.get('unique')
+                    or tuple(actual_index['column_names']) != tuple(c.name for c in wanted.columns)
+                    or actual_predicate is None or predicate_key(actual_predicate) != predicate_key(predicate)):
+                raise ValueError('Missing or incompatible partial unique index')
         foreign = {(tuple(item['constrained_columns']), item['referred_table'], tuple(item['referred_columns'])) for item in inspector.get_foreign_keys(name)}
         for constraint in table.constraints:
             if isinstance(constraint, ForeignKeyConstraint):

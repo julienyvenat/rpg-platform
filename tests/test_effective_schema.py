@@ -80,3 +80,40 @@ def test_stale_or_incomplete_version_chain_is_refused(tmp_path, service, version
             CHECK.verify(connection, metadata(service), expected, service)
     finally:
         engine.dispose()
+
+
+@pytest.mark.parametrize('variant', ['same', 'different', 'missing', 'global', 'nonunique', 'columns'])
+def test_expected_partial_index_is_validated_separately_from_global_uniqueness(tmp_path, variant):
+    engine, versions = database(tmp_path)
+    wanted = metadata()
+    Index('one_location_parent', wanted.tables['entry'].c.parent_id, unique=True,
+          sqlite_where=text("payload = 'location_parent'"))
+    actual = metadata()
+    if variant != 'missing':
+        predicate = None if variant == 'global' else text(
+            "payload = 'other_kind'" if variant == 'different' else "payload = 'location_parent'")
+        column = actual.tables['entry'].c.id if variant == 'columns' else actual.tables['entry'].c.parent_id
+        Index('one_location_parent', column, unique=variant != 'nonunique', sqlite_where=predicate).create(engine)
+    try:
+        with engine.connect() as connection:
+            if variant == 'same':
+                assert CHECK.verify(connection, wanted, versions, 'hub') == 3
+            else:
+                with pytest.raises(ValueError, match='partial unique index'):
+                    CHECK.verify(connection, wanted, versions, 'hub')
+    finally:
+        engine.dispose()
+
+
+def test_simple_postgres_reflection_is_equivalent_but_literal_contents_are_preserved():
+    assert CHECK.predicate_key("((kind)::text = 'location_parent'::text)") == CHECK.predicate_key("kind = 'location_parent'")
+    assert CHECK.predicate_key("kind = 'location::text'") != CHECK.predicate_key("kind = 'location'")
+    assert CHECK.predicate_key("kind = 'Bob''s place'") == ('equal', 'kind', "'Bob''s place'")
+    assert CHECK.predicate_key("kind = 'A B'") != CHECK.predicate_key("kind = 'AB'")
+
+
+def test_complex_predicate_keeps_boolean_grouping_and_compares_exactly():
+    first = "kind = 'a' AND (payload = 'b' OR label = 'c')"
+    changed = "(kind = 'a' AND payload = 'b') OR label = 'c'"
+    assert CHECK.predicate_key(first) == ('exact', first)
+    assert CHECK.predicate_key(first) != CHECK.predicate_key(changed)
