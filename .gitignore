@@ -17,3 +17,5 @@ AGENTS.md
 *.age.key
 age-identity*
 key.txt
+
+.venv-e2e/
