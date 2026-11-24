@@ -4,7 +4,8 @@
 # Vérifie : conteneurs sains, routage Traefik + /healthz de chaque service, JWKS du hub (publique, RS256, sans partie privée),
 # refus des appels sans jeton / avec faux jeton, utilisateurs non root, PostgreSQL non exposé et injoignable depuis
 # l'extérieur, isolation une-base-par-rôle, (local) joignabilité du JWKS hub en HTTPS depuis un service, réseau dédié (aucun
-# service sur net-multimedia), en-têtes de sécurité, (local) limitation de débit du login hub.
+# service sur net-multimedia), en-têtes de sécurité, (local) limitation de débit du login hub, et acceptation par chaque service d'un
+# jeton VALIDE émis par le hub de la pile (échoue sur un 401 : TLS/JWKS cassé côté rpg-kit).
 # Sortie : une ligne PASS/FAIL par contrôle ; code de sortie 1 si au moins un FAIL.
 set -uo pipefail
 
@@ -12,7 +13,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 PROJECT="${RPG_PROJECT:-rpgplat}"
 LOCAL="${RPG_LOCAL:-0}"
-env_value() { sed -n "s/^$1=//p" .env 2>/dev/null | tail -1; }
+env_value() { python3 "$ROOT/scripts/env-value.py" "$1"; }
 DOMAIN="${PLATFORM_DOMAIN:-$(env_value PLATFORM_DOMAIN)}"
 PORT="${LOCAL_HTTPS_PORT:-$(env_value LOCAL_HTTPS_PORT)}"; PORT="${PORT:-18443}"
 [ -n "$DOMAIN" ] || { echo "PLATFORM_DOMAIN introuvable (.env)" >&2; exit 2; }
@@ -66,7 +67,18 @@ done
 for s in hub-init codex-migrate; do
   c="$(cid "rpg-$s")"
   st="$([ -n "$c" ] && docker_run inspect -f '{{.State.Status}}/{{.State.ExitCode}}' "$c")"
-  [ "$st" = "exited/0" ] && pass "rpg-$s (une fois) : $st" || fail "rpg-$s (une fois) : ${st:-absent}"
+  case "$st" in
+    exited/0) pass "rpg-$s (une fois) : $st" ;;
+    "")
+      service="${s%-*}"
+      if [ "$service" = hub ]; then app=hub; else app=codex; fi
+      if docker_run exec -i "$(cid "rpg-$app")" python - "$app" < "$ROOT/scripts/check-schema.py" >/dev/null 2>&1; then
+        pass "rpg-$s absent : schéma effectif $app validé en lecture seule"
+      else
+        fail "rpg-$s absent : schéma effectif $app périmé, incomplet ou inaccessible"
+      fi ;;
+    *) fail "rpg-$s (une fois) : $st" ;;
+  esac
 done
 
 echo "== 2. Routage Traefik par sous-domaine + /healthz"
@@ -166,7 +178,7 @@ ext="$(psql_as codex codex "SELECT extname FROM pg_extension WHERE extname='vect
 [ "$ext" = vector ] && pass "extension pgvector présente dans la base codex" || fail "extension vector : $ext"
 
 if [ "$LOCAL" = 1 ]; then
-  echo "== 8. Service -> hub (JWKS en HTTPS, via Traefik, comme en production)"
+  echo "== 8. Service -> hub (JWKS en HTTPS, via Traefik ; urllib/SSL_CERT_FILE seulement : NE prouve PAS que rpg-kit fait confiance, voir 12)"
   for s in characters codex media table gm-agents; do
     if dexec "rpg-$s" python -c "
 import urllib.request, json, sys
@@ -206,6 +218,45 @@ if [ "$LOCAL" = 1 ]; then
   [ "$n429" -ge 1 ] && pass "POST /api/v1/auth/login : 429 après rafale ($n429 refus sur 30)" || fail "aucun 429 sur 30 POST /api/v1/auth/login"
   c="$(http hub GET /healthz)"
   [ "$c" = 200 ] && pass "/healthz du hub non limité ($c)" || fail "/healthz du hub : $c"
+fi
+
+if [ "$LOCAL" != 1 ]; then
+  echo "== 12. Jeton VALIDE du hub accepté par chaque service : ignorée en production (aucun jeton forgé ; --local uniquement)"
+else
+echo "== 12. Jeton VALIDE du hub accepté par chaque service (chemin réel rpg-kit : JWKS -> signature, émetteur, audience)"
+# JETON FORGÉ DE TEST, hors circuit d'autorisation (ni client machine ni grants) : d'où la limitation à --local.
+# Le hub de la pile signe un jeton de service de 5 min (lecture seule : clé de signature lue, rien n'est écrit ni journalisé
+# côté hub). Chaque service doit l'ACCEPTER : un 401 signifie qu'il rejette un jeton valide (JWKS injoignable ou certificat
+# non reconnu par rpg-kit, émetteur/JWKS mal configurés). 200/403/404/503 prouvent que l'authentification est passée
+# (403 = scope ou appartenance insuffisants, 503 = dépendance aval ; ce n'est pas l'objet de ce contrôle).
+# Le sujet doit être un nom de service connu de rpg-kit : `service/rules` (rules ne fait aucun appel sortant).
+MINT='import sys
+from sqlmodel import Session
+from rpg_hub.api.app import create_app
+app = create_app()
+try:
+    with Session(app.state.accounts.engine) as s:
+        r = app.state.issuer.sign(s, subject="service/rules", use="service", audience=sys.argv[1], scopes=[sys.argv[2]], roles=["service"], campaigns={})
+    print(r["access_token"])
+finally:
+    app.state.accounts.close()'
+authprobe() {  # authprobe <service> <scope> <méthode> <chemin> [données JSON]
+  local s="$1" scope="$2" m="$3" p="$4" data="${5:-}" tok code extra=()
+  tok="$(printf '%s\n' "$MINT" | docker_run exec -i "$(cid rpg-hub)" python - "rpg-$s" "$scope" 2>/dev/null | tail -1)"
+  if ! [[ "$tok" =~ ^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$ ]]; then fail "$s : émission du jeton de contrôle par le hub impossible"; return; fi
+  [ -n "$data" ] && extra=(-H 'Content-Type: application/json' -d "$data")
+  code="$(http "$s" "$m" "$p" "${extra[@]}" -H "Authorization: Bearer $tok")"
+  case "$code" in
+    401|000|"") fail "$s $m $p avec un jeton hub VALIDE -> ${code:-aucune réponse} (rejeté : vérification du jeton en échec, voir les logs du service)" ;;
+    5[0-9][0-9]) if [ "$code" = 503 ]; then pass "$s $m $p jeton hub valide accepté (authentifié ; $code = dépendance aval)"; else fail "$s $m $p -> $code (erreur serveur)"; fi ;;
+    *) pass "$s $m $p jeton hub valide accepté -> $code" ;;
+  esac
+}
+authprobe media media:read GET /api/v1/personal-models
+authprobe characters characters:read GET /api/v1/characters
+authprobe codex codex:read GET /api/v1/universes
+authprobe gm-agents gm-agents:run POST /api/v1/sessions '{}'
+authprobe table table:read GET "/api/v1/sessions/$ZERO/state"
 fi
 
 echo

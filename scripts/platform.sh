@@ -1,9 +1,16 @@
 #!/usr/bin/env bash
 # Pilote le compose global de la plateforme.
 #   scripts/platform.sh [--local] [-p <projet>] <commande> [args compose...]
-# Commandes : env-init | prepare | build | up | down | ps | logs | config | smoke | backup | restore
-#   --local : ajoute compose.local.yaml (Traefik de test sur 127.0.0.1:${LOCAL_HTTPS_PORT}, CA locale, réseau propre).
+# Commandes : env-init | prepare | build | up | run | down | ps | logs | config | smoke | backup | restore
+#   --local : ajoute compose.local.yaml (Traefik de test sur 127.0.0.1:${LOCAL_HTTPS_PORT}, CA locale + bundle système, réseau propre).
 #   -p      : nom de projet compose (défaut rpgplat ; utiliser rpgplat-test pour un essai à côté d'une vraie pile).
+# Garde-fous (avant toute action, toutes commandes) :
+#   - `--local` est REFUSÉ si le projet résolu est `rpgplat` (défaut, -p rpgplat ou RPG_PROJECT=rpgplat) : c'est la production
+#     (compose.local.yaml recréerait ses conteneurs, `prepare` écrirait la CA de test dans son .local/). Exiger `-p <autre nom>`.
+#   - un projet `rpgplat-test*` / `rpgplat-scratch*` est REFUSÉ sans `--local` (il réutiliserait .env, compose.override.yaml et
+#     les dossiers de secrets de production).
+#   - `run` est un passthrough compose : `run -v /:/h ...` donne un accès root à l'hôte (l'opérateur est déjà dans le groupe docker) ;
+#     toujours `run --no-deps`. Voir docs/deployment.md.
 # Rien ne publie, ne pousse ni ne touche aux conteneurs hors du projet nommé.
 set -euo pipefail
 
@@ -21,6 +28,19 @@ done
 CMD="${1:-}"
 [ -n "$CMD" ] && shift
 
+# Garde-fous production / essai (avant toute action, y compris prepare/build/backup/restore/run).
+if [ -n "$CMD" ]; then
+  _p="${PROJECT,,}"
+  if [ "$LOCAL" = 1 ] && [ "$_p" = rpgplat ]; then
+    echo "erreur : --local sur le projet 'rpgplat' (production) refusé : utiliser -p <autre nom>, ex. -p rpgplat-test" >&2; exit 2
+  fi
+  if [ "$LOCAL" != 1 ]; then
+    case "$_p" in rpgplat-test*|rpgplat-scratch*)
+      echo "erreur : le projet '$PROJECT' (essai) exige --local : sans lui il réutiliserait .env, compose.override.yaml et les secrets de production" >&2; exit 2 ;;
+    esac
+  fi
+fi
+
 SERVICES_REPOS="rpg-rules rpg-media rpg-characters rpg-codex rpg-gm-agents rpg-hub rpg-table"
 
 die() { echo "erreur : $*" >&2; exit 1; }
@@ -29,11 +49,20 @@ docker_run() {  # docker direct, ou via `sg docker` si la session n'a pas (encor
   if docker info >/dev/null 2>&1; then docker "$@"; else sg docker -c "$(printf '%q ' docker "$@")"; fi
 }
 
-env_value() { sed -n "s/^$1=//p" .env 2>/dev/null | tail -1; }
+env_value() { python3 "$ROOT/scripts/env-value.py" "$1"; }
 
 compose() {
   local files=(-f compose.yaml)
-  [ "$LOCAL" = 1 ] && files+=(-f compose.local.yaml)
+  if [ "$LOCAL" = 1 ]; then
+    files+=(-f compose.local.yaml)
+    # Chemins de certifi découverts dans les images (voir local_certifi_paths) : lus ligne à ligne, jamais sourcés.
+    local k v
+    if [ -f .local/tls/certifi-paths.env ]; then
+      while IFS='=' read -r k v; do
+        case "$k" in LOCAL_CERTIFI_[A-Z_]*) [[ "$v" =~ ^/[A-Za-z0-9_./-]+$ ]] && export "$k=$v" ;; esac
+      done < .local/tls/certifi-paths.env
+    fi
+  fi
   # Surcharge opérateur facultative (hors git) : secrets montés, etc. (docs/deployment.md)
   [ -f compose.override.yaml ] && files+=(-f compose.override.yaml)
   RPG_CONTEXT_ROOT="$ROOT/.build" COMPOSE_PROJECT_NAME="$PROJECT" docker_run compose -p "$PROJECT" "${files[@]}" "$@"
@@ -53,6 +82,8 @@ cmd_env_init() {  # env-init [domaine]
   if [ "$LOCAL" = 1 ]; then
     domain="${domain:-jdr.test}"
     sed -i "s/^TRAEFIK_NETWORK=.*/TRAEFIK_NETWORK=$PROJECT-proxy/" .env
+    # Bootstrap smoke only; real free release tests enable the strict guard.
+    sed -i 's/^GM_AGENTS_FREE_ONLY=.*/GM_AGENTS_FREE_ONLY=false/' .env
     # Essai local : valeurs factices non secrètes pour que gm-agents démarre en mode production (aucun appel LLM n'est émis).
     sed -i 's/^LLM_PROVIDER=.*/LLM_PROVIDER=openrouter/; s/^OPENROUTER_API_KEY=.*/OPENROUTER_API_KEY=local-test-not-a-key/; s/^MODEL_ROUTER=.*/MODEL_ROUTER=local\/test/; s/^MODEL_ARBITER=.*/MODEL_ARBITER=local\/test/; s/^MODEL_NARRATOR=.*/MODEL_NARRATOR=local\/test/; s/^MODEL_DIRECTOR=.*/MODEL_DIRECTOR=local\/test/; s/^MODEL_ARCHITECT=.*/MODEL_ARCHITECT=local\/test/' .env
     sed -i "s#^LLM_PRICES=.*#LLM_PRICES={\"local/test\": {\"input\": 0.0, \"output\": 0.0}}#" .env
@@ -75,6 +106,55 @@ cmd_export_contexts() {
   done
 }
 
+# Dossier du secret hub d'un service (monté en lecture seule sur /run/hub-identity, fichier hub.secret placé PAR L'OPÉRATEUR).
+# Crée le dossier s'il manque (700) ; n'écrase, ne déplace et ne chmod rien d'existant, ne crée jamais hub.secret.
+# prepare_secret_dir <service> <PREFIXE_VARIABLES>   ex. table TABLE (TABLE_HUB_SECRET_DIRECTORY, TABLE_UID)
+prepare_secret_dir() {
+  local svc="$1" prefix="$2" dir uid
+  dir="$(env_value "${prefix}_HUB_SECRET_DIRECTORY")"; dir="${dir:-./.local/hub-identity/$svc}"
+  uid="$(env_value "${prefix}_UID")"; uid="${uid:-10001}"
+  if [ ! -d "$dir" ]; then
+    (umask 077; mkdir -p "$dir"); chmod 700 "$dir"
+    echo "dossier de secret hub $svc créé ($dir, 700)"
+  fi
+  if [ "$(stat -c %u "$dir")" != "$uid" ]; then
+    echo "attention : $dir appartient à l'UID $(stat -c %u "$dir"), pas à ${prefix}_UID ($uid) : $svc ne pourra pas lire son secret ; à corriger : sudo chown $uid:$(env_value "${prefix}_GID" | grep . || echo "$uid") $dir" >&2
+  fi
+  [ "$(stat -c %a "$dir")" = 700 ] || echo "attention : $dir n'est pas en mode 700 ($(stat -c %a "$dir"))" >&2
+  [ -f "$dir/hub.secret" ] || echo "note : $dir/hub.secret absent : $svc n'obtiendra aucun jeton de service tant que le client machine n'est pas enregistré et son secret placé (docs/deployment.md)" >&2
+}
+
+# --local : bundle de confiance = certificats système de l'hôte + CA locale (monté sur certifi de chaque service, voir
+# compose.local.yaml). Public (644). Réécrit seulement s'il change (un bind mount de fichier suit l'inode).
+local_ca_bundle() {
+  local sys="" f out=".local/tls/ca-bundle.pem" tmp
+  for f in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/cert.pem; do
+    [ -s "$f" ] && { sys="$f"; break; }
+  done
+  [ -n "$sys" ] || sys="$(python3 -c 'import certifi; print(certifi.where())' 2>/dev/null || true)"
+  [ -n "$sys" ] && [ -s "$sys" ] || die "aucun bundle de certificats système trouvé (ca-certificates) : nécessaire pour les sorties HTTPS publiques en --local"
+  [ -s .local/tls/ca.pem ] || die ".local/tls/ca.pem absent (scripts/local-tls.sh)"
+  tmp="$(mktemp .local/tls/ca-bundle.XXXXXX)"
+  { cat "$sys"; echo; cat .local/tls/ca.pem; } > "$tmp"
+  chmod 644 "$tmp"
+  if cmp -s "$tmp" "$out" 2>/dev/null; then rm -f "$tmp"; else mv -f "$tmp" "$out"; echo "bundle de confiance local écrit ($out : système + CA locale)"; fi
+}
+
+# --local : relève dans chaque image construite le chemin du cacert.pem de certifi (il dépend de la version de Python de
+# l'image) et l'enregistre pour compose.local.yaml (LOCAL_CERTIFI_<SERVICE>). Ne démarre que des conteneurs jetables sans réseau.
+local_certifi_paths() {
+  local tag out=".local/tls/certifi-paths.env" tmp svc path
+  tag="$(env_value RPG_IMAGE_TAG)"; tag="${tag:-local}"
+  tmp="$(mktemp .local/tls/certifi-paths.XXXXXX)"
+  for svc in media characters codex gm-agents hub table; do
+    path="$(docker_run run --rm --network none --entrypoint python "rpgplat-$svc:$tag" -c 'import certifi; print(certifi.where())' 2>/dev/null | tail -1)" \
+      || path=""
+    [[ "$path" =~ ^/[A-Za-z0-9_./-]+/certifi/cacert\.pem$ ]] || { rm -f "$tmp"; die "chemin de certifi introuvable dans l'image rpgplat-$svc:$tag"; }
+    echo "LOCAL_CERTIFI_$(printf '%s' "$svc" | tr 'a-z-' 'A-Z_')=$path" >> "$tmp"
+  done
+  mv -f "$tmp" "$out"
+}
+
 cmd_prepare() {
   [ -f .env ] || die ".env absent : lancer scripts/platform.sh env-init"
   local dir token
@@ -84,15 +164,19 @@ cmd_prepare() {
   mkdir -p "$dir"; chmod 700 "$dir"
   token="$dir/hub.token"
   [ -e "$token" ] || { : > "$token"; chmod 600 "$token"; echo "jeton media vide créé ($token) : les générations restent refusées tant que le hub n'en émet pas un"; }
-  if [ "$LOCAL" = 1 ]; then "$ROOT/scripts/local-tls.sh" "$(env_value PLATFORM_DOMAIN)"; fi
+  prepare_secret_dir table TABLE
+  prepare_secret_dir codex CODEX
+  prepare_secret_dir characters CHARACTERS
+  if [ "$LOCAL" = 1 ]; then "$ROOT/scripts/local-tls.sh" "$(env_value PLATFORM_DOMAIN)"; local_ca_bundle; fi
   cmd_export_contexts
 }
 
 case "$CMD" in
   env-init) cmd_env_init "$@" ;;
   prepare) cmd_prepare ;;
-  build) cmd_prepare; compose build "$@" ;;
-  up) cmd_prepare; compose build; compose up -d --wait --wait-timeout "${WAIT_TIMEOUT:-300}" "$@" ;;
+  build) cmd_prepare; compose build "$@"; if [ "$LOCAL" = 1 ]; then local_certifi_paths; fi ;;
+  up) cmd_prepare; compose build; if [ "$LOCAL" = 1 ]; then local_certifi_paths; fi; compose up -d --wait --wait-timeout "${WAIT_TIMEOUT:-300}" "$@" ;;
+  run) compose run "$@" ;;
   down) compose down "$@" ;;
   ps) compose ps "$@" ;;
   logs) compose logs "$@" ;;
