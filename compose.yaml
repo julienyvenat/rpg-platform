@@ -82,6 +82,7 @@ services:
       HUB_CODEX_ORIGIN: https://codex.${PLATFORM_DOMAIN}
       HUB_RULES_ORIGIN: https://rules.${PLATFORM_DOMAIN}
       HUB_TABLE_ORIGIN: https://table.${PLATFORM_DOMAIN}
+      HUB_GM_AGENTS_ORIGIN: https://gm-agents.${PLATFORM_DOMAIN}
     entrypoint: ["python", "-c"]
     command:
       - |
@@ -430,6 +431,7 @@ services:
       GM_AGENTS_JWKS_URL: https://hub.${PLATFORM_DOMAIN}/.well-known/jwks.json
       GM_AGENTS_MEDIA: ${GM_AGENTS_MEDIA:-off}
       GM_AGENTS_FREE_ONLY: ${GM_AGENTS_FREE_ONLY:-true}
+      GM_AGENTS_MODEL_CHOICES: ${GM_AGENTS_MODEL_CHOICES:-[]}
       RULES_MCP_URL: https://rules.${PLATFORM_DOMAIN}/mcp
       CHARACTERS_MCP_URL: https://characters.${PLATFORM_DOMAIN}/mcp
       CODEX_MCP_URL: https://codex.${PLATFORM_DOMAIN}/mcp
