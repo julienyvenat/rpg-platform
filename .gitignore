@@ -20,3 +20,4 @@ key.txt
 
 /e2e/node_modules/
 /e2e/results/
+.venv-e2e/
