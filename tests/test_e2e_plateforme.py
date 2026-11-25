@@ -165,7 +165,7 @@ class Sheets:
     async def character(self, ref, context, rid, *, owners=None):
         return {"name": self.names[ref], "owner_sub": owners[ref]}
 
-    async def _token(self, service, rid, scopes=None):
+    async def _token(self, service, rid, scopes=None, min_validity=None):
         return "machine-token"
 
 
@@ -306,8 +306,8 @@ def _lacune(raison):
     return pytest.mark.xfail(strict=True, raises=(AssertionError, TableError), reason="LACUNE : " + raison)
 
 
-@_lacune("l'ambiance media n'est qu'une bibliothèque : aucune route REST/MCP ne l'expose (docs/ambiance.md de rpg-media)")
-def test_lacune_ambiance_exposee_par_l_api_media(tmp_path):
+# Ancienne lacune comblée par le travail du NAS (rpg-media api/ambiance.py) : l'ambiance est exposée en REST.
+def test_ambiance_exposee_par_l_api_media(tmp_path):
     from rpg_media.api.app import create_app
     app = create_app(MediaSettings(tmp_path, "sqlite:///" + str(tmp_path / "m.sqlite")), run_worker=False)
     assert any("ambiance" in getattr(r, "path", "") for r in app.routes)

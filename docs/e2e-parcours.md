@@ -20,7 +20,7 @@ Clones des dépôts `rpg-hub`, `rpg-codex`, `rpg-media`, `rpg-gm-agents`, `rpg-t
 
 ## Lacunes d'intégration (tests `xfail(strict)` ou `skip`, raison affichée)
 Une lacune `xfail` strict qui deviendrait réelle fait échouer la suite (XPASS) : il faut alors mettre à jour test et doc.
-1. **Ambiance media non exposée** : `core/ambiance.py` est une bibliothèque, aucune route REST/MCP.
+1. ~~**Ambiance media non exposée**~~ : comblée, rpg-media expose `/api/v1/campaigns/{id}/ambiance/…` (REST) ; `test_ambiance_exposee_par_l_api_media` le vérifie.
 2. **gm-agents ne déclenche pas l'ambiance** : aucune mention d'`open_scene` dans le code de gm-agents ; l'étape 4 est pilotée par le test.
 3. **Campagne hub ≠ monde factice de gm-agents** : gm-agents répond 404 pour `campaign/<uuid>` (hub) ; seul `campaign/demo` est connu de son monde factice. L'étape 3 joue donc sous `campaign/demo`, pas sous la campagne créée à l'étape 2.
 4. **Hub ↔ codex** : le hub vérifie le monde via un client HTTP ; ici double en processus (skip).

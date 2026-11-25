@@ -3,14 +3,21 @@
 #  - un réseau `proxy` propre au projet (pas d'external) ;
 #  - les noms <service>.${PLATFORM_DOMAIN} résolus EN INTERNE vers ce Traefik (alias réseau) : les services joignent le hub
 #    en HTTPS comme en production, sans toucher au DNS public ;
-#  - CA locale jetable (.local/tls, scripts/local-tls.sh) montée dans chaque service via SSL_CERT_FILE.
+#  - confiance TLS : .local/tls/ca-bundle.pem = certificats système de l'hôte + CA locale jetable (générée par
+#    scripts/platform.sh prepare, hors git). Il est monté deux fois :
+#      * /run/local-tls/ca-bundle.pem, désigné par SSL_CERT_FILE / REQUESTS_CA_BUNDLE (urllib, requests, ssl) ;
+#      * PAR-DESSUS le cacert.pem de certifi de chaque image : rpg-kit (rpg_kit/_net.py) crée ses clients httpx avec
+#        trust_env=False, donc SSL_CERT_FILE y est IGNORÉ et seul certifi compte (sans cela : CERTIFICATE_VERIFY_FAILED sur le JWKS,
+#        401 partout). Ne modifie pas rpg-kit (vendoré). Les sorties HTTPS publiques (OpenRouter...) restent possibles.
+#    Le chemin de certifi dépend de l'image (version de Python) : défauts ci-dessous, remplacés par LOCAL_CERTIFI_<SERVICE>
+#    que scripts/platform.sh découvre dans les images construites (.local/tls/certifi-paths.env).
 x-local-ca: &local-ca
-  SSL_CERT_FILE: /run/local-tls/ca.pem
-  REQUESTS_CA_BUNDLE: /run/local-tls/ca.pem
+  SSL_CERT_FILE: /run/local-tls/ca-bundle.pem
+  REQUESTS_CA_BUNDLE: /run/local-tls/ca-bundle.pem
 x-local-ca-mount: &local-ca-mount
   type: bind
-  source: ./.local/tls/ca.pem
-  target: /run/local-tls/ca.pem
+  source: ./.local/tls/ca-bundle.pem
+  target: /run/local-tls/ca-bundle.pem
   read_only: true
   bind:
     create_host_path: false
@@ -67,6 +74,12 @@ services:
     environment: *local-ca
     volumes:
       - *local-ca-mount
+      - type: bind
+        source: ./.local/tls/ca-bundle.pem
+        target: ${LOCAL_CERTIFI_MEDIA:-/usr/local/lib/python3.10/site-packages/certifi/cacert.pem}
+        read_only: true
+        bind:
+          create_host_path: false
     depends_on:
       traefik-test:
         condition: service_healthy
@@ -75,6 +88,12 @@ services:
     environment: *local-ca
     volumes:
       - *local-ca-mount
+      - type: bind
+        source: ./.local/tls/ca-bundle.pem
+        target: ${LOCAL_CERTIFI_CHARACTERS:-/usr/local/lib/python3.10/site-packages/certifi/cacert.pem}
+        read_only: true
+        bind:
+          create_host_path: false
     depends_on:
       traefik-test:
         condition: service_healthy
@@ -83,6 +102,12 @@ services:
     environment: *local-ca
     volumes:
       - *local-ca-mount
+      - type: bind
+        source: ./.local/tls/ca-bundle.pem
+        target: ${LOCAL_CERTIFI_CODEX:-/usr/local/lib/python3.12/site-packages/certifi/cacert.pem}
+        read_only: true
+        bind:
+          create_host_path: false
     depends_on:
       traefik-test:
         condition: service_healthy
@@ -91,6 +116,12 @@ services:
     environment: *local-ca
     volumes:
       - *local-ca-mount
+      - type: bind
+        source: ./.local/tls/ca-bundle.pem
+        target: ${LOCAL_CERTIFI_GM_AGENTS:-/usr/local/lib/python3.10/site-packages/certifi/cacert.pem}
+        read_only: true
+        bind:
+          create_host_path: false
     depends_on:
       traefik-test:
         condition: service_healthy
@@ -99,6 +130,12 @@ services:
     environment: *local-ca
     volumes:
       - *local-ca-mount
+      - type: bind
+        source: ./.local/tls/ca-bundle.pem
+        target: ${LOCAL_CERTIFI_HUB:-/usr/local/lib/python3.11/site-packages/certifi/cacert.pem}
+        read_only: true
+        bind:
+          create_host_path: false
     depends_on:
       traefik-test:
         condition: service_healthy
@@ -107,6 +144,12 @@ services:
     environment: *local-ca
     volumes:
       - *local-ca-mount
+      - type: bind
+        source: ./.local/tls/ca-bundle.pem
+        target: ${LOCAL_CERTIFI_TABLE:-/opt/venv/lib/python3.12/site-packages/certifi/cacert.pem}
+        read_only: true
+        bind:
+          create_host_path: false
     depends_on:
       traefik-test:
         condition: service_healthy

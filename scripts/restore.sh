@@ -15,6 +15,7 @@ if ! docker info >/dev/null 2>&1 && [ -z "${RPG_SG:-}" ]; then
   export RPG_SG=1; exec sg docker -c "$(printf '%q ' "$0" "$@")"
 fi
 die() { echo "erreur : $*" >&2; exit 1; }
+env_value() { python3 "$ROOT/scripts/env-value.py" "$1"; }
 
 SRC=""; YES=""; IDENT="${RESTORE_AGE_IDENTITY:-}"
 while [ $# -gt 0 ]; do
@@ -77,11 +78,15 @@ for db in "${DBS[@]}"; do
 done
 for vol in "${VOLS[@]}"; do
   "$AGE" -d -i "$IDENT" -o "$WORK/$vol.tar" "$SRC/volumes/$vol.tar.age" || die "déchiffrement impossible : volumes/$vol"
-  # UID/GID attendu du volume = utilisateur du service (media tourne en 1000, les autres en 10001).
-  case "$vol" in media_data) OWNER=1000 ;; *) OWNER=10001 ;; esac
-  python3 - "$WORK/$vol.tar" "$OWNER" <<'PY' || die "archive $vol refusée (contenu dangereux)"
+  # Match the operator's build UID/GID, including custom non-root owners.
+  prefix="${vol%_data}"; prefix="${prefix^^}"
+  owner_uid="$(env_value "${prefix}_UID")"; owner_uid="${owner_uid:-10001}"
+  owner_gid="$(env_value "${prefix}_GID")"; owner_gid="${owner_gid:-10001}"
+  [[ "$owner_uid" =~ ^[1-9][0-9]*$ ]] && [[ "$owner_gid" =~ ^[1-9][0-9]*$ ]] \
+    || die "UID/GID non root numériques requis pour $vol"
+  python3 - "$WORK/$vol.tar" "$owner_uid" "$owner_gid" <<'PY' || die "archive $vol refusée (contenu dangereux)"
 import sys, tarfile
-owner = int(sys.argv[2])
+uid, gid = int(sys.argv[2]), int(sys.argv[3])
 with tarfile.open(sys.argv[1]) as t:
     for m in t:
         n = m.name
@@ -90,8 +95,8 @@ with tarfile.open(sys.argv[1]) as t:
         # Liens refusés (backup.sh n'en produit pas ; la cible d'un lien dur est relative à la racine de l'archive).
         if not (m.isfile() or m.isdir()):
             sys.exit('type de membre refusé (liens et fichiers spéciaux interdits) : %r' % n)
-        if m.uid != owner or m.gid != owner:
-            sys.exit('propriétaire refusé %d:%d (attendu %d) : %r' % (m.uid, m.gid, owner, n))
+        if m.uid != uid or m.gid != gid:
+            sys.exit('propriétaire refusé %d:%d (attendu %d:%d) : %r' % (m.uid, m.gid, uid, gid, n))
         if m.mode & 0o7000:
             sys.exit('bit setuid/setgid/sticky refusé (%o) : %r' % (m.mode, n))
 PY
