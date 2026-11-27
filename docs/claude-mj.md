@@ -20,7 +20,7 @@ Claude MJ au lot 5, les consignes de démarrage et le guide joueur au lot 6.
 
 ## Ouvrir la passerelle
 
-1. Déployer les versions de rpg-hub (migration `0005`), rpg-gm-agents et rpg-platform qui contiennent ces lots.
+1. Déployer les versions de rpg-hub (migration `0006`), rpg-gm-agents et rpg-platform qui contiennent ces lots.
 2. Vérifier que le client machine `gm-agents` du hub a bien le grant `rpg-hub: hub:membership` (déjà requis par
    gm-agents pour contrôler les appartenances).
 3. Dans `.env` : `GM_AGENTS_CLAUDE_PUBLIC_URL=https://gm-agents.<PLATFORM_DOMAIN>` (vide = passerelle fermée).
