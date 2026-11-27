@@ -1,0 +1,21 @@
+name: rpg-gpu-bench
+
+services:
+  bench:
+    build: .
+    image: rpg-gpu-bench:local
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    shm_size: 4gb
+    volumes:
+      - ./resultats:/resultats
+      # Modèles Hugging Face (~25 Go) conservés entre deux lancements.
+      - hf-cache:/cache
+
+volumes:
+  hf-cache:
