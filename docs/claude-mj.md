@@ -40,9 +40,10 @@ Claude MJ au lot 5, les consignes de démarrage et le guide joueur au lot 6.
 ## Sécurité
 
 - Les jetons ne sont jamais stockés en clair (condensat SHA-256) ni journalisés.
-- Chaque appel MCP est vérifié par le hub (cache de 10 s au plus, `GM_AGENTS_CLAUDE_INTROSPECTION_TTL_S`) : une
-  révocation, une expiration, un compte désactivé ou une exclusion de campagne coupe l'accès à l'appel suivant.
-- Un jeton rejoué de rafraîchissement coupe toute la connexion.
+- Chaque appel MCP est vérifié par le hub (cache de 5 s au plus, `GM_AGENTS_CLAUDE_INTROSPECTION_TTL_S`, 10 s maximum) : une
+  révocation, une expiration, un compte désactivé ou une exclusion de campagne coupe l'accès au plus 5 s après.
+- Un jeton de rafraîchissement ou un code d'autorisation rejoué coupe toute la connexion.
+- L'échange de jetons compte les échecs par client enregistré, jamais par IP (les membres passent par les mêmes serveurs de Claude).
 - Une campagne étrangère répond comme une campagne inexistante (`not_found`).
 - Point de vigilance (CDC, lot 0) : relire les conditions d'utilisation de l'abonnement Claude sur l'usage automatisé
   avant d'ouvrir la passerelle aux membres.
