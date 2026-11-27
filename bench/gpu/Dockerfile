@@ -12,8 +12,10 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt constraints.txt /bench/
-RUN pip3 install --index-url https://download.pytorch.org/whl/cu126 torch==2.7.1 torchaudio==2.7.1 \
-    && pip3 install -c /bench/constraints.txt -r /bench/requirements.txt
+# Deux couches : torch (~1,5 Go) reste en cache si l'installation suivante échoue.
+RUN pip3 install --index-url https://download.pytorch.org/whl/cu126 torch==2.7.1 torchaudio==2.7.1
+# Roues uniquement : aucune compilation de paquet source dans l'image.
+RUN pip3 install --only-binary=:all: -c /bench/constraints.txt -r /bench/requirements.txt
 
 COPY gpubench /bench/gpubench
 WORKDIR /bench
