@@ -83,6 +83,9 @@ services:
       HUB_RULES_ORIGIN: https://rules.${PLATFORM_DOMAIN}
       HUB_TABLE_ORIGIN: https://table.${PLATFORM_DOMAIN}
       HUB_GM_AGENTS_ORIGIN: https://gm-agents.${PLATFORM_DOMAIN}
+      # « Claude comme MJ » : adresses de retour admises pour les connecteurs Claude (la boucle locale l'est toujours).
+      # La ressource OAuth vaut https://gm-agents.<domaine>/claude/mcp (déduite de HUB_GM_AGENTS_ORIGIN).
+      HUB_CLAUDE_REDIRECT_HOSTS: ${HUB_CLAUDE_REDIRECT_HOSTS:-claude.ai,claude.com}
     entrypoint: ["python", "-c"]
     command:
       - |
@@ -128,7 +131,7 @@ services:
       - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-hub.middlewares=${COMPOSE_PROJECT_NAME:?}-rpg-hub-headers"
       # Routes de connexion (humaines) : limitation de débit par IP source. Les routes machine (service-token, /oauth/token)
       # ne sont PAS limitées ici : tous les services y arrivent par la même IP.
-      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-hub-auth.rule=Host(`hub.${PLATFORM_DOMAIN}`) && (Path(`/api/v1/auth/login`) || Path(`/api/v1/auth/register`) || Path(`/api/v1/auth/reset-requests`) || Path(`/api/v1/auth/reset`) || Path(`/oauth/authorize/confirm`))"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-hub-auth.rule=Host(`hub.${PLATFORM_DOMAIN}`) && (Path(`/api/v1/auth/login`) || Path(`/api/v1/auth/register`) || Path(`/api/v1/auth/reset-requests`) || Path(`/api/v1/auth/reset`) || Path(`/oauth/authorize/confirm`) || Path(`/oauth/claude/authorize/confirm`) || Path(`/oauth/register`))"
       - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-hub-auth.priority=1000"
       - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-hub-auth.entrypoints=${TRAEFIK_HTTPS_ENTRYPOINT:-websecure}"
       - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-rpg-hub-auth.tls=true"
@@ -439,6 +442,9 @@ services:
       TABLE_MCP_URL: https://table.${PLATFORM_DOMAIN}/mcp
       # Vue joueur du codex : n'activer (valeur exacte `projection`) qu'APRÈS déploiement du codex patché ; vide = fermé.
       GM_AGENTS_CODEX_PLAYER_VIEW: ${GM_AGENTS_CODEX_PLAYER_VIEW:-}
+      # Passerelle MCP « Claude comme MJ » (/claude/mcp, HTTPS par Traefik) : vide = fermée. Valeur attendue pour l'ouvrir :
+      # https://gm-agents.<domaine> (même hôte que GM_AGENTS_ALLOWED_HOSTS). Jetons vérifiés par le hub (introspection).
+      GM_AGENTS_CLAUDE_PUBLIC_URL: ${GM_AGENTS_CLAUDE_PUBLIC_URL:-}
       LLM_PROVIDER: ${LLM_PROVIDER:-openrouter}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
