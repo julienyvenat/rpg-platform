@@ -1,0 +1,57 @@
+"""VRAI service rpg-gm-agents de la recette, lancé avec le Python de rpg-gm-agents. Argument : port.
+
+Configuration de production lue dans l'environnement (`build_services()`, MCP HTTP des services, jetons du hub), avec
+le fournisseur factice réactif (`LLM_PROVIDER=fake`). Deux ajouts pour la recette, pilotés par stdin (une commande JSON
+par ligne, une réponse JSON) :
+  {"op": "think", "seconds": 20}  -> la prochaine requête au modèle attend ce temps (réflexion simulée, CDC §13)
+  {"op": "calls"}  -> {"llm": requêtes au modèle, "http": requêtes HTTP reçues}
+"""
+import asyncio
+import json
+import sys
+import threading
+import time
+
+import uvicorn
+from rpg_gm_agents.api.app import create_app
+from rpg_gm_agents.services import build_services
+
+svc = build_services()
+provider = svc.llm.provider
+complete, pending = provider.complete, {"seconds": 0.0}
+
+
+async def thinking(request):
+    seconds, pending["seconds"] = pending["seconds"], 0.0
+    await asyncio.sleep(seconds)
+    return await complete(request)
+
+provider.complete = thinking
+
+
+class Counted:
+    def __init__(self, app):
+        self.app, self.http = app, 0
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            self.http += 1
+        await self.app(scope, receive, send)
+
+
+app = Counted(create_app(svc))
+server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=int(sys.argv[1]), log_level="warning", access_log=False))
+threading.Thread(target=server.run, daemon=True).start()
+while not server.started:
+    time.sleep(0.02)
+print(json.dumps({"ready": True, "provider": provider.name}), flush=True)
+for line in sys.stdin:
+    command = json.loads(line)
+    if command["op"] == "think":
+        pending["seconds"] = float(command["seconds"])
+        out = {"ok": True}
+    elif command["op"] == "calls":
+        out = {"llm": len(provider.requests), "http": app.http}
+    else:
+        out = {"error": "unknown op"}
+    print(json.dumps(out), flush=True)

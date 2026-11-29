@@ -1,0 +1,44 @@
+{
+  "universe": {
+    "id": "universe/cote-des-brumes",
+    "name": {"fr": "La Côte des Brumes", "en": "The Mist Coast"},
+    "description": {"fr": "Une baie de granit noyée de brouillard, où les marins prient pour que le phare brille.", "en": null}
+  },
+  "scenario": "scenario/phare-des-brumes",
+  "entities": [
+    {"id": "location/quai-des-brumes", "type": "location", "name": {"fr": "Quai des Brumes", "en": null},
+     "body": {"fr": "Planches humides, cordages et brouillard épais. Les barques attendent la marée.", "en": null}},
+    {"id": "location/phare-des-brumes", "type": "location", "name": {"fr": "Phare des Brumes", "en": null},
+     "body": {"fr": "Une tour de pierre noire au bout de la jetée ; sa lanterne est éteinte depuis trois nuits.", "en": null}},
+    {"id": "location/taverne-du-noroit", "type": "location", "name": {"fr": "Taverne du Noroît", "en": null},
+     "body": {"fr": "Une salle basse qui sent le goudron, où les contrebandiers échangent des nouvelles.", "en": null}},
+    {"id": "npc/yann-le-passeur", "type": "npc", "name": {"fr": "Yann le passeur", "en": null},
+     "body": {"fr": "Vieux marin bourru, il connaît chaque écueil de la baie.", "en": null}},
+    {"id": "npc/maelle-la-gardienne", "type": "npc", "name": {"fr": "Maëlle, gardienne du phare", "en": null},
+     "body": {"fr": "Inquiète et pressée, elle cache la clé de la lanterne.", "en": null}},
+    {"id": "npc/corentin-le-contrebandier", "type": "npc", "name": {"fr": "Corentin le contrebandier", "en": null},
+     "body": {"fr": "Il paie pour que le phare reste éteint.", "en": null}},
+    {"id": "scenario/phare-des-brumes", "type": "scenario", "name": {"fr": "Le Phare des Brumes", "en": "The Mist Lighthouse"},
+     "data": {"premise": {"fr": "La lanterne du phare s'est éteinte et les navires se brisent sur les récifs.", "en": null},
+              "objectives": [{"fr": "Rallumer le phare.", "en": null}]}},
+    {"id": "act/la-baie", "type": "act", "name": {"fr": "La baie", "en": null},
+     "data": {"scenario_id": "scenario/phare-des-brumes", "position": 0, "objective": {"fr": "Atteindre le phare.", "en": null}}},
+    {"id": "scene/le-phare", "type": "scene", "name": {"fr": "Le phare", "en": null},
+     "body": {"fr": "Maëlle ouvre la porte en tremblant ; l'escalier monte vers la lanterne froide.", "en": null},
+     "data": {"act_id": "act/la-baie", "position": 1, "location_id": "location/phare-des-brumes",
+              "npc_ids": ["npc/maelle-la-gardienne"]}},
+    {"id": "scene/le-quai", "type": "scene", "name": {"fr": "Le quai", "en": null},
+     "body": {"fr": "La brume colle aux visages ; Yann accepte de faire traverser le groupe.", "en": null},
+     "data": {"act_id": "act/la-baie", "position": 0, "location_id": "location/quai-des-brumes",
+              "npc_ids": ["npc/yann-le-passeur"],
+              "issues": [{"id": "traverser", "text": {"fr": "Traverser jusqu'au phare.", "en": null}, "next_scene_id": "scene/le-phare"}]}}
+  ],
+  "sounds": [
+    {"file": "quai.wav", "tags": ["quai", "port", "brumes", "brume", "harbor", "fog"], "title": "Port dans la brume",
+     "source": "BigSoundBank", "license": "CC0-1.0", "url": "https://bigsoundbank.com/recette-port-brume.html",
+     "attribution": "Joseph Sardin, BigSoundBank"},
+    {"file": "phare.wav", "tags": ["phare", "vent", "mer", "lighthouse", "wind"], "title": "Vent autour du phare",
+     "source": "BigSoundBank", "license": "CC0-1.0", "url": "https://bigsoundbank.com/recette-vent-phare.html",
+     "attribution": "Joseph Sardin, BigSoundBank"}
+  ]
+}
