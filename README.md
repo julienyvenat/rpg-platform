@@ -32,3 +32,6 @@ Contrat commun : [Conventions inter-services v1](docs/conventions-inter-services
 Identité : [Contrat JWT, autorisations et SSO](docs/identity-v1.md),
 avec émetteur de développement `scripts/dev-identity.py` et vérificateur
 de référence à copier dans les services. Tests : `python -m pytest tests/`.
+
+Recette de la préparation du scénario (« Le Phare des Brumes », sept services réels en local) :
+`scripts/recette-preparation.sh`, voir [docs/recette-preparation.md](docs/recette-preparation.md).
