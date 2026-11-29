@@ -10,8 +10,11 @@ Code : `recette/test_phare_des_brumes.py` (un test par critère, dans l'ordre du
 ## Ce qui est réel, ce qui est simulé
 
 Sept services réels tournent chacun dans son processus, avec son venv, sa base SQLite et un port local : hub, rules,
-characters, codex, media, table et gm-agents. Les jetons viennent du vrai hub. Les droits sont ceux de production,
-préparation comprise : `codex:prepare` et `media:prepare` pour gm-agents, `codex:write` pour la table.
+characters, codex, media, table et gm-agents. Les jetons viennent du vrai hub. Chaque client de service reçoit les
+droits que son code demande, jamais plus que ceux de production, préparation comprise : `codex:prepare` et
+`media:prepare` pour gm-agents, `codex:write` pour la table. Ils reçoivent la campagne au lancement de la partie,
+comme en production (pas de `--all-campaigns`). Écart relevé : la table demande `media:generate` et `characters:state`,
+absents de sa ligne dans `docs/identity.md` du hub.
 
 | Élément | Dans la recette |
 |---|---|
@@ -42,17 +45,29 @@ doit avoir `pytest`, `httpx` et `websockets` ; le venv de rpg-table convient. Au
 
 ```sh
 scripts/recette-preparation.sh            # ~75 s, 7 tests
-scripts/recette-preparation.sh -k test_4    # sélection pytest habituelle
 ```
 
-Il manque un dépôt ou un venv ? Les tests sont **ignorés**, avec la raison, sans échouer. Une recette « verte » dont
-tous les tests sont ignorés ne prouve donc rien. Chaque service écrit son journal dans le dossier temporaire de
+Les tests forment un seul parcours : chacun reprend l'état du précédent. On les lance donc ensemble, jamais un seul
+avec `-k`.
+
+Il manque le dépôt ou le venv d'un service ? Les tests sont **ignorés** et la raison est affichée (`-rs`) ; ils
+n'échouent pas. Une recette « verte » dont tous les tests sont ignorés ne prouve donc rien. Sans venv de rpg-table et
+sans `RECETTE_PYTHON`, le script s'arrête avant pytest (code 2). Chaque service écrit son journal dans le dossier temporaire de
 pytest (`recette0/<service>.log`).
 
 ## Résultat (29/11/2026, `main` de chaque dépôt)
 
-`7 passed in 72.09s`. Réflexion de 24,2 s, premier texte d’attente à 1,66 s du geste de la joueuse, neuf textes,
-écarts de 0,01 à 0,02 s entre deux textes.
+`7 passed in 79.60s`. Réflexion de 24,6 s, premier texte d’attente à 1,63 s du geste de la joueuse, neuf textes,
+écarts de 0,02 à 0,15 s entre deux textes. Revue indépendante : PASS (`7 passed in 78.11s`).
+
+## Limites
+
+- Le hors scénario est déclaré par le MJ humain (le bouton de sa vue, même route que l'outil MCP). Le signalement par
+  le MJ IA lui-même (`flag_off_scenario`, PS-18) n'est pas joué : le fournisseur factice ne l'appelle jamais. Les deux
+  voies passent par la même mise à jour de la table.
+- Le même compte (`admin`) crée l'univers et héberge la partie.
+- Le premier texte d'attente arrive à environ 1,7 s du geste, pour un seuil à 2 s. Sur un NAS très chargé, ce test
+  peut échouer : c'est alors le constat ci-dessous qui s'aggrave.
 
 ## Constats
 

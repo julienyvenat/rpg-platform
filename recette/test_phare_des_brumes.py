@@ -116,6 +116,7 @@ def test_2_les_corrections_de_la_creatrice_survivent_a_la_repreparation(stack):
     assert replaced["corrected"] and replaced["origin"] == "creator"
     picture = codex(stack, "GET", f"/prepared/{slug(image)}/media/0")  # le PNG tel que rpg-media l'a normalisé
     assert picture.headers["content-type"] == "image/png"
+    state["picture"] = picture.content
     corrected = codex(stack, "PATCH", f"/prepared/{slug(narration)}", json={
         "expected_revision": narration["revision"], "text": {"fr": "Le quai craque sous vos pas ; Yann vous attend."}}).json()
     assert corrected["corrected"]
@@ -226,11 +227,11 @@ def test_la_partie_est_lancee_depuis_le_hub_avec_le_mj_ia(stack):
 
 # ---------------------------------------------------------------- critère 3
 def test_3_une_scene_prevue_se_joue_immediatement_sans_appel_ia(stack):
-    # Rien de préparé n'atteint la joueuse avant sa diffusion (§13, par rôle).
-    assert table(stack, "alice", "GET", "/scenes", expect=None).status_code in (403, 404)
-    assert table(stack, "alice", "GET", "/scenes/le-quai", expect=None).status_code in (403, 404)
-    narration = state["quai"][("narration", "main")]
-    assert table(stack, "alice", "GET", f"/scenes/files/{slug(narration)}/0", expect=None).status_code in (403, 404)
+    # Rien de préparé n'atteint la joueuse avant sa diffusion (§13, par rôle) ; le MJ, lui, voit tout.
+    picture = f"/scenes/files/{slug(state['quai'][('image', 'main')])}/0"
+    for path in ("/scenes", "/scenes/le-quai", picture):
+        assert table(stack, "admin", "GET", path).status_code == 200
+        assert table(stack, "alice", "GET", path, expect=None).status_code in (403, 404)
     screen = state["screen"] = Listener(stack, "alice", state["session"])
     time.sleep(0.5)
     mark, before = screen.mark(), stack.command("gm-agents", op="calls")
@@ -239,6 +240,7 @@ def test_3_une_scene_prevue_se_joue_immediatement_sans_appel_ia(stack):
     at, spoken = screen.wait(mark, "narration.published")
     staged_at, staged = screen.wait(mark, "scene.stage")
     assert max(at, staged_at) - clicked <= 1.0  # image, musique et narration sans attente (§7 : 1 s)
+    time.sleep(1)  # un appel tardif au MJ IA serait compté
     assert stack.command("gm-agents", op="calls") == before  # aucun appel au MJ IA ni au modèle (PS-9)
     assert "Le quai craque sous vos pas" in json.dumps(spoken, ensure_ascii=False)  # la narration corrigée
     # Le MJ déclenche ensuite une réplique préparée de Yann, toujours sans IA (PS-11) : Yann compte comme joué.
@@ -249,8 +251,8 @@ def test_3_une_scene_prevue_se_joue_immediatement_sans_appel_ia(stack):
     assert said["text"] == line["text"]["fr"] and said["prepared"]["voice"]
     stage = table(stack, "alice", "GET", "/scenes/stage").json()
     assert stage["music"]["license"]["license"] == "CC0-1.0"
-    image = table(stack, "alice", "GET", f"/scenes/files/{stage['image']['element_id'].split('/', 1)[1]}/0")
-    assert image.headers["content-type"] == "image/png"  # diffusée, l'image corrigée devient lisible par la joueuse
+    assert stage["image"]["element_id"] == state["quai"][("image", "main")]["id"]
+    assert table(stack, "alice", "GET", picture).content == state["picture"]  # diffusée, l'image de la créatrice
 
 
 # ---------------------------------------------------------------- critère 4

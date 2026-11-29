@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import socket
 import struct
 import subprocess
@@ -67,6 +68,7 @@ class Stack:
     logs: dict[str, Path] = field(default_factory=dict)
     urls: dict[str, str] = field(default_factory=dict)
     hub: dict = field(default_factory=dict)
+    files: list = field(default_factory=list)
 
     # ---- cycle de vie ----
     def start(self) -> "Stack":
@@ -83,12 +85,14 @@ class Stack:
     def stop(self) -> None:
         for p in self.procs.values():
             if p.poll() is None:
-                p.terminate()
+                os.killpg(p.pid, signal.SIGTERM)
         for p in self.procs.values():
             try:
                 p.wait(timeout=10)
             except subprocess.TimeoutExpired:
-                p.kill()
+                os.killpg(p.pid, signal.SIGKILL)
+        for log in self.files:
+            log.close()
 
     def log_tail(self, name: str, n: int = 2500) -> str:
         try:
@@ -121,9 +125,12 @@ class Stack:
         (self.tmp / name).mkdir(exist_ok=True)
         base = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHONPATH", "VIRTUAL_ENV"))}
         log = open(self.logs[name], "w")
+        self.files.append(log)
+        # Groupe de processus à part : stop() arrête aussi ce que le service aurait lancé.
         self.procs[name] = subprocess.Popen(
             [str(python(name)), *argv], cwd=str(self.tmp / name), env=base | env, stderr=log, text=True,
-            stdout=subprocess.PIPE if piped else log, stdin=subprocess.PIPE if piped else subprocess.DEVNULL)
+            stdout=subprocess.PIPE if piped else log, stdin=subprocess.PIPE if piped else subprocess.DEVNULL,
+            start_new_session=True)
 
     def _ready_line(self, name: str) -> dict:
         line = self.procs[name].stdout.readline()
