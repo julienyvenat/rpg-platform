@@ -46,6 +46,8 @@ et son cache (TTL strict 300 s, un rafraîchissement par 30 s) sont fournis par
 | `roles` | Liste des rôles globaux `user`, `admin`, `service` |
 | `campaigns` | Objet `{"campaign/<slug>": "gm" ou "player"}` |
 | `scope` | Liste exacte de permissions `<service>:<operation>`, sans wildcard |
+| `universes` | Facultatif, jetons utilisateur d'audience `rpg-codex` seulement : objet `{"universe/<slug>": "co_creator"}`, 100 entrées au plus |
+| `universe` | Facultatif, jetons utilisateur d'audience `rpg-codex` émis pour la passerelle Claude : `universe/<slug>`, seul univers accessible |
 
 Durée maximale : 15 min pour utilisateur, 5 min pour service. Un service
 appelle un autre service avec un jeton dédié à son audience ; pas de jeton
@@ -60,6 +62,13 @@ actuelle auprès du hub ; si le hub est indisponible, ces actions sont refusées
 Les lectures privées peuvent utiliser les claims jusqu'à expiration. Une
 session WebSocket est fermée à expiration ; une nouvelle authentification est
 nécessaire. Le hub peut fermer les connexions après exclusion d'un participant.
+
+Les claims `universes` et `universe` (CDC « Créer un univers par chat »,
+lot 1) ne font que désigner les univers à vérifier : le codex revérifie le rôle
+courant de co-créateur auprès du hub
+(`GET /api/v1/identity/universe-check`) à chaque accès, lecture comprise. Une
+forme inattendue invalide le jeton entier. Les autres services ne reçoivent
+jamais ces claims.
 
 ## Permissions et ressources
 
