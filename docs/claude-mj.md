@@ -16,7 +16,8 @@ abonnement. Source : CDC « Claude comme MJ IA » v1.0 (validé le 27/11/2026).
 | Exposition HTTPS | rpg-platform | Traefik (TLS, HTTP redirigé vers HTTPS). Les routes humaines OAuth du hub sont limitées en débit. |
 
 Les outils de jeu (attente d'événements, résumé, état courant) arrivent au lot 3, la supervision au lot 4, plusieurs
-Claude MJ au lot 5, les consignes de démarrage et le guide joueur au lot 6.
+Claude MJ au lot 5, les consignes de démarrage et le guide joueur au lot 6. La recette du lot 7 (partie de démo,
+automatique et manuelle) est dans `docs/recette-claude-mj.md`.
 
 ## Ouvrir la passerelle
 
@@ -25,6 +26,8 @@ Claude MJ au lot 5, les consignes de démarrage et le guide joueur au lot 6.
    gm-agents pour contrôler les appartenances).
 3. Dans `.env` : `GM_AGENTS_CLAUDE_PUBLIC_URL=https://gm-agents.<PLATFORM_DOMAIN>` (vide = passerelle fermée).
    `HUB_CLAUDE_REDIRECT_HOSTS` peut rester vide (`claude.ai,claude.com` par défaut).
+   `GM_AGENTS_CODEX_PLAYER_VIEW=projection` : sans ce réglage, l'aide du joueur ne lit aucun lore (refus
+   `player_view_unavailable`) ; relevé par la recette du lot 7 (`docs/recette-claude-mj.md`).
 4. Redémarrer `rpg-hub` et `rpg-gm-agents`.
 5. Contrôle sans compte : `curl -s https://gm-agents.<domaine>/.well-known/oauth-protected-resource/claude/mcp`
    doit désigner `https://hub.<domaine>` ; `curl -si -X POST https://gm-agents.<domaine>/claude/mcp` doit répondre `401`

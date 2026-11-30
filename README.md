@@ -35,3 +35,5 @@ de référence à copier dans les services. Tests : `python -m pytest tests/`.
 
 Recette de la préparation du scénario (« Le Phare des Brumes », sept services réels en local) :
 `scripts/recette-preparation.sh`, voir [docs/recette-preparation.md](docs/recette-preparation.md).
+Le même script joue aussi la recette « Claude comme MJ IA » sur la partie de démo (trois Claude simulés, relève) ; la
+recette manuelle avec un vrai Claude suit [docs/recette-claude-mj.md](docs/recette-claude-mj.md).
