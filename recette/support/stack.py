@@ -69,6 +69,7 @@ class Stack:
     urls: dict[str, str] = field(default_factory=dict)
     hub: dict = field(default_factory=dict)
     files: list = field(default_factory=list)
+    env: dict = field(default_factory=dict)  # variables propres à une recette, par service (ex. passerelle Claude)
 
     # ---- cycle de vie ----
     def start(self) -> "Stack":
@@ -128,7 +129,7 @@ class Stack:
         self.files.append(log)
         # Groupe de processus à part : stop() arrête aussi ce que le service aurait lancé.
         self.procs[name] = subprocess.Popen(
-            [str(python(name)), *argv], cwd=str(self.tmp / name), env=base | env, stderr=log, text=True,
+            [str(python(name)), *argv], cwd=str(self.tmp / name), env=base | env | self.env.get(name, {}), stderr=log, text=True,
             stdout=subprocess.PIPE if piped else log, stdin=subprocess.PIPE if piped else subprocess.DEVNULL,
             start_new_session=True)
 
@@ -209,6 +210,8 @@ class Stack:
             "LLM_PROVIDER": "fake", "GM_AGENTS_ENV": "dev", "GM_AGENTS_HUB_URL": urls["hub"],
             "GM_AGENTS_HUB_SECRET": self.hub["gm_secret"],
             "GM_AGENTS_DATABASE_URL": "sqlite:///" + str(self.tmp / "gm-agents.sqlite"), "GM_AGENTS_MEDIA": "off",
+            # Passerelle « Claude comme MJ » ouverte sur le port local (http admis en développement, sur 127.0.0.1).
+            "GM_AGENTS_CLAUDE_PUBLIC_URL": urls["gm-agents"],
             **{f"{name.upper()}_MCP_URL": urls[name] + "/mcp" for name in ("rules", "characters", "codex", "media", "table")},
             # Préparation du scénario : médias demandés à rpg-media (voix et image factices, banque de sons réelle).
             "GM_AGENTS_PREPARER_MEDIA": "on", "GM_AGENTS_PREPARER_SPEECH_PROVIDER": "fake-speech",

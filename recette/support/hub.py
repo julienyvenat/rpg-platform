@@ -1,11 +1,15 @@
 """VRAI hub de la recette, lancé avec le Python de rpg-hub. Arguments : dossier de données, dossier des jetons, port.
 
 Les origines des autres services (`HUB_*_ORIGIN`) sont connues avant le démarrage. Le hub crée les comptes `admin`
-(créatrice de l'univers et hôte de la partie) et `alice` (joueuse), puis les clients de service de la plateforme avec
-les droits de production (`docs/identity.md` du hub, préparation du scénario comprise). Il écrit une ligne JSON sur
-stdout puis répond à des commandes JSON, une par ligne :
-  {"op": "user_token", "user": "admin"|"alice", "aud": "rpg-codex"}  -> {"token": ...}
+(créatrice de l'univers et hôte de la partie), `alice` (joueuse), `bob` et `carol` (membres qui font tourner leur Claude
+comme MJ, recette Claude MJ), puis les clients de service de la plateforme avec les droits de production
+(`docs/identity.md` du hub, préparation du scénario comprise). Il écrit une ligne JSON sur stdout puis répond à des
+commandes JSON, une par ligne :
+  {"op": "user_token", "user": "admin"|"alice"|"bob"|"carol", "aud": "rpg-codex"}  -> {"token": ...}
   {"op": "membership_files"}  -> réécrit `<dir>/<service>.token` (jetons rpg-hub de 5 min)
+  {"op": "cookie", "user": ...}  -> {"cookie": ..., "name": ...} (session du navigateur du membre, pour son profil)
+  {"op": "co_gm", "user": ..., "campaign": "campaign/…"}  -> {"ok": true}
+      Le hub n'a pas de route pour nommer un co-MJ : comme ses tests, la recette écrit l'appartenance en base.
 """
 import json
 import sys
@@ -25,8 +29,10 @@ app = create_app(settings)
 accounts, issuer = app.state.accounts, app.state.issuer
 admin = accounts.bootstrap("admin", PASSWORD)
 alice = accounts.register("alice", PASSWORD, accounts.invite(admin.id))
+users = {"admin": admin, "alice": alice}
+users |= {name: accounts.register(name, PASSWORD, accounts.invite(admin.id)) for name in ("bob", "carol")}
 issuer.rotate()
-cookies = {"admin": accounts.login("admin", PASSWORD, "recette")[1], "alice": accounts.login("alice", PASSWORD, "recette")[1]}
+cookies = {name: accounts.login(name, PASSWORD, "recette")[1] for name in users}
 
 # Droits de production des clients machine ; le hub leur donne la campagne de chaque partie lancée (P-2).
 CLIENTS = {
@@ -76,13 +82,23 @@ server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_lev
 threading.Thread(target=server.run, daemon=True).start()
 while not server.started:
     time.sleep(0.05)
-print(json.dumps({"origin": origin, "gm_secret": secrets["gm-agents"], "admin": admin.id, "alice": alice.id}), flush=True)
+print(json.dumps({"origin": origin, "gm_secret": secrets["gm-agents"], **{name: user.id for name, user in users.items()}}),
+      flush=True)
 for line in sys.stdin:
     cmd = json.loads(line)
     if cmd["op"] == "user_token":
         out = {"token": issuer.user_token(cookies[cmd["user"]], cmd["aud"])["access_token"]}
     elif cmd["op"] == "membership_files":
         membership_files()
+        out = {"ok": True}
+    elif cmd["op"] == "cookie":
+        out = {"cookie": cookies[cmd["user"]], "name": settings.cookie_name}
+    elif cmd["op"] == "co_gm":
+        from rpg_hub.core.campaigns import Membership
+        from sqlmodel import Session
+        with Session(accounts.engine) as db:
+            db.add(Membership(campaign_id=cmd["campaign"], user_id=users[cmd["user"]].id, role="gm"))
+            db.commit()
         out = {"ok": True}
     else:
         out = {"error": "unknown op"}
