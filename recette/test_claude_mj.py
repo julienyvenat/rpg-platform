@@ -141,6 +141,13 @@ def journal(stack):
     return table(stack, "admin", "GET", "/console/journal", params={"limit": 200}).json()["items"]
 
 
+def keys(value):
+    """Toutes les clés d'un document JSON, à toute profondeur."""
+    if isinstance(value, dict):
+        return set(value) | {k for item in value.values() for k in keys(item)}
+    return {k for item in value for k in keys(item)} if isinstance(value, list) else set()
+
+
 def pending_actions(got):
     return [a["action_id"] for a in (got.get("pending") or {}).get("actions") or []]
 
@@ -296,7 +303,7 @@ def test_2_et_6_claude_mene_exploration_dialogue_jet_cache_et_combat_l_assistant
                        "ability": "con", "dc": 12, "on_success": "none"}, "condition": "condition/poisoned"})
     bob.ok("gm_narrate", text="Une rafale renverse le naufrageur ; un nuage de goudron brûlant l'enveloppe.",
            in_reply_to=[attack])
-    bob.ok("gm_combat", action="next")
+    bob.ok("gm_combat", action="next", from_token_id=table(stack, "admin", "GET", "/state").json()["combat"]["active_token_id"])
     snapshot = table(stack, "admin", "GET", "/state").json()
     foe = next(t for t in snapshot["tokens"] if t["id"] == pions["foe"])
     assert "condition/prone" in json.dumps(foe, ensure_ascii=False)  # l'état posé par Claude est sur le pion
@@ -304,6 +311,11 @@ def test_2_et_6_claude_mene_exploration_dialogue_jet_cache_et_combat_l_assistant
     assert {z.get("label") for z in zones} >= {"Nuage de goudron", trap["label"]}
     seen_zones = table(stack, "alice", "GET", "/zones", params={"status": "active"}).json()["items"]
     assert [z.get("label") for z in seen_zones] == ["Nuage de goudron"]  # le piège caché n'atteint pas la joueuse
+    meta = (foe.get("rules") or {}).get("condition_meta") or {}
+    prone = next(key for key, value in meta.items() if "prone" in json.dumps(value) or "prone" in key)
+    bob.ok("gm_remove_condition", token_id=pions["foe"], instance=prone)  # le naufrageur se relève
+    foe = next(t for t in table(stack, "admin", "GET", "/state").json()["tokens"] if t["id"] == pions["foe"])
+    assert "condition/prone" not in json.dumps((foe.get("rules") or {}).get("conditions") or [])
     bob.ok("gm_end_zone", zone_id=cloud.get("zone_id") or cloud["id"])
     bob.ok("gm_combat", action="end")
     bob.ok("gm_set_mode", mode="exploration")
@@ -321,8 +333,10 @@ def test_7_le_claude_de_la_joueuse_repond_sans_proposer_d_action_ni_reveler_de_s
                alice.ok("player_search_lore", q="piège trappe phare palier"), alice.ok("player_search_lore", q="gaz"),
                alice.ok("player_search_rules", query="trap")]
     seen = json.dumps(answers, ensure_ascii=False)
-    assert "sa lanterne est éteinte" in seen  # le lore révélé, lui, est servi and not [secret for secret in DATA["secrets"] if secret in seen]
-    alice.refused("player_get_npc", "not_found", npc_id="npc/naufrageur")  # PNJ jamais révélé : inexistant pour elle
+    assert "sa lanterne est éteinte" in seen  # le lore révélé, lui, est servi
+    assert not [secret for secret in DATA["secrets"] if secret in seen], seen  # le piège, jamais
+    alice.refused("player_get_npc", "not_found", npc_id="npc/naufrageur")  # jamais révélés : inexistants pour elle
+    alice.refused("player_get_location", "not_found", location_id="location/taverne-du-noroit")
     for name, arguments in (("gm_get_scene", {"scene_id": "scene/le-phare"}), ("gm_current_state", {}),
                             ("gm_search_lore", {"q": "trappe"})):
         alice.refused(name, "not_found", **arguments)  # aucun outil de MJ pour l'aide du joueur (CM-23)
@@ -343,9 +357,10 @@ def test_3_aucune_information_de_mj_ne_fuit_et_rien_hors_de_la_campagne(stack):
     assert "Traverser ? Par cette brume" in seen  # la réplique jouée, elle, a bien été narrée
     types = {event["type"] for _, event in screen.events}
     assert not types & {"ai.note", "ai.tool", "ai.alert"}  # notes entre MJ, journal et alertes : pour l'hôte seul
-    for _, event in screen.events:
-        if event["type"].startswith("hidden_roll"):
-            assert "difficulty" not in json.dumps(event["payload"]), event  # jamais la difficulté cachée
+    rolls = [event["payload"] for _, event in screen.events if event["type"].startswith("hidden_roll")]
+    assert rolls  # la joueuse a bien suivi le jet caché…
+    for payload in rolls:  # …sans jamais sa difficulté, son issue ni la raison du MJ
+        assert not {"difficulty", "outcome", "reason"} & keys(payload), payload
     # Une autre campagne de la plateforme : aucun accès pour les Claude de bob et d'alice.
     other = hub(stack, "admin", "POST", "/api/v1/games", json={
         "universe_ref": "codex:" + UNIVERSE, "edition_id": EDITION, "gm_type": "ai", "expected_players": 1,
@@ -369,13 +384,15 @@ def test_4_l_hote_voit_chaque_action_de_claude_le_suspend_et_reprend_la_main(sta
     assert [e for e in entries if e["type"] == "ai.tool" and "gm_get_scene" in json.dumps(e, ensure_ascii=False)]
     # Jet caché demandé, mode, combat, état posé (effets des règles), zones et piège : tout ce que Claude a fait (CM-12).
     assert {"hidden_roll.requested", "mode.set", "combat.start", "combat.next", "combat.end", "rules.applied",
-            "zone.active", "zone.ended"} <= by_ai, sorted(by_ai)
-    trap = next(e for e in entries if e["type"] == "zone.active" and e["detail"]["label"] == DATA["trap"]["label"])
+            "zone.placed", "zone.ended"} <= by_ai, sorted(by_ai)
+    trap = next(e for e in entries if e["type"] == "zone.placed" and e["detail"]["label"] == DATA["trap"]["label"])
     assert trap["hidden"] is True
     host = state["screens"]["admin"]
     # Suspendre : Claude n'écrit plus rien, l'attente lui dit que l'hôte a la main (CM-13).
     command(stack, "/ai/suspend", reason="Pause de l'hôte")
     bob.refused("gm_narrate", "ai_gm_suspended", text="Le vent tombe.")
+    bob.refused("gm_combat", "ai_gm_suspended", action="start", token_ids=list(state["tokens_on_map"].values()))
+    bob.refused("gm_place_zone", "ai_gm_suspended", template={"shape": "sphere", "size_feet": 5, "origin": {"x": 1, "y": 1}})
     assert bob.ok("gm_wait_for_event", timeout_s=1)["status"] == "suspended"
     command(stack, "/ai/resume")
     bob.ok("gm_narrate", text="Le vent tombe ; la lanterne froide vous attend au sommet.")
@@ -424,7 +441,9 @@ def test_5_une_coupure_de_claude_passe_la_main_a_carol_et_la_table_l_annonce(sta
     got, _ = carol.wait(lambda got, seen: climb in pending_actions(got))
     failed, body = bob.call("gm_narrate", text="Me revoilà.", in_reply_to=[climb])  # l'ancien principal est écarté
     assert failed and body["error"]["code"] in ("claude_not_designated", "no_table_session"), body
-    carol.ok("gm_narrate", text="Les marches grincent ; tout en haut, la lanterne attend sa flamme.", in_reply_to=[climb])
+    answer = dict(text="Les marches grincent ; tout en haut, la lanterne attend sa flamme.", in_reply_to=[climb])
+    carol.ok("gm_narrate", **answer)
+    carol.ok("gm_narrate", **answer)  # réponse perdue, Claude rejoue la même narration
     assert action_status(stack, climb) == "completed"
     # Rien n'est appliqué deux fois : une seule narration répond à l'action.
     answers = [e for e in journal(stack) if e["type"] == "narration.published" and "marches grincent" in json.dumps(e, ensure_ascii=False)]
