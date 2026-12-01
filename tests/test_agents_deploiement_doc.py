@@ -138,3 +138,4 @@ def test_restricted_command_allow_lists_host_paths_read_by_compose():
     for source in ('`env_file`', '`build.context`', '`additional_contexts`', '`secrets`', '`configs`'):
         assert source in acces and source.split('.')[0] in a17, source
     assert "liste d'autorisations" in acces and 'Tout autre cas est refusé' in acces
+    assert '`realpath -e`' in acces and 'lien symbolique' in a17

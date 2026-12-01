@@ -42,7 +42,8 @@ Paperclip, ou y copier un `.env`. L'accès à Docker vaut un accès administrate
     `/usr/local/lib/rpg-preprod/` (propriété de `root`), jamais celle de `$PREPROD`, que le code déployé peut changer ;
   - avant tout `up` ou `run`, lit `docker compose -p rpgplat-preprod config` et applique une **liste d'autorisations** :
     tout chemin de l'hôte qui y figure (montage `bind`, `build.context`, `additional_contexts`, `env_file`, `secrets` et
-    `configs` en `file:`) doit se trouver sous `$PREPROD` ; seul le réseau Traefik `proxy-rpg` est accepté en `external` ;
+    `configs` en `file:`) est résolu avec `realpath -e` (liens symboliques suivis, chemin introuvable refusé) et doit se
+    trouver sous `realpath $PREPROD` : un lien versionné qui pointe hors de la préprod est ainsi refusé ; seul le réseau Traefik `proxy-rpg` est accepté en `external` ;
     le projet et les volumes sont ceux de la préprod ; `docker.sock`, `privileged`, `cap_add`, `devices` et
     `pid`/`network_mode`/`ipc`/`userns_mode` en `host` sont refusés. Tout autre cas est refusé. Sans ce contrôle, un
     commit de `main` lancé en `root` pourrait lire le dossier de production (montage, `env_file`, contexte de
