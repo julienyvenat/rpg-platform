@@ -71,9 +71,12 @@ le deviennent) : `CODEX_HUB_MEMBERSHIP_TOKEN_FILE`, `CHARACTERS_HUB_TOKEN_FILE`,
 | `OPENROUTER_API_KEY` | `.env` | OpenRouter (compte de Julien) ; utilisée quand `LLM_PROVIDER=openrouter` ; aussi par media |
 | `OPENAI_API_KEY` | `.env` | OpenAI ; quand `LLM_PROVIDER=openai` ; aussi par media |
 | `GEMINI_API_KEY` | `.env` | Google ; quand `LLM_PROVIDER=gemini` |
+| `ANTHROPIC_API_KEY` | `.env` de la **préprod seulement** | Claude API (crédit de Julien, 100 $ par mois, réservé aux tests et à la préprod) ; quand `LLM_PROVIDER=anthropic` |
 
-La clé Claude API de test sera présente **uniquement en préprod** et la production refusera de démarrer si elle la trouve
-(DOC-17) : son nom et son garde-fou seront ajoutés ici par la tâche du CDC « Claude API pour les tests et la préprod ».
+La clé Claude API est présente **uniquement en préprod**, jamais en production (CA-1, CA-2). La production refusera de
+démarrer si elle la trouve (DOC-17) : ce garde-fou arrive avec le lot 4 du CDC « Claude API pour les tests et la préprod »
+et sera décrit ici. Coût du mois et reste du budget : `rpg-gm-agents costs` dans le conteneur (table `llm_cost`, créée
+au démarrage du service). Réglages : [`rpg-gm-agents/docs/claude-api.md`](https://github.com/julienyvenat/rpg-gm-agents/blob/main/docs/claude-api.md).
 « Claude comme MJ » n'utilise aucune clé : chaque membre connecte son abonnement par OAuth ([`../claude-mj.md`](../claude-mj.md)).
 
 ## codex
