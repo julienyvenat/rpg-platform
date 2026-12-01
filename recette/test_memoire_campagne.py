@@ -88,6 +88,29 @@ def progress(stack):
                                                      params={"scenario_id": SCENARIO}).json()["scenes"]}
 
 
+def strings(value):
+    """Chaînes décodées d'un événement (jamais comparées sur un JSON échappé)."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from strings(item)
+
+
+def assert_no_leak(stack, screen):
+    """Rien de la mémoire ni aucun secret du MJ n'est arrivé à l'écran de la joueuse (WebSocket de la table)."""
+    seen = [text for _, event in screen.events for text in strings(event)]
+    assert seen
+    for item in entries(stack):  # pistes et promesses citent la joueuse elle-même : seul le reste est vérifié
+        if item["kind"] not in ("lead", "promise"):
+            assert not any(item["text"] in text for text in seen), item["key"] or item["title"]
+    for secret in SECRETS:
+        assert not any(secret in text for text in seen), secret
+
+
 def prepared(stack, owner):
     return codex(stack, "GET", "/prepared", params={"owner_id": owner, "limit": 200}).json()["items"]
 
@@ -215,19 +238,15 @@ def test_5_entre_deux_seances_le_mj_recoit_pistes_et_lieux_rates_et_la_suite_est
 def test_la_memoire_complete_n_est_jamais_exposee_a_la_joueuse(stack):
     cid, entry = campaign_uuid(), state["ideas"]["id"].removeprefix("memory/")
     for path in (f"/api/v1/campaigns/{cid}/memory", f"/api/v1/campaigns/{cid}/memory/overview", f"/api/v1/memory/{entry}"):
+        assert "Corentin" in hub(stack, "admin", "GET", path).text, path  # le MJ, lui, lit bien cette route
         response = hub(stack, "alice", "GET", path, expect=None)
         assert response.status_code == 404 and "Corentin" not in response.text, path
     for name, args in (("search_memory", {"ident": cid}), ("get_memory_overview", {"ident": cid}),
                        ("get_memory_entry", {"ident": entry})):
+        assert not mcp(stack, "admin", name, args)["isError"], name  # même outil, même argument : servi au MJ
         result = mcp(stack, "alice", name, args)
         assert result["isError"] and result["structuredContent"]["error"]["code"] == "not_found", name
-    # Sur le WebSocket de la table : aucune entrée de la mémoire n'est jamais arrivée à l'écran de la joueuse.
-    seen = json.dumps([event for _, event in state["screen"].events], ensure_ascii=False)
-    for item in entries(stack):  # pistes et promesses citent la joueuse elle-même : seul le reste est vérifié
-        if item["kind"] not in ("lead", "promise"):
-            assert item["text"] not in seen, item["key"] or item["title"]
-    for secret in SECRETS:
-        assert secret not in seen
+    assert_no_leak(stack, state["screen"])  # séance 1 ; la séance 2 est vérifiée à sa fin
 
 
 # ---------------------------------------------------------------- critère 4
@@ -296,11 +315,19 @@ def test_2_le_resume_joueurs_est_lu_d_office_sans_secret_puis_consultable(stack)
         assert secret not in text
     gm_only = [item["text"] for item in entries(stack) if item["kind"] == "summary"]
     assert gm_only and all(item not in text for item in gm_only)
+    # Ce que le modèle a reçu pour l'écrire : la séance 1 vue des joueurs, sans rien de ce que seul le MJ sait (MC-8).
+    gm_view = stack.command("gm-agents", op="prompts", schema="MemoryObservations")["prompts"]
+    assert any("Mort du roi Gradlon" in prompt for prompt in gm_view)  # le secret était bien à portée du service
+    prompts = stack.command("gm-agents", op="prompts", schema="PlayerRecap")["prompts"]
+    assert len(prompts) == 1 and "Phare des Brumes" in prompts[0]
+    for secret in SECRETS + ("Mort du roi Gradlon", "Pistes pour la prochaine séance", "Résumé de la séance"):
+        assert secret not in prompts[0], secret
     again = table(stack, "alice", "GET", "/recap").json()  # consultable ensuite par la joueuse
     assert again["text"] == text
     # Le MJ IA le reçoit aussi, comme ce que les joueurs ont entendu, dès le premier tour de la séance.
     act(stack, "Je regarde la brume qui monte sur la baie.")
     assert stack.command("gm-agents", op="prompted", text="PREVIOUSLY IN THE CAMPAIGN")["count"] >= 1
+    assert stack.command("gm-agents", op="prompted", text=text[:80])["count"] >= 1  # ce résumé-là, celui entendu
     print("\nrecette : résumé lu en début de séance 2 :", text)
 
 
@@ -331,3 +358,4 @@ def test_la_scene_preparee_d_avance_se_joue_et_la_correction_du_mj_survit(stack)
     quai = about(items, "place_missed", "codex:location/quai-des-brumes")
     assert quai["status"] == "closed"  # le lieu raté a été remis en jeu
     assert by_key(items, f"ai/summary/next-session-{state['session']}")  # et de nouvelles pistes pour la séance 3
+    assert_no_leak(stack, state["screen"])  # la séance 2 entière : résumé lu, scène préparée, mémoire chargée

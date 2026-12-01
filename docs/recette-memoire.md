@@ -24,11 +24,11 @@ Code : `recette/test_memoire_campagne.py` (un test par étape, dans l'ordre du p
 | `test_seance_1…` | La créatrice écrit le scénario (rien n'est préparé). L'hôte lance la partie avec le MJ IA, la joueuse remercie Yann, traverse droit au Phare des Brumes, se demande qui paie Corentin et promet à Maëlle de rallumer la lanterne. Le roi Gradlon est tué : le MJ l'écrit dans la version de l'univers de la campagne et note le fait dans la mémoire. L'hôte termine la séance dans le hub, rien d'autre. |
 | `test_1` (critère 1) | Sans autre geste du MJ, la mémoire contient les PNJ prévus (Yann « amical », Maëlle), le phare visité, le quai **raté** (prévu avant le phare), la piste sur Corentin, la promesse, le résumé MJ ; chaque entrée de l'IA porte sa séance. |
 | `test_5` (critère 5) | Le MJ reçoit « Pistes pour la prochaine séance » : le quai raté et la piste, chacun avec une proposition de l'IA. La préparation d'avance a pris la scène du quai, et elle seule ; son contenu ne contient rien de la campagne. La file de préparation rattache ensuite ses voix et images. |
-| `test_la_memoire…` (§13) | La joueuse reçoit 404 sur la mémoire (REST) et `not_found` (MCP du hub). Rien de la mémoire, ni aucun secret du MJ, n'arrive sur son écran (WebSocket de la table). |
+| `test_la_memoire…` (§13) | Les routes REST et outils MCP de la mémoire servent le MJ ; la joueuse reçoit 404 (REST) et `not_found` (MCP du hub) sur les mêmes. Rien de la mémoire, ni aucun secret du MJ, n'arrive sur son écran (WebSocket de la table) ; même contrôle à la fin de la séance 2. |
 | `test_4` (critère 4) | Le roi est mort dans la version de la campagne, vivant dans la base. Une nouvelle campagne partie de la base le voit vivant, une partie de la version de la campagne le voit mort. La créatrice remonte la mort : la base change alors. |
 | `test_3` (critère 3) | Le MJ corrige Yann : « hostile », avec son texte. |
 | `test_seance_2…` | L'hôte planifie la séance 2 dans la même campagne, l'ouvre et la lance ; la joueuse est présente ; l'hôte prépare la table : le MJ IA est connecté. |
-| `test_2` (critère 2) | Le résumé joueurs est lu d'office (`recap.published`) : court, sans secret du MJ, sans résumé MJ. La joueuse le relit ensuite à la table. Le narrateur du MJ IA le reçoit au premier tour. |
+| `test_2` (critère 2) | Le résumé joueurs est lu d'office (`recap.published`) : court, sans secret du MJ, sans résumé MJ. La requête qui l'a fait écrire contient la séance 1 vue des joueurs, et rien de ce que seul le MJ sait (la mort du roi figure pourtant dans les requêtes du relevé, vue MJ). La joueuse le relit ensuite à la table. Le narrateur du MJ IA reçoit ce résumé-là au premier tour. |
 | `test_la_scene_preparee…` (critères 5 et 3) | La séance 2 garde le scénario de la partie. La scène du quai, préparée d'avance, se joue sans appel au modèle. La joueuse remercie Yann : après la séance, l'entrée corrigée reste « hostile » avec son texte, et l'avis de l'IA attend le MJ (`ai_pending`). Le quai n'est plus un lieu raté. |
 
 ## Lancer la recette
@@ -55,7 +55,9 @@ Les tests forment un seul parcours : jamais un seul avec `-k`.
   salon de la première séance). Elle reprend désormais celui de la partie : scènes de la table, lieux prévus de la
   mémoire et préparation d'avance jouable en séance 2.
 - **rpg-platform** : `compose.yaml` ne donnait pas `HUB_MCP_URL` à gm-agents ; sans elle, la mémoire reste vide en
-  production. La pile de recette l'a désormais, ainsi que `hub:append` pour gm-agents, comme en production.
+  production. Le client de service gm-agents n'avait pas non plus `hub:append` (`docs/deployment.md`,
+  `identity.md` du hub) : sans lui, toute écriture de la mémoire est refusée. La pile de recette a les deux ;
+  **au NAS, mettre à jour le client gm-agents** (commande de `deployment.md`, secret conservé) et redéployer gm-agents.
 
 ## Limites
 

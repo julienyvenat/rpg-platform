@@ -196,7 +196,7 @@ HUB=rpgplat-rpg-hub-1
 docker exec $HUB rpg-hub register-service-client table --global-membership --all-campaigns \
   --grants '{"rpg-hub":["hub:read","hub:membership","hub:append"],"rpg-media":["media:read"],"rpg-characters":["characters:read"],"rpg-codex":["codex:read"],"rpg-rules":["rules:read"],"rpg-gm-agents":["gm-agents:run"]}'
 docker exec $HUB rpg-hub register-service-client gm-agents --global-membership --all-campaigns \
-  --grants '{"rpg-hub":["hub:read","hub:membership"],"rpg-rules":["rules:read"],"rpg-characters":["characters:read","characters:state"],"rpg-codex":["codex:read","codex:write"],"rpg-media":["media:read","media:generate"],"rpg-table":["table:read","table:state","table:write"]}'
+  --grants '{"rpg-hub":["hub:read","hub:membership","hub:append"],"rpg-rules":["rules:read"],"rpg-characters":["characters:read","characters:state"],"rpg-codex":["codex:read","codex:write"],"rpg-media":["media:read","media:generate"],"rpg-table":["table:read","table:state","table:write"]}'
 docker exec $HUB rpg-hub register-service-client media --global-membership --all-campaigns \
   --grants '{"rpg-hub":["hub:membership"]}'
 
@@ -212,7 +212,7 @@ Grants par service (exacts) :
 | Client | Audience -> scopes |
 |---|---|
 | table | `rpg-hub`: hub:read, hub:membership, hub:append ; `rpg-media`: media:read ; `rpg-characters`: characters:read ; `rpg-codex`: codex:read ; `rpg-rules`: rules:read ; `rpg-gm-agents`: gm-agents:run |
-| gm-agents | `rpg-hub`: hub:read, hub:membership ; `rpg-rules`: rules:read ; `rpg-characters`: characters:read, characters:state ; `rpg-codex`: codex:read, codex:write ; `rpg-media`: media:read, media:generate ; `rpg-table`: table:read, table:state, table:write |
+| gm-agents | `rpg-hub`: hub:read, hub:membership, hub:append (mémoire de campagne) ; `rpg-rules`: rules:read ; `rpg-characters`: characters:read, characters:state ; `rpg-codex`: codex:read, codex:write ; `rpg-media`: media:read, media:generate ; `rpg-table`: table:read, table:state, table:write |
 | media | `rpg-hub`: hub:membership |
 | codex | `rpg-hub`: hub:membership |
 | characters | `rpg-hub`: hub:membership, hub:read ; `rpg-codex`: codex:read ; `rpg-media`: media:read, media:generate |
