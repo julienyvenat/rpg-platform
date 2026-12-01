@@ -16,7 +16,9 @@ démo « Le Phare des Brumes ».
 **Garde-fous** (`scripts/platform.sh`, code 2 avant toute action) : avec `-p rpgplat-preprod`, `.env` doit contenir
 `RPG_IMAGE_TAG=preprod` et un `PLATFORM_DOMAIN` qui commence par `preprod.`. Sinon la préprod remplacerait les images de
 la production (les noms d'image ne dépendent pas du projet) ou capterait son trafic (Traefik route par domaine).
-`scripts/platform.sh … preprod` refuse tout projet qui n'est pas `rpgplat-preprod*`.
+`scripts/platform.sh … preprod` refuse tout projet qui n'est pas `rpgplat-preprod*`. Inversement, un `.env` de préprod
+(tag `preprod` ou domaine `preprod.*`) est refusé sans `-p rpgplat-preprod` (code 2) : un `-p` oublié dans `$PREPROD`
+viserait les conteneurs et volumes `rpgplat_*` de la production.
 
 Toutes les commandes se lancent **dans `$PREPROD`**, avec `-p rpgplat-preprod`. Un résultat différent de l'attendu :
 s'arrêter et le signaler, ne pas contourner.
@@ -90,10 +92,12 @@ s'arrêter et le signaler, ne pas contourner.
    (umask 077; docker exec $HUB cat /tmp/media.secret > .local/hub-identity/media/hub.secret)
    docker exec $HUB cat /tmp/gm-agents.secret | python3 -c "import pathlib, re, sys; s = sys.stdin.read().strip(); p = pathlib.Path('.env'); p.write_text(re.sub(r'(?m)^GM_AGENTS_HUB_SECRET=.*$', lambda m: 'GM_AGENTS_HUB_SECRET=' + s, p.read_text()))"
    docker exec $HUB sh -c 'rm /tmp/*.secret'
-   sudo chown 10001:10001 .local/hub-identity/table/hub.secret .local/hub-identity/codex/hub.secret .local/hub-identity/characters/hub.secret
-   stat -c '%u %a %n' .local/hub-identity/*/hub.secret .env
+   sudo chown -R 10001:10001 .local/hub-identity/table .local/hub-identity/codex .local/hub-identity/characters   # = <SERVICE>_UID
+   sudo stat -c '%u %a %n' .local/hub-identity/* .local/hub-identity/*/hub.secret .env
    ```
-   Attendu : `10001 600` pour table, codex et characters ; votre UID et `600` pour media (`MEDIA_UID`) et `.env`.
+   Attendu : `10001 700` pour les dossiers table, codex et characters et `10001 600` pour leur `hub.secret` (les services
+   vérifient propriétaire et mode du dossier monté et du fichier) ; votre UID avec `700` pour le dossier media et `600`
+   pour son `hub.secret` (`MEDIA_UID`) et pour `.env`.
 10. **Recréer les services** qui lisent ces secrets :
     ```bash
     scripts/platform.sh -p rpgplat-preprod up --no-deps rpg-media rpg-characters rpg-codex rpg-table rpg-gm-agents
@@ -136,8 +140,10 @@ La préprod est prête : passer la [checklist](06-checklist-production.md).
    (et `git fetch && git checkout <commit>` pour `rpg-platform`). Attendu : `git status --short` vide partout.
 2. Sauvegarde : `scripts/platform.sh -p rpgplat-preprod backup`. Attendu : `backups/rpgplat-preprod-<horodatage>/` avec
    `SHA256SUMS` et `MANIFEST`.
-3. Suivre l'ordre de [7. Migration en production](07-migration-production.md) en ajoutant `-p rpgplat-preprod` à chaque
-   commande `scripts/platform.sh` et en remplaçant `rpgplat-` par `rpgplat-preprod-` dans les noms de conteneurs.
+3. Suivre l'ordre de [7. Migration en production](07-migration-production.md) **en restant dans `$PREPROD`** : sauter
+   ses deux premières lignes (`cd <dossier de production>` et `export COMPOSE_ENV_FILES=.env.production` ; la préprod lit
+   `.env`), ajouter `-p rpgplat-preprod` à chaque commande `scripts/platform.sh` et remplacer `rpgplat-` par
+   `rpgplat-preprod-` dans les noms de conteneurs.
 4. `scripts/platform.sh -p rpgplat-preprod smoke` puis `scripts/platform.sh -p rpgplat-preprod preprod verify`.
    Attendu : que des `PASS`.
 5. Passer la [checklist](06-checklist-production.md).
@@ -148,5 +154,13 @@ Pour repartir de données de test neuves (après une recette qui a tout mélang�
 
 1. `scripts/platform.sh -p rpgplat-preprod down -v`. Attendu : conteneurs et volumes `rpgplat-preprod_*` supprimés ; la
    production (`rpgplat-*`) n'est pas touchée (`docker ps --filter name=rpgplat-rpg-hub-1` la montre toujours).
-2. `rm .local/preprod-comptes.json .local/hub-identity/*/hub.secret` (les secrets des clients du hub effacé sont caducs).
+2. Effacer les secrets des clients du hub effacé, devenus caducs, et rendre les dossiers à l'opérateur pour que l'étape 9
+   puisse les réécrire :
+   ```bash
+   sudo rm -f .local/hub-identity/table/hub.secret .local/hub-identity/codex/hub.secret .local/hub-identity/characters/hub.secret
+   sudo chown -R "$(id -u):$(id -g)" .local/hub-identity/table .local/hub-identity/codex .local/hub-identity/characters
+   rm -f .local/hub-identity/media/hub.secret .local/preprod-comptes.json
+   ls .local/hub-identity/*/
+   ```
+   Attendu : aucun `hub.secret` listé.
 3. Reprendre l'installation à l'étape 7.

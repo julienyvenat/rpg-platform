@@ -15,6 +15,7 @@
 #     (scripts/check-deploiement-doc.py).
 #   - une préprod (`-p rpgplat-preprod*`, sans `--local`) exige dans .env RPG_IMAGE_TAG=preprod et un PLATFORM_DOMAIN qui
 #     commence par `preprod.` (code 2) : sinon elle remplacerait les images de la production ou capterait son trafic.
+#     Inversement, un .env de préprod (tag `preprod` ou domaine `preprod.*`) est refusé avec tout autre projet (code 2).
 # Rien ne publie, ne pousse ni ne touche aux conteneurs hors du projet nommé.
 set -euo pipefail
 
@@ -53,6 +54,14 @@ if [ -n "$CMD" ]; then
     fi
     if [[ "$_domain" != preprod.* ]]; then
       echo "erreur : préprod '$PROJECT' : PLATFORM_DOMAIN doit être celui de la préprod, qui commence par 'preprod.' (actuel : '${_domain}')" >&2; exit 2
+    fi
+  fi
+  # Sens inverse : le .env d'une préprod avec un autre projet (un `-p` oublié) viserait les conteneurs et volumes de la production.
+  if [ "$LOCAL" != 1 ] && [[ "$_p" != rpgplat-preprod* ]] && [ "$CMD" != env-init ] && [ -f .env ]; then
+    _tag="$(python3 "$ROOT/scripts/env-value.py" RPG_IMAGE_TAG)"
+    _domain="$(python3 "$ROOT/scripts/env-value.py" PLATFORM_DOMAIN)"
+    if [ "$_tag" = preprod ] || [[ "$_domain" == preprod.* ]]; then
+      echo "erreur : ce .env est celui d'une préprod (RPG_IMAGE_TAG='${_tag}', PLATFORM_DOMAIN='${_domain}') mais le projet est '$PROJECT' : ajouter -p rpgplat-preprod" >&2; exit 2
     fi
   fi
 fi

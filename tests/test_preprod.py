@@ -309,6 +309,21 @@ def test_preprod_project_refuses_production_images_or_domain_before_docker(tmp_p
         assert not docker_called
 
 
+@pytest.mark.parametrize('env', [
+    'PLATFORM_DOMAIN=preprod.jdr.yvenat.eu\nRPG_IMAGE_TAG=preprod\n',
+    'PLATFORM_DOMAIN=jdr.yvenat.eu\nRPG_IMAGE_TAG=preprod\n',
+    'PLATFORM_DOMAIN=preprod.jdr.yvenat.eu\n',
+])
+def test_preprod_env_with_the_production_project_is_refused_before_docker(tmp_path, env):
+    """Un `-p` oublié dans le dossier de la préprod viserait les conteneurs et volumes `rpgplat_*` de la production."""
+    root = copy_platform(tmp_path, env)
+    for command in (['up'], ['down', '-v'], ['backup'], ['smoke']):
+        result, docker_called = run_platform(root, *command)
+        assert result.returncode == 2, (command, result.stderr)
+        assert '-p rpgplat-preprod' in result.stderr
+        assert not docker_called
+
+
 def test_preprod_project_with_its_own_tag_and_domain_reaches_docker(tmp_path):
     root = copy_platform(tmp_path, 'PLATFORM_DOMAIN=preprod.jdr.yvenat.eu\nRPG_IMAGE_TAG=preprod\n')
     result, docker_called = run_platform(root, '-p', 'rpgplat-preprod', 'run', '--rm', '--no-deps', 'rpg-hub-init')
@@ -358,6 +373,14 @@ def test_preprod_procedure_gives_the_commands_of_a_deployment_from_scratch():
         assert command in text, command
     assert all(name in text for name in preprod.ACCOUNTS[:3]) and 'preprod-joueur1' in text
     assert 'ANTHROPIC_API_KEY' in text and 'Attendu' in text
+
+
+def test_preprod_procedure_gives_the_identity_folders_to_the_service_uid():
+    """Les services vérifient propriétaire et mode du dossier monté, pas seulement du fichier (docs/deployment.md)."""
+    text = (DOCS / '05-mise-en-preprod.md').read_text()
+    assert ('sudo chown -R 10001:10001 .local/hub-identity/table .local/hub-identity/codex '
+            '.local/hub-identity/characters') in text
+    assert 'sudo rm -f .local/hub-identity/table/hub.secret' in text
 
 
 def test_checklist_covers_doc9_and_links_the_report_template():
