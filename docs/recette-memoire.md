@@ -44,7 +44,7 @@ Les tests forment un seul parcours : jamais un seul avec `-k`.
 
 ## Résultat (01/12/2026, `main` de chaque dépôt + les deux correctifs ci-dessous)
 
-`9 passed in 108.75s` ; les trois recettes ensemble : `23 passed in 279.79s`.
+`9 passed in 109.92s` ; les trois recettes ensemble : `23 passed in 331.98s`.
 
 ## Écarts trouvés et corrigés
 
