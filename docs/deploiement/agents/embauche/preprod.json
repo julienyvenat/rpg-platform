@@ -1,0 +1,28 @@
+{
+  "name": "Agent de préprod JDR",
+  "role": "devops",
+  "title": "Agent de préprod JDR",
+  "icon": "rocket",
+  "capabilities": "Met la préprod JDR 4.0 (rpgplat-preprod) à la version d'un passage en suivant rpg-platform/docs/deploiement/. Jamais la production.",
+  "adapterType": "claude_local",
+  "adapterConfig": {
+    "model": "claude-sonnet-5-5",
+    "effort": "medium"
+  },
+  "desiredSkills": [
+    "paperclipai/paperclip/paperclip",
+    "github/1073224795/0f2a973adbae06c4/verification-before-completion"
+  ],
+  "runtimeConfig": {
+    "heartbeat": {
+      "enabled": false,
+      "wakeOnDemand": true,
+      "maxConcurrentRuns": 1
+    }
+  },
+  "budgetMonthlyCents": 1000,
+  "permissions": {
+    "canCreateAgents": false,
+    "canCreateSkills": false
+  }
+}
