@@ -11,6 +11,8 @@
 #     les dossiers de secrets de production).
 #   - `run` est un passthrough compose : `run -v /:/h ...` donne un accès root à l'hôte (l'opérateur est déjà dans le groupe docker) ;
 #     toujours `run --no-deps`. Voir docs/deployment.md.
+#   - `up` / `run` sans `--local` refusent de partir (code 3) si docs/deploiement/ est en retard sur le code
+#     (scripts/check-deploiement-doc.py).
 # Rien ne publie, ne pousse ni ne touche aux conteneurs hors du projet nommé.
 set -euo pipefail
 
@@ -38,6 +40,14 @@ if [ -n "$CMD" ]; then
     case "$_p" in rpgplat-test*|rpgplat-scratch*)
       echo "erreur : le projet '$PROJECT' (essai) exige --local : sans lui il réutiliserait .env, compose.override.yaml et les secrets de production" >&2; exit 2 ;;
     esac
+  fi
+fi
+
+# Production (`up`, `run` sans --local) : refus si docs/deploiement/ est en retard sur le code ou contient une valeur de
+# secret (docs/deploiement/04-secrets.md, DOC-25). `restore` (retour arrière) et `backup` ne sont jamais bloqués.
+if [ "$LOCAL" != 1 ] && { [ "$CMD" = up ] || [ "$CMD" = run ]; }; then
+  if ! python3 "$ROOT/scripts/check-deploiement-doc.py" "$ROOT" >/dev/null; then
+    echo "erreur : documentation de déploiement en retard sur le code : mise en production refusée (voir les écarts ci-dessus, docs/deploiement/README.md)" >&2; exit 3
   fi
 fi
 

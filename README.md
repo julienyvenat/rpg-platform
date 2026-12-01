@@ -12,7 +12,9 @@ Dossier racine de la plateforme de JDR issue du découpage d'AIGM. Chaque servic
 | `rpg-hub/` | Comptes, campagnes, sessions, front principal |
 | `rpg-table/` | Jeu en temps réel : WebSocket, battlemap, dés, tours |
 
-Ce dépôt ne versionne que ce qui assemble les services : compose global, `.env.example`, procédures de déploiement et de sauvegarde. Le compose global arrive avec la tâche « Déploiement de la plateforme ».
+Ce dépôt ne versionne que ce qui assemble les services : compose global, `.env.example`, procédures de déploiement et de sauvegarde.
+
+**Déployer** : [docs/deploiement/](docs/deploiement/README.md), source unique (local → préprod → checklist → production). Toute tâche qui change un service, un secret ou une migration la met à jour ; `python3 scripts/check-deploiement-doc.py` le vérifie et la mise en production refuse de partir sinon.
 
 ## Créer un service
 
