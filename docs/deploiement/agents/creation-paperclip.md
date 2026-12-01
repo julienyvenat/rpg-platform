@@ -49,6 +49,7 @@ bibliothèque, puis remplacer les clés dans les fichiers.
 Pour chaque agent (`preprod`, `recette`, `rapport`), depuis un clone de `rpg-platform` à jour :
 
 ```bash
+PAPERCLIP_API_BASE="${PAPERCLIP_API_URL%/}"; PAPERCLIP_API_BASE="${PAPERCLIP_API_BASE%/api}"
 AGENT=preprod
 CHIEF=<id de l'agent Chief of Staff>
 NAS=<nom ou adresse du NAS joignable en SSH depuis Paperclip>
@@ -62,7 +63,7 @@ consigne = open(f'{base}consignes/{agent}.md').read().replace('<NAS>', nas)
 hire['instructionsBundle'] = {'entryFile': 'AGENTS.md', 'files': {'AGENTS.md': consigne}}
 print(json.dumps(hire, ensure_ascii=False))
 PY
-curl -s -X POST -H "Authorization: Bearer $PAPERCLIP_API_KEY" -H "Content-Type: application/json" \
+curl -s -w '\n%{http_code}\n' -X POST -H "Authorization: Bearer $PAPERCLIP_API_KEY" -H "Content-Type: application/json" \
   --data-binary @/tmp/embauche.json "$PAPERCLIP_API_BASE/api/companies/$PAPERCLIP_COMPANY_ID/agent-hires"
 ```
 

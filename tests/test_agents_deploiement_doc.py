@@ -45,7 +45,8 @@ def test_every_agent_forbids_production_rollback_and_main():
 
 def test_only_the_recette_agent_reads_the_claude_api_key():
     assert 'claude_api_preprod' in consigne('recette')
-    assert "entrée standard" in consigne('recette')
+    assert 'dans une seule commande' in consigne('recette') and 'Ne lance jamais ce `curl` seul' in consigne('recette')
+    assert re.search(r'claude_api_preprod/value" \| jq -r \.value \\\n\s*\| ssh ', (AGENTS / 'acces.md').read_text())
     for name in ('preprod', 'rapport'):
         text = consigne(name)
         assert 'claude_api_preprod' not in text
@@ -91,3 +92,41 @@ def test_documented_hire_command_builds_a_valid_request(tmp_path):
         instructions = payload['instructionsBundle']['files']['AGENTS.md']
         assert instructions == consigne(name).replace('<NAS>', 'nas.example')
         assert '<NAS>' not in instructions
+
+
+def slug(title):
+    """Ancre GitHub d'un titre Markdown."""
+    return re.sub(r'[^\w\- ]', '', title.strip().lower()).replace(' ', '-')
+
+
+def test_links_and_anchors_of_the_deployment_pages_exist():
+    for page in (ROOT / 'docs/deploiement').rglob('*.md'):
+        for target in re.findall(r'\]\(([^)\s]+)\)', page.read_text()):
+            if target.startswith('http'):
+                continue
+            path, _, anchor = target.partition('#')
+            linked = (page.parent / path).resolve() if path else page
+            assert linked.exists(), f'{page.name} -> {target}'
+            if anchor and linked.is_file():
+                titles = re.findall(r'^#+ (.+)$', linked.read_text(), re.M)
+                assert anchor in {slug(title) for title in titles}, f'{page.name} -> {target}'
+
+
+def test_each_ssh_key_and_its_subcommands_belong_to_one_agent():
+    acces = (AGENTS / 'acces.md').read_text()
+    for name, variable, role in (('preprod', 'JDR_PREPROD_SSH_KEY', 'préprod'), ('recette', 'JDR_RECETTE_SSH_KEY', 'recette')):
+        others = [other for other in NAMES if other != name]
+        assert f'`{variable}`' in consigne(name)
+        assert all(variable not in consigne(other) for other in others)
+        row = next(line for line in acces.splitlines() if line.startswith(f'| clé {role} |'))
+        allowed = set(re.findall(r'`([a-z-]+)', row.split('|')[3]))
+        used = set(re.findall(r'`([a-z][a-z-]+)(?: <[^`]*)?`', section(consigne(name), 'Ce que tu fais')))
+        assert allowed <= used, (name, allowed - used)
+
+
+def test_preprod_procedure_agrees_with_the_agents_access_design():
+    preprod = (ROOT / 'docs/deploiement/05-mise-en-preprod.md').read_text()
+    secrets = (ROOT / 'docs/deploiement/04-secrets.md').read_text()
+    assert '(clé publique de Julien)' not in preprod
+    assert 'jamais la clé Claude API' in preprod
+    assert 'clé Claude API de test **hors** `.env`' in secrets

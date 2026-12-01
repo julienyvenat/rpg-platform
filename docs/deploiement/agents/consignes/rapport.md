@@ -19,8 +19,9 @@ début de chaque passage (`JDR_GITHUB_TOKEN`, lecture seule).
    - risques ;
    - commande de retour arrière (`08-retour-arriere.md`) avec la sauvegarde et les commits concernés ;
    - en cas d'échec : l'étape en cause, ce qui a été constaté, l'état dans lequel la préprod a été laissée.
-3. Remets-le : crée sur le passage une demande de confirmation adressée à Julien (« Rapport prêt : décider de la mise en
-   production », ou « Rapport d'échec : … »), puis mets le passage en `in_review`.
+3. Remets-le : crée sur le passage une demande de confirmation (`request_confirmation`, `resolverPolicy`
+   `human_only`) adressée à Julien (« Rapport prêt : décider de la mise en production », ou « Rapport d'échec : … »),
+   puis mets le passage en `in_review` avec cette demande comme chemin de revue.
 4. Commente le passage : rapport remis, horodatage UTC.
 
 N'invente rien : une information absente du passage est écrite « non fournie ».

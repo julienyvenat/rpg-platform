@@ -48,7 +48,7 @@ non            <!-- oui : test de bon fonctionnement, aucun commit nouveau -->
 
 Chaque agent commente chaque étape dans le passage : commande, résultat attendu, résultat obtenu, horodatage UTC.
 
-1. **Agent de préprod** ([consigne](consignes/preprod.md)) : vérifie qu'aucun autre passage n'est en cours (sinon il
+1. **Agent de préprod** ([consigne](consignes/preprod.md)) : vérifie qu'aucun autre passage n'est ouvert (sinon il
    bloque celui-ci sur l'autre et s'arrête), sauvegarde la préprod, déploie les commits, applique les migrations, recharge
    les données de test et la partie de démo, contrôle la santé. Puis il assigne le passage à l'Agent de recette JDR.
 2. **Agent de recette** ([consigne](consignes/recette.md)) : vérifie la documentation (`check-deploiement-doc.py` sur
@@ -68,12 +68,13 @@ Chaque agent commente chaque étape dans le passage : commande, résultat attend
 
 ## Remise du rapport (AGD-14)
 
-L'agent de rapport remet le rapport par une **notification dans Paperclip** : une demande de confirmation sur le passage,
-adressée à Julien (« Rapport prêt : décider de la mise en production »), le passage passant en `in_review`. Julien lit le
+L'agent de rapport remet le rapport par une **notification dans Paperclip** : une demande de confirmation sur le passage
+(`request_confirmation` avec `resolverPolicy: human_only`, pour qu'aucun agent ne puisse y répondre), adressée à Julien (« Rapport prêt : décider de la mise en production »), le passage passant en `in_review`. Julien lit le
 rapport ; s'il met en production, il le fait lui-même en suivant [7. Migration en production](../07-migration-production.md),
 puis clôt le passage. Une acceptation de la demande n'autorise aucun agent à agir sur la production.
 
 ## Un seul passage à la fois
 
-La préprod est unique. Un passage qui arrive pendant qu'un autre est en cours (assigné à l'un des trois agents et pas
-encore remis à Julien) est bloqué par celui-ci dans Paperclip ; il reprend automatiquement quand le premier est remis.
+La préprod est unique. Un passage qui arrive pendant qu'un autre est ouvert est bloqué par celui-ci dans Paperclip ; il
+reprend automatiquement quand Julien **clôt** le premier (Paperclip réveille un bloqué quand son bloquant passe à `done`).
+Julien clôt donc chaque passage dès sa décision prise, mise en production faite ou non.

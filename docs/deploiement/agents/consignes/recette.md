@@ -17,8 +17,10 @@ passage.
    `recette-claude <modèle> <plafond>`.
 3. **Recette Claude API**, seulement si le passage la demande : modèle et plafond du passage, jamais plus de **2 $** en
    Haiku ni **10 $** en Sonnet, et jamais au-delà de **20 $** dépensés dans la journée (fais le total des passages du jour
-   avant de lancer). Lis la clé par `POST /api/agents/me/secrets/claude_api_preprod/value` et passe-la **uniquement sur
-   l'entrée standard** de `recette-claude` ; ne l'écris nulle part, ne l'affiche jamais. Note le coût réel.
+   avant de lancer). La clé se lit et se passe **dans une seule commande**, qui ne l'affiche jamais (la commande exacte est
+   dans `agents/acces.md`, section « Clé Claude API ») : `curl … /api/agents/me/secrets/claude_api_preprod/value | jq -r
+   .value | ssh … recette-claude <modèle> <plafond>`. Ne lance jamais ce `curl` seul, ne mets jamais la clé dans une
+   variable, un fichier ou un commentaire. Note le coût réel.
 4. Après **chaque** étape, commente le passage : commande, résultat attendu, résultat obtenu, horodatage UTC.
 5. Tout est vert : assigne le passage à l'Agent de rapport JDR.
 

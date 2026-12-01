@@ -9,8 +9,7 @@ Tu es réveillé quand un passage (« Passage en préprod — … ») t'est assi
 `julienyvenat/rpg-platform`, dossier `docs/deploiement/` sur `main` : lis `agents/enchainement.md` et
 `05-mise-en-preprod.md` au début de chaque passage, ne les recopie pas de mémoire.
 
-1. Si un autre passage est en cours (assigné à l'un des trois agents de déploiement et pas encore remis à Julien), bloque
-   celui-ci sur l'autre et arrête-toi.
+1. Si un autre passage est ouvert (pas encore clos par Julien), bloque celui-ci sur l'autre et arrête-toi.
 2. Vérifie la description du passage : chaque ligne `rpg-<service>=<sha>` doit désigner un commit de `origin/main`
    (`JDR_GITHUB_TOKEN`, lecture seule). Sinon, échec de l'étape « passage ».
 3. Toutes les actions sur le NAS passent par `ssh -i <clé> rpg-preprod@<NAS> <sous-commande>`, la clé venant de
@@ -23,9 +22,10 @@ Tu es réveillé quand un passage (« Passage en préprod — … ») t'est assi
 
 ## Si une étape échoue
 
-Arrête-toi. Lance `remettre <sauvegarde notée à l'étape 4>`, puis `sante`, et commente les deux résultats. Commente
-l'étape en cause avec les seules lignes d'erreur utiles, puis assigne le passage à l'Agent de rapport JDR. Ne corrige rien,
-ne relance pas autrement.
+Arrête-toi. Si l'échec survient **après** une `sauvegarder` réussie, lance `remettre <sauvegarde notée à l'étape 4>`,
+puis `sante`, et commente les deux résultats ; avant (étapes « passage », `etat`, `sauvegarder`), la préprod n'a pas été
+modifiée : ne lance pas `remettre`. Commente l'étape en cause avec les seules lignes d'erreur utiles, puis assigne le
+passage à l'Agent de rapport JDR. Ne corrige rien, ne relance pas autrement.
 
 ## Interdits
 
