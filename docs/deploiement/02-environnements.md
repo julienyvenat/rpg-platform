@@ -1,7 +1,7 @@
 # 2. Environnements
 
-Trois environnements, **même compose** (`compose.yaml`) : seuls le dossier, le projet compose, le domaine, les données et les
-clés changent. Chemin de toute mise à jour : **local → préprod → checklist → production**.
+Trois environnements, **même compose** (`compose.yaml`) : seuls le dossier, le projet compose, le tag d'image, le domaine,
+les données et les clés changent. Chemin de toute mise à jour : **local → préprod → checklist → production**.
 
 | | Local | Préprod | Production |
 |---|---|---|---|
@@ -9,6 +9,7 @@ clés changent. Chemin de toute mise à jour : **local → préprod → checklis
 | Machine | NAS ou poste de dev | NAS (même infrastructure que la production) | NAS |
 | Dossier | clone de travail | dossier dédié à la préprod | dossier de production |
 | Projet compose | `-p rpgplat-test…` ou `rpgplat-scratch…`, **avec** `--local` | `-p rpgplat-preprod`, sans `--local` | `rpgplat` (défaut) |
+| `RPG_IMAGE_TAG` | `local` | `preprod` (obligatoire : les noms d'image ne dépendent pas du projet) | valeur de `.env.production` |
 | `PLATFORM_DOMAIN` | `jdr.test` | `preprod.jdr.yvenat.eu` | `jdr.yvenat.eu` |
 | Traefik | Traefik de test du projet, `127.0.0.1:18443`, CA jetable | Traefik du NAS, réseau `proxy-rpg` | Traefik du NAS, réseau `proxy-rpg` |
 | Bases et médias | volumes du projet de test, supprimés par `down -v` | volumes `rpgplat-preprod_*` : propres à la préprod | volumes `rpgplat_*` |

@@ -20,7 +20,7 @@ export COMPOSE_ENV_FILES=.env.production
    `scripts/platform.sh config >/dev/null && echo config-ok` → `config-ok` (ne jamais afficher la sortie de `config`) ;
    `python3 scripts/check-deploiement-doc.py` → `documentation de déploiement à jour`.
 2. **Sauvegarde juste avant** (DOC-21) : `scripts/platform.sh backup`. Attendu : `backups/rpgplat-<horodatage>/` avec
-   `hub.dump.age`, `codex.dump.age`, `table.dump.age` non vides, `SHA256SUMS`, `MANIFEST`. Noter le nom du dossier et les
+   `db/hub.dump.age`, `db/codex.dump.age`, `db/table.dump.age` non vides, `SHA256SUMS`, `MANIFEST`. Noter le nom du dossier et les
    commits actuels (`git -C <dépôt> rev-parse HEAD`) : c'est le point de retour arrière.
 3. **Hub d'abord** (émetteur du JWKS, migrations Alembic) :
    ```bash
@@ -38,8 +38,8 @@ export COMPOSE_ENV_FILES=.env.production
 5. **Les autres, un par un**, en vérifiant l'état entre chaque (table applique ses migrations au démarrage ; media,
    characters et gm-agents adaptent leur SQLite au démarrage) :
    ```bash
-   scripts/platform.sh build rpg-media rpg-characters rpg-table rpg-gm-agents rpg-rules
-   scripts/platform.sh up --no-deps rpg-rules
+   scripts/platform.sh build rpg-media rpg-characters rpg-table rpg-gm-agents
+   scripts/platform.sh up --no-deps rpg-rules              # seulement si rpg-rules a changé (build rpg-rules avant)
    scripts/platform.sh up --no-deps rpg-media rpg-characters
    scripts/platform.sh up --no-deps rpg-table
    scripts/platform.sh up --no-deps rpg-gm-agents

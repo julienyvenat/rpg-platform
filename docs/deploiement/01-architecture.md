@@ -27,7 +27,7 @@ Chaque service vendore la bibliothèque d'identité commune `rpg-kit` (roue dans
 | `rpg-characters` | Personnages | `rpg-hub` sain |
 | `rpg-codex-migrate` | Exécution unique : `rpg-codex migrate` | `rpg-postgres` sain |
 | `rpg-codex` | Codex | `rpg-codex-migrate` terminé, `rpg-hub` sain |
-| `rpg-gm-agents` | MJ IA | `rpg-hub` et `rpg-rules` sains |
+| `rpg-gm-agents` | MJ IA | `rpg-hub`, `rpg-rules`, `rpg-characters`, `rpg-codex` et `rpg-media` sains |
 | `rpg-table` | Table | `rpg-postgres` et `rpg-hub` sains |
 
 Réseaux : `proxy` (réseau externe `proxy-rpg`, Traefik ↔ services) et `db` (interne, Postgres seulement). Volumes :

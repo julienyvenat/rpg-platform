@@ -5,8 +5,8 @@
 
 1. Chaque service de compose.yaml figure dans docs/deploiement/01-architecture.md (nom entre accents graves).
 2. Chaque secret utilisé par le code (compose.yaml, .env.example, scripts/*.sh) figure dans docs/deploiement/04-secrets.md.
-   Un secret est une variable dont le nom contient PASSWORD, SECRET, TOKEN (pas TOKENS), API_KEY, PRIVATE_KEY,
-   AGE_IDENTITY ou AGE_RECIPIENT.
+   Un secret est une variable dont le nom contient PASSWORD, PASSWD, PASS, SECRET, TOKEN (pas TOKENS), KEY (mot entier :
+   API_KEY, SIGNING_KEY, KEY_FILE…), CREDENTIAL, AGE_IDENTITY ou AGE_RECIPIENT.
 3. Aucune valeur de secret dans docs/ (motifs de clés connus et affectations littérales de variables secrètes).
 
 Code de sortie 0 si tout est à jour, 1 sinon. Les valeurs trouvées ne sont jamais affichées, seulement fichier et ligne.
@@ -16,7 +16,7 @@ from pathlib import Path
 import re
 import sys
 
-SECRET_NAME = re.compile(r'PASSWORD|SECRET|TOKEN(?!S)|API_KEY|PRIVATE_KEY|AGE_IDENTITY|AGE_RECIPIENT')
+SECRET_NAME = re.compile(r'PASSWORD|PASSWD|_PASS(?:_|$)|SECRET|TOKEN(?!S)|(?:^|_)KEY(?:_|$)|CREDENTIAL|AGE_IDENTITY|AGE_RECIPIENT')
 VARIABLE = re.compile(r'\$\{?([A-Z][A-Z0-9_]*)')
 COMPOSE_KEY = re.compile(r'^\s+([A-Z][A-Z0-9_]*):', re.M)
 ENV_LINE = re.compile(r'^([A-Z][A-Z0-9_]*)=', re.M)
@@ -24,29 +24,33 @@ ENV_LINE = re.compile(r'^([A-Z][A-Z0-9_]*)=', re.M)
 KEY_PATTERNS = {
     'clé OpenRouter': r'sk-or-v1-[0-9a-f]{20,}',
     'clé Anthropic': r'sk-ant-[A-Za-z0-9_-]{20,}',
-    'clé OpenAI': r'sk-(?:proj-)?[A-Za-z0-9]{32,}',
+    'clé OpenAI': r'\bsk-(?:proj-)?[A-Za-z0-9_-]{32,}',
     'clé Google': r'AIza[0-9A-Za-z_-]{35}',
     'identité age': r'AGE-SECRET-KEY-1[0-9A-Z]{20,}',
     'clé privée PEM': r'-----BEGIN [A-Z ]*PRIVATE KEY-----',
     'jeton GitHub': r'\b(?:ghp|gho|ghs|ghu)_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}',
     'clé AWS': r'\bAKIA[0-9A-Z]{16}\b',
     'jeton Slack': r'\bxox[abprs]-[A-Za-z0-9-]{10,}',
+    'URL avec mot de passe': r'://[^/\s:@]+:[^@\s<>$]{6,}@',
     'JWT': r'\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}',
 }
 KEY_RE = [(label, re.compile(pattern)) for label, pattern in KEY_PATTERNS.items()]
-# NOM_SECRET=valeur ou NOM_SECRET: "valeur" (fichier env, YAML, export shell).
-ASSIGNMENT = re.compile(r'\b([A-Z][A-Z0-9_]*)\s*(?:=|:\s)\s*["\']?([^\s"\'`]+)')
+# NOM_SECRET=valeur, NOM_SECRET: "valeur" ou "NOM_SECRET": "valeur" (env, YAML, JSON, shell). Valeur de 8 caractères au
+# moins : la prose (« SECRET: voir … ») ne bloque pas.
+ASSIGNMENT = re.compile(r'\b([A-Z][A-Z0-9_]*)["\']?\s*(?:=|:\s)\s*["\']?([^\s"\'`]{8,})')
 # Valeurs admises : vides, emplacements (chemins), références de variables, gabarits et marqueurs de test.
-NOT_A_VALUE = re.compile(r'^(?:<.*|\$.*|\.{2,}.*|.*\.\.\.|[./~].*|age1[0-9a-z.]*|local-test-not-a-key|unused-.*|xxx+|\*+|changeme)$')
+NOT_A_VALUE = re.compile(r'^(?:<.*|\$.*|.*\.\.\.|\.{0,2}/.*|~/.*|age1[0-9a-z.]*|local-test-not-a-key|unused-.*|xxx+|\*+|changeme)$')
 
 
 def services(root):
     """Services de compose.yaml (clés de premier niveau du bloc `services:`)."""
     found, inside = set(), False
     for line in (root / 'compose.yaml').read_text().splitlines():
+        if re.match(r'^\s*(?:#|$)', line):
+            continue
         if re.match(r'^\S', line):
             inside = line.startswith('services:')
-        elif inside and (match := re.match(r'^  ([a-z0-9][a-z0-9_-]*):\s*$', line)):
+        elif inside and (match := re.match(r'^  ([a-z0-9][a-z0-9_-]*):\s*(?:#.*)?$', line)):
             found.add(match.group(1))
     return found
 

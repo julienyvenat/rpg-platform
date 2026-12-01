@@ -98,6 +98,9 @@ Clés de fournisseurs d'images et de voix : `OPENROUTER_API_KEY`, `OPENAI_API_KE
 
 ## Rotation
 
+En production, commencer par `export COMPOSE_ENV_FILES=.env.production` dans le dossier de production ; en préprod,
+ajouter `-p rpgplat-preprod` à chaque `scripts/platform.sh`.
+
 1. **Mot de passe Postgres d'un service** : sauvegarde ([9](09-sauvegardes-restauration.md)), puis
    `docker exec -it <projet>-rpg-postgres-1 psql -U rpg_admin -d postgres -c '\password <rôle>'` (saisie masquée), même
    valeur dans `.env`, puis `scripts/platform.sh up --no-deps <service>`. Attendu : service `healthy`, `smoke` vert.

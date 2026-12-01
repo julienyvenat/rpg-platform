@@ -49,13 +49,14 @@ Résultat attendu : `documentation de déploiement à jour`, code de sortie 0. S
 - `valeur de secret dans docs/<fichier>:<ligne>: <type>` : une valeur ressemblant à un secret est écrite dans `docs/`
   (la valeur n'est jamais affichée).
 
-Une variable est considérée comme secrète si son nom contient `PASSWORD`, `SECRET`, `TOKEN` (pas `TOKENS`), `API_KEY`,
-`PRIVATE_KEY`, `AGE_IDENTITY` ou `AGE_RECIPIENT`. Un service ou un secret compte comme documenté quand son nom apparaît entre
+Une variable est considérée comme secrète si son nom contient `PASSWORD`, `PASSWD`, `PASS`, `SECRET`, `TOKEN` (pas
+`TOKENS`), le mot `KEY` (`API_KEY`, `SIGNING_KEY`, `KEY_FILE`…), `CREDENTIAL`, `AGE_IDENTITY` ou `AGE_RECIPIENT`. Un service ou un secret compte comme documenté quand son nom apparaît entre
 accents graves dans la partie concernée.
 
 **Blocage de la mise en production** : `scripts/platform.sh up` et `scripts/platform.sh run` sans `--local` lancent cette
 vérification avant toute action. En cas d'écart, ils s'arrêtent avec le code **3** et le message
 `documentation de déploiement en retard sur le code : mise en production refusée`, sans construire ni démarrer aucun
-conteneur. `backup` et `restore` (retour arrière) ne sont jamais bloqués ; le mode `--local` non plus.
+conteneur. `backup` et `restore` (retour arrière) ne sont jamais bloqués ; le mode `--local` non plus. Il n'existe pas de
+contournement : en urgence, on corrige la documentation (ou on revient en arrière par `restore`).
 
 Tests : `python -m pytest -q tests/test_deploiement_doc.py`.

@@ -57,20 +57,18 @@ def test_secret_added_in_code_but_missing_from_documentation_is_reported(tmp_pat
 def test_secret_added_in_env_example_or_script_is_reported(tmp_path):
     root = copy_platform(tmp_path)
     with (root / '.env.example').open('a') as env:
-        env.write('RULES_ADMIN_TOKEN=\n')
+        env.write('RULES_ADMIN_TOKEN=\nHUB_SMTP_PASS=\nHUB_SIGNING_KEY=\nHUB_DB_CREDENTIALS=\n')
     with (root / 'scripts/backup.sh').open('a') as script:
         script.write('\n: "${BACKUP_S3_SECRET_KEY:-}"\n')
-    assert check_doc.problems(root) == [
-        'secret absent de docs/deploiement/04-secrets.md : BACKUP_S3_SECRET_KEY',
-        'secret absent de docs/deploiement/04-secrets.md : RULES_ADMIN_TOKEN',
-    ]
+    missing = ['BACKUP_S3_SECRET_KEY', 'HUB_DB_CREDENTIALS', 'HUB_SIGNING_KEY', 'HUB_SMTP_PASS', 'RULES_ADMIN_TOKEN']
+    assert check_doc.problems(root) == [f'secret absent de docs/deploiement/04-secrets.md : {name}' for name in missing]
 
 
 def test_service_added_in_compose_but_missing_from_documentation_is_reported(tmp_path):
     root = copy_platform(tmp_path)
     compose = root / 'compose.yaml'
     compose.write_text(compose.read_text().replace(
-        '  rpg-rules:\n', '  rpg-forge:\n    image: rpgplat-forge:local\n\n  rpg-rules:\n', 1))
+        '  rpg-rules:\n', '# commentaire en colonne 0\n  rpg-forge:  # nouveau\n    image: rpgplat-forge:local\n\n  rpg-rules:\n', 1))
     assert check_doc.problems(root) == ['service absent de docs/deploiement/01-architecture.md : rpg-forge']
 
 
@@ -91,6 +89,9 @@ def test_secret_values_in_docs_are_detected(tmp_path):
         'jwt.md': 'Bearer eyJhbGciOiJSUzI1NiJ9.' + 'eyJzdWIiOiJ1c2VyIn0' + '.c2lnbmF0dXJlLXNpZ25hdHVyZQ',
         'env.md': '```\nHUB_DB_PASSWORD=' + 'f3a9' * 12 + '\n```\n',
         'yaml.md': 'GM_AGENTS_HUB_SECRET: "' + 'k' * 30 + '"\n',
+        'json.md': '{"OPENROUTER_API_KEY": "' + 'v' * 24 + '"}\n',
+        'openai.md': 'sk-proj-' + 'Ab_9-' * 10,
+        'url.md': 'HUB_DATABASE_URL: postgresql+psycopg://hub:' + '7c1e' * 6 + '@rpg-postgres:5432/hub\n',
     }
     for name, text in samples.items():
         (docs / name).write_text(text)
@@ -108,19 +109,18 @@ def test_secret_names_and_placeholders_are_not_leaks(tmp_path):
         'OPENROUTER_API_KEY=local-test-not-a-key\n'
         'BACKUP_AGE_RECIPIENT=age1...\n'
         'MEDIA_HUB_SECRET_FILE=/run/hub-identity/hub.secret\n'
-        'TABLE_HUB_SECRET_DIRECTORY=./.local/hub-identity/table\n')
+        'TABLE_HUB_SECRET_DIRECTORY=./.local/hub-identity/table\n'
+        'SECRET: voir la page des secrets\n'
+        'HUB_DATABASE_URL: postgresql+psycopg://hub:${HUB_DB_PASSWORD}@rpg-postgres:5432/hub\n')
     assert check_doc.secret_leaks(docs) == []
 
 
-def run_platform(root, *args, fake_docker=True):
-    bin_dir = root / 'fake-bin'
-    bin_dir.mkdir(exist_ok=True)
+def run_platform(root, *args):
+    """Lance scripts/platform.sh avec un faux `docker` (fonction bash exportée : prioritaire sur PATH, que l'environnement
+    du runner peut réécrire) qui laisse un marqueur s'il est appelé."""
     marker = root / 'docker-called'
-    docker = bin_dir / 'docker'
-    docker.write_text(f'#!/bin/sh\ntouch {marker}\nexit 0\n')
-    docker.chmod(0o755)
     env = {key: value for key, value in os.environ.items() if not key.startswith(('RPG_', 'COMPOSE_'))}
-    env['PATH'] = f'{bin_dir}:{env["PATH"]}'
+    env['BASH_FUNC_docker%%'] = f'() {{ touch {marker}; return 0; }}'
     result = subprocess.run([str(root / 'scripts/platform.sh'), *args], cwd=root, env=env,
                             capture_output=True, text=True, timeout=60)
     return result, marker.exists()
@@ -147,11 +147,21 @@ def test_production_deploy_refuses_when_docs_contain_a_secret_value(tmp_path):
     assert not docker_called
 
 
-def test_rollback_and_local_runs_are_not_blocked_by_the_documentation_check(tmp_path):
+def test_up_to_date_documentation_lets_production_reach_docker(tmp_path):
+    root = copy_platform(tmp_path)
+    result, docker_called = run_platform(root, 'run', '--rm', '--no-deps', 'rpg-hub-init')
+    assert 'documentation de déploiement en retard' not in result.stderr
+    assert docker_called
+
+
+def test_rollback_backup_and_local_runs_are_not_blocked_by_the_documentation_check(tmp_path):
     root = copy_platform(tmp_path)
     with (root / '.env.example').open('a') as env:
         env.write('TABLE_WEBHOOK_SECRET=\n')
-    # restore (retour arrière) et le mode --local ne passent pas par le contrôle : ils échouent plus loin, pour une autre raison.
-    for command in (['restore', 'absent'], ['--local', '-p', 'rpgplat-test', 'ps']):
+    # restore (retour arrière) et backup échouent plus loin (aucune sauvegarde, pas de .env), jamais sur la documentation.
+    for command in (['restore', 'absent'], ['backup']):
         result, _ = run_platform(root, *command)
         assert 'documentation de déploiement en retard' not in result.stderr
+    result, docker_called = run_platform(root, '--local', '-p', 'rpgplat-test', 'run', '--rm', 'rpg-hub-init')
+    assert 'documentation de déploiement en retard' not in result.stderr
+    assert docker_called

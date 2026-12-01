@@ -18,8 +18,8 @@ scripts/platform.sh backup                  # production ; préprod : scripts/pl
 ls -l backups/
 ```
 
-Attendu : un dossier `backups/<projet>-<horodatage>/` (700) avec un `<base>.dump.age` par base (`hub`, `table`, `codex`,
-`media`, `characters`, `gm_agents`), un `<volume>.tar.age` par volume de données, `SHA256SUMS` et `MANIFEST`, fichiers en
+Attendu : un dossier `backups/<projet>-<horodatage>/` (700) avec `db/<base>.dump.age` par base (`hub`, `table`, `codex`,
+`media`, `characters`, `gm_agents`), `volumes/<volume>.tar.age` par volume de données, `SHA256SUMS` et `MANIFEST`, fichiers en
 600. Une sauvegarde échouée est supprimée et la commande sort en erreur.
 
 Hors archives, à sauvegarder à part, chiffrés et hors NAS : `.env` / `.env.production`, `compose.override.yaml`, les dossiers
