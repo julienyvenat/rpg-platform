@@ -1,0 +1,29 @@
+{
+  "name": "Agent de recette JDR",
+  "role": "qa",
+  "title": "Agent de recette JDR",
+  "icon": "shield",
+  "capabilities": "Passe la checklist sur la préprod JDR 4.0, lance la recette Claude API dans les plafonds quand le passage la demande, vérifie docs/deploiement/. Jamais la production.",
+  "adapterType": "claude_local",
+  "adapterConfig": {
+    "model": "claude-sonnet-5-5",
+    "effort": "medium"
+  },
+  "desiredSkills": [
+    "paperclipai/paperclip/paperclip",
+    "github/1073224795/0f2a973adbae06c4/verification-before-completion",
+    "github/1073224795/7c165df5983eb943/systematic-debugging"
+  ],
+  "runtimeConfig": {
+    "heartbeat": {
+      "enabled": false,
+      "wakeOnDemand": true,
+      "maxConcurrentRuns": 1
+    }
+  },
+  "budgetMonthlyCents": 1500,
+  "permissions": {
+    "canCreateAgents": false,
+    "canCreateSkills": false
+  }
+}
