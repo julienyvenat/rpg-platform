@@ -39,3 +39,5 @@ Recette de la préparation du scénario (« Le Phare des Brumes », sept service
 `scripts/recette-preparation.sh`, voir [docs/recette-preparation.md](docs/recette-preparation.md).
 Le même script joue aussi la recette « Claude comme MJ IA » sur la partie de démo (trois Claude simulés, relève) ; la
 recette manuelle avec un vrai Claude suit [docs/recette-claude-mj.md](docs/recette-claude-mj.md).
+Il joue enfin la recette de la mémoire de campagne : deux séances du Phare des Brumes avec le MJ IA, voir
+[docs/recette-memoire.md](docs/recette-memoire.md).

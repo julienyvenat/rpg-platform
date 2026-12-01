@@ -38,7 +38,8 @@ cookies = {name: accounts.login(name, PASSWORD, "recette")[1] for name in users}
 CLIENTS = {
     "gm-agents": {"rpg-rules": ["rules:read"], "rpg-characters": ["characters:read", "characters:state"],
                   "rpg-codex": ["codex:read", "codex:prepare"], "rpg-media": ["media:read", "media:generate", "media:prepare"],
-                  "rpg-table": ["table:read", "table:state", "table:write"], "rpg-hub": ["hub:read", "hub:membership"]},
+                  "rpg-table": ["table:read", "table:state", "table:write"],
+                  "rpg-hub": ["hub:read", "hub:membership", "hub:append"]},  # hub:append : mémoire de campagne
     "table": {"rpg-hub": ["hub:read", "hub:membership", "hub:append"], "rpg-codex": ["codex:read", "codex:write"],
               "rpg-media": ["media:read", "media:generate"], "rpg-characters": ["characters:read", "characters:state"],
               "rpg-rules": ["rules:read"], "rpg-gm-agents": ["gm-agents:run"]},

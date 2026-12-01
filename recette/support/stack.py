@@ -212,7 +212,7 @@ class Stack:
             "GM_AGENTS_DATABASE_URL": "sqlite:///" + str(self.tmp / "gm-agents.sqlite"), "GM_AGENTS_MEDIA": "off",
             # Passerelle « Claude comme MJ » ouverte sur le port local (http admis en développement, sur 127.0.0.1).
             "GM_AGENTS_CLAUDE_PUBLIC_URL": urls["gm-agents"],
-            **{f"{name.upper()}_MCP_URL": urls[name] + "/mcp" for name in ("rules", "characters", "codex", "media", "table")},
+            **{f"{name.upper()}_MCP_URL": urls[name] + "/mcp" for name in ("hub", "rules", "characters", "codex", "media", "table")},
             # Préparation du scénario : médias demandés à rpg-media (voix et image factices, banque de sons réelle).
             "GM_AGENTS_PREPARER_MEDIA": "on", "GM_AGENTS_PREPARER_SPEECH_PROVIDER": "fake-speech",
             "GM_AGENTS_PREPARER_IMAGE_PROVIDER": "fake-image", "GM_AGENTS_PREPARER_SOUND_PROVIDER": "default"}

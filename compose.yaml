@@ -440,6 +440,8 @@ services:
       CODEX_MCP_URL: https://codex.${PLATFORM_DOMAIN}/mcp
       MEDIA_MCP_URL: https://media.${PLATFORM_DOMAIN}/mcp
       TABLE_MCP_URL: https://table.${PLATFORM_DOMAIN}/mcp
+      # Mémoire de campagne (MJ seul) : relevé, résumés et pistes écrits dans le hub ; sans elle, la mémoire reste vide.
+      HUB_MCP_URL: https://hub.${PLATFORM_DOMAIN}/mcp
       # Vue joueur du codex : n'activer (valeur exacte `projection`) qu'APRÈS déploiement du codex patché ; vide = fermé.
       GM_AGENTS_CODEX_PLAYER_VIEW: ${GM_AGENTS_CODEX_PLAYER_VIEW:-}
       # Passerelle MCP « Claude comme MJ » (/claude/mcp, HTTPS par Traefik) : vide = fermée. Valeur attendue pour l'ouvrir :

@@ -5,6 +5,8 @@ le fournisseur factice réactif (`LLM_PROVIDER=fake`). Deux ajouts pour la recet
 par ligne, une réponse JSON) :
   {"op": "think", "seconds": 20}  -> la prochaine requête au modèle attend ce temps (réflexion simulée, CDC §13)
   {"op": "calls"}  -> {"llm": requêtes au modèle, "http": requêtes HTTP reçues}
+  {"op": "prompted", "text": "..."}  -> {"count": requêtes au modèle dont un message contient ce texte}
+  {"op": "prompts", "schema": "PlayerRecap"}  -> {"prompts": messages de chaque requête à sortie structurée de ce titre}
 """
 import asyncio
 import json
@@ -52,6 +54,13 @@ for line in sys.stdin:
         out = {"ok": True}
     elif command["op"] == "calls":
         out = {"llm": len(provider.requests), "http": app.http}
+    elif command["op"] == "prompted":
+        out = {"count": sum(any(command["text"] in str(message.content) for message in request.messages)
+                            for request in provider.requests)}
+    elif command["op"] == "prompts":
+        out = {"prompts": ["\n".join(str(message.content or "") for message in request.messages)
+                           for request in provider.requests
+                           if (request.response_schema or {}).get("title") == command["schema"]]}
     else:
         out = {"error": "unknown op"}
     print(json.dumps(out), flush=True)
