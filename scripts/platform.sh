@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Pilote le compose global de la plateforme.
 #   scripts/platform.sh [--local] [-p <projet>] <commande> [args compose...]
-# Commandes : env-init | prepare | build | up | run | down | ps | logs | config | smoke | backup | restore
+# Commandes : env-init | prepare | build | up | run | down | ps | logs | config | smoke | backup | restore | preprod
 #   --local : ajoute compose.local.yaml (Traefik de test sur 127.0.0.1:${LOCAL_HTTPS_PORT}, CA locale + bundle système, réseau propre).
 #   -p      : nom de projet compose (défaut rpgplat ; utiliser rpgplat-test pour un essai à côté d'une vraie pile).
 # Garde-fous (avant toute action, toutes commandes) :
@@ -13,6 +13,8 @@
 #     toujours `run --no-deps`. Voir docs/deployment.md.
 #   - `up` / `run` sans `--local` refusent de partir (code 3) si docs/deploiement/ est en retard sur le code
 #     (scripts/check-deploiement-doc.py).
+#   - une préprod (`-p rpgplat-preprod*`, sans `--local`) exige dans .env RPG_IMAGE_TAG=preprod et un PLATFORM_DOMAIN qui
+#     commence par `preprod.` (code 2) : sinon elle remplacerait les images de la production ou capterait son trafic.
 # Rien ne publie, ne pousse ni ne touche aux conteneurs hors du projet nommé.
 set -euo pipefail
 
@@ -40,6 +42,18 @@ if [ -n "$CMD" ]; then
     case "$_p" in rpgplat-test*|rpgplat-scratch*)
       echo "erreur : le projet '$PROJECT' (essai) exige --local : sans lui il réutiliserait .env, compose.override.yaml et les secrets de production" >&2; exit 2 ;;
     esac
+  fi
+  # Préprod : les noms d'image ne dépendent pas du projet (rpgplat-<service>:<RPG_IMAGE_TAG>) et Traefik route par domaine.
+  if [ "$LOCAL" != 1 ] && [[ "$_p" == rpgplat-preprod* ]] && [ "$CMD" != env-init ]; then
+    [ -f .env ] || { echo "erreur : .env absent pour la préprod '$PROJECT' : lancer scripts/platform.sh -p $PROJECT env-init preprod.<domaine>" >&2; exit 2; }
+    _tag="$(python3 "$ROOT/scripts/env-value.py" RPG_IMAGE_TAG)"
+    _domain="$(python3 "$ROOT/scripts/env-value.py" PLATFORM_DOMAIN)"
+    if [ "$_tag" != preprod ]; then
+      echo "erreur : préprod '$PROJECT' : RPG_IMAGE_TAG=preprod obligatoire dans .env (actuel : '${_tag}') : un autre tag remplacerait les images de la production" >&2; exit 2
+    fi
+    if [[ "$_domain" != preprod.* ]]; then
+      echo "erreur : préprod '$PROJECT' : PLATFORM_DOMAIN doit être celui de la préprod, qui commence par 'preprod.' (actuel : '${_domain}')" >&2; exit 2
+    fi
   fi
 fi
 
@@ -83,6 +97,9 @@ gen_secret() { python3 -c 'import secrets; print(secrets.token_hex(24))'; }
 cmd_env_init() {  # env-init [domaine]
   [ -e .env ] && die ".env existe déjà : non écrasé (supprimer ou renommer pour régénérer)"
   local domain="${1:-}"
+  if [ "$LOCAL" != 1 ] && [[ "${PROJECT,,}" == rpgplat-preprod* ]] && [[ "$domain" != preprod.* ]]; then
+    echo "erreur : préprod '$PROJECT' : donner son domaine, qui commence par 'preprod.' (ex. env-init preprod.jdr.yvenat.eu)" >&2; exit 2
+  fi
   umask 077
   cp .env.example .env
   for var in POSTGRES_ADMIN_PASSWORD HUB_DB_PASSWORD TABLE_DB_PASSWORD CODEX_DB_PASSWORD MEDIA_DB_PASSWORD CHARACTERS_DB_PASSWORD GM_AGENTS_DB_PASSWORD; do
@@ -99,8 +116,12 @@ cmd_env_init() {  # env-init [domaine]
     sed -i "s#^LLM_PRICES=.*#LLM_PRICES={\"local/test\": {\"input\": 0.0, \"output\": 0.0}}#" .env
   fi
   [ -n "$domain" ] && sed -i "s/^PLATFORM_DOMAIN=.*/PLATFORM_DOMAIN=$domain/" .env
+  local tag=""
+  if [ "$LOCAL" != 1 ] && [[ "${PROJECT,,}" == rpgplat-preprod* ]]; then
+    sed -i 's/^RPG_IMAGE_TAG=.*/RPG_IMAGE_TAG=preprod/' .env; tag="; RPG_IMAGE_TAG=preprod"
+  fi
   chmod 600 .env
-  echo ".env créé (mode 600, secrets aléatoires, aucun affiché). Domaine : $(env_value PLATFORM_DOMAIN)"
+  echo ".env créé (mode 600, secrets aléatoires, aucun affiché). Domaine : $(env_value PLATFORM_DOMAIN)$tag"
 }
 
 cmd_export_contexts() {
@@ -194,5 +215,6 @@ case "$CMD" in
   smoke) RPG_PROJECT="$PROJECT" RPG_LOCAL="$LOCAL" exec "$ROOT/scripts/smoke-test.sh" "$@" ;;
   backup) RPG_PROJECT="$PROJECT" exec "$ROOT/scripts/backup.sh" "$@" ;;
   restore) RPG_PROJECT="$PROJECT" exec "$ROOT/scripts/restore.sh" "$@" ;;
+  preprod) exec python3 "$ROOT/scripts/preprod.py" -p "$PROJECT" "$@" ;;
   *) sed -n 2,7p "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

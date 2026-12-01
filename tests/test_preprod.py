@@ -1,0 +1,374 @@
+"""Préprod (CDC « Documentation de mise en préprod et en production », lots 1 et 3) : garde-fous, données et comptes de
+test, tests de sécurité par rôle.
+
+Aucun conteneur ni réseau : un faux hub/codex en mémoire répond comme les vrais services sur les routes utilisées, et un
+faux `rpg-hub create-user` exige un vrai terminal comme celui du hub.
+"""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import sys
+
+import pytest
+
+ROOT = Path(__file__).parents[1]
+spec = importlib.util.spec_from_file_location('preprod', ROOT / 'scripts/preprod.py')
+preprod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(preprod)
+
+DOMAIN = 'preprod.jdr.example'
+
+
+class FakeStack:
+    """Hub et codex réduits aux règles d'accès qu'exercent seed, verify et roles."""
+
+    def __init__(self):
+        self.passwords, self.universes, self.entities, self.campaigns, self.calls = {}, {}, set(), {}, []
+        self.leak = False  # vrai : le codex laisse un joueur lire une fiche « MJ seul »
+
+    def create(self, name, password, admin):
+        if name in self.passwords:
+            return False
+        self.passwords[name] = password
+        return True
+
+    def __call__(self, user, method, url, headers, body):
+        service, path = url.removeprefix('https://').split('.' + DOMAIN, 1)
+        self.calls.append((user, method, service, path))
+        if service == 'hub' and path == '/api/v1/auth/login':
+            ok = self.passwords.get(body['username']) == body['password'] and headers['Origin'] == f'https://hub.{DOMAIN}'
+            return (200, {'csrf_token': 'csrf-' + user, 'user': {'id': 'user/' + user}}, None) if ok else (401, None, None)
+        if service == 'hub' and path == '/api/v1/auth/token':
+            return 200, {'access_token': f"{user}|{body['audience']}"}, None
+        auth = headers.get('Authorization', '')
+        if not auth:
+            return 401, None, None
+        who, audience = auth.removeprefix('Bearer ').split('|')
+        assert audience == 'rpg-' + service and who == user
+        return self.route(who, method, service, path, body)
+
+    def route(self, who, method, service, path, body):
+        parts = path.split('/')
+        if service == 'codex' and method == 'POST' and path == '/api/v1/universes':
+            self.universes[body['id']] = who
+            return 201, body, None
+        if service == 'codex' and path.startswith('/api/v1/universes/'):
+            universe = 'universe/' + parts[4]
+            if universe not in self.universes or self.universes[universe] != who and not (self.leak and 'entities' in path):
+                return 404, None, None
+            if method == 'POST' and path.endswith('/entities'):
+                key = (universe, body['id'])
+                if key in self.entities:
+                    return 409, None, None
+                assert body['visibility'] == 'gm' and body['universe_id'] == universe
+                self.entities.add(key)
+                return 201, body, None
+            if method == 'GET' and '/entities/' in path:
+                return (200, {}, None) if (universe, '/'.join(parts[6:8])) in self.entities else (404, None, None)
+            return 200, {'id': universe}, None
+        if service == 'hub' and method == 'POST' and path == '/api/v1/games':
+            ident = f'{len(self.campaigns)}'
+            assert self.universes[body['universe_ref'].removeprefix('codex:')] == who
+            self.campaigns[ident] = {'owner': who, 'members': {who}, 'token': 'join-token-' + ident * 16}
+            return 201, {'campaign_id': 'campaign/' + ident, 'session_id': 'session/' + ident,
+                         'join_url': f'https://hub.{DOMAIN}/join/' + self.campaigns[ident]['token']}, None
+        if service == 'hub' and path == '/api/v1/join':
+            campaign = next(c for c in self.campaigns.values() if c['token'] == body['token'])
+            campaign['members'].add(who)
+            return 200, {}, None
+        if service == 'hub' and parts[3] in ('campaigns', 'games'):
+            campaign = self.campaigns[parts[4]]
+            if who not in campaign['members']:
+                return 404, None, None
+            if method == 'GET':
+                return 200, {}, None
+            return (200, {}, None) if who == campaign['owner'] else (403, None, None)
+        raise AssertionError(f'route inattendue {method} {service}{path}')
+
+
+def seeded(tmp_path):
+    stack = FakeStack()
+    preprod.seed(tmp_path, preprod.Platform(DOMAIN, stack, sleep=lambda s: None), stack.create, out=lambda line: None)
+    return stack
+
+
+def query_for(stack):
+    def query(role, sql):
+        if role == 'hub':
+            return sorted(stack.passwords)
+        return sorted(stack.universes)
+    return query
+
+
+# ------------------------------------------------------------------------------------------------ cible
+@pytest.mark.parametrize('project, domain', [
+    ('rpgplat', DOMAIN), ('', DOMAIN), ('rpgplat-test', DOMAIN), ('rpgplat-preprod', 'jdr.yvenat.eu'),
+    ('rpgplat-preprod', ''), ('rpgplat-preprod', 'hub.preprod.jdr.yvenat.eu.evil')])
+def test_anything_but_a_preprod_is_refused_before_any_action(project, domain, capsys):
+    environ = {'PLATFORM_DOMAIN': domain}
+    with pytest.raises(preprod.Refused):
+        preprod.target(ROOT, project, environ)
+    assert preprod.main(['-p', project, 'seed'], environ) == 2
+    assert capsys.readouterr().err.startswith('erreur : ')
+
+
+def test_a_preprod_project_with_a_preprod_domain_is_accepted():
+    assert preprod.target(ROOT, 'rpgplat-preprod', {'PLATFORM_DOMAIN': DOMAIN}) == DOMAIN
+
+
+# ------------------------------------------------------------------------------------------------ comptes (terminal)
+FAKE_HUB = r'''
+import sys
+from getpass import getpass
+from pathlib import Path
+if not sys.stdin.isatty() or not sys.stderr.isatty():
+    raise SystemExit("User creation requires a private interactive terminal")
+username = input("Username: ")
+password = getpass("Password: ")
+if getpass("Confirm password: ") != password:
+    raise SystemExit("User creation failed: check account input and configuration")
+store = Path(sys.argv[1])
+if store.exists() and username in store.read_text().split():
+    raise SystemExit("User creation failed: check account input and configuration")
+with store.open("a") as out:
+    out.write(username + " " + password + "\n")
+print("Created: user/0f0e")
+'''
+
+
+def test_accounts_are_created_through_a_private_terminal(tmp_path):
+    fake = tmp_path / 'rpg-hub.py'
+    fake.write_text(FAKE_HUB)
+    store = tmp_path / 'users.txt'
+    command = [sys.executable, str(fake), str(store)]
+    assert preprod.create_account(command, 'preprod-mj', 'Un-mot-de-passe-long') is True
+    assert store.read_text() == 'preprod-mj Un-mot-de-passe-long\n'
+    assert preprod.create_account(command, 'preprod-mj', 'Un-autre-mot-de-passe') is False  # nom déjà pris
+    # Sans terminal, le vrai hub refuse : c'est bien le pseudo-terminal qui fait passer la création.
+    result = subprocess.run(command, input='preprod-x\n', capture_output=True, text=True)
+    assert result.returncode != 0 and 'interactive terminal' in result.stderr
+
+
+def test_hub_commands_target_the_preprod_hub_container():
+    assert preprod.hub_command('rpgplat-preprod', True) == [
+        'docker', 'exec', '-it', 'rpgplat-preprod-rpg-hub-1', 'rpg-hub', 'bootstrap-admin']
+    assert preprod.hub_command('rpgplat-preprod', False)[-1] == 'create-user'
+
+
+# ------------------------------------------------------------------------------------------------ seed
+def test_seed_creates_test_accounts_demo_universes_and_games(tmp_path, capsys):
+    stack = FakeStack()
+    created = []
+
+    def create(name, password, admin):
+        created.append((name, admin))
+        return stack.create(name, password, admin)
+
+    preprod.seed(tmp_path, preprod.Platform(DOMAIN, stack), create)
+    output = capsys.readouterr().out
+    assert created == [('preprod-admin', True), ('preprod-mj', False), ('preprod-hote', False),
+                       ('preprod-joueur1', False), ('preprod-joueur2', False), ('preprod-joueur3', False)]
+    demo = json.loads((ROOT / 'recette/phare-des-brumes.json').read_text())
+    assert stack.universes == {'universe/cote-des-brumes': 'preprod-mj', 'universe/cote-des-brumes-ia': 'preprod-hote'}
+    assert len(stack.entities) == 2 * len(demo['entities'])
+    assert all(c['members'] == {c['owner'], 'preprod-joueur1', 'preprod-joueur2', 'preprod-joueur3'}
+               for c in stack.campaigns.values())
+    games = (('hub', '/api/v1/games'),)
+    assert [c[0] for c in stack.calls if c[2:] in games] == ['preprod-mj', 'preprod-hote']
+    # Mots de passe et liens d'invitation : dans le fichier 600 seulement, jamais affichés.
+    secrets_file = tmp_path / '.local/preprod-comptes.json'
+    assert stat.S_IMODE(secrets_file.stat().st_mode) == 0o600
+    saved = json.loads(secrets_file.read_text())
+    for account in saved['accounts'].values():
+        assert len(account['password']) >= 24 and account['password'] not in output
+    for game in saved['games'].values():
+        assert game['join_url'] not in output and game['join_url'].rsplit('/', 1)[1] not in output
+    assert {g['gm_type'] for g in saved['games'].values()} == {'human', 'ai'}
+    assert 'Le Phare des Brumes' in output and 'preprod-comptes.json' in output
+
+
+def test_seed_can_be_run_again_without_creating_anything_twice(tmp_path):
+    stack = seeded(tmp_path)
+    before = (dict(stack.passwords), set(stack.entities), dict(stack.campaigns))
+    stack.calls.clear()
+    preprod.seed(tmp_path, preprod.Platform(DOMAIN, stack), lambda *a: pytest.fail('compte recréé'), out=lambda l: None)
+    assert (stack.passwords, stack.entities, stack.campaigns) == before
+    posts = {(c[2], c[3]) for c in stack.calls if c[1] == 'POST'}
+    assert ('hub', '/api/v1/games') not in posts and ('hub', '/api/v1/join') not in posts
+    assert ('codex', '/api/v1/universes') not in posts
+
+
+def test_seed_resumes_after_an_interruption_with_the_saved_passwords(tmp_path):
+    stack = FakeStack()
+    calls = []
+
+    def flaky(name, password, admin):
+        calls.append(name)
+        if name == 'preprod-hote' and calls.count(name) == 1:
+            raise KeyboardInterrupt  # coupure pendant la création
+        return stack.create(name, password, admin)
+
+    with pytest.raises(KeyboardInterrupt):
+        preprod.seed(tmp_path, preprod.Platform(DOMAIN, stack), flaky, out=lambda l: None)
+    preprod.seed(tmp_path, preprod.Platform(DOMAIN, stack), flaky, out=lambda l: None)
+    saved = json.loads((tmp_path / '.local/preprod-comptes.json').read_text())['accounts']
+    assert calls.count('preprod-mj') == 1 and stack.passwords == {n: a['password'] for n, a in saved.items()}
+
+
+def test_seed_stops_when_the_hub_refuses_an_account(tmp_path):
+    stack = FakeStack()
+    stack.passwords['preprod-mj'] = 'mot-de-passe-inconnu-du-fichier'
+    with pytest.raises(RuntimeError, match='preprod-mj'):
+        preprod.seed(tmp_path, preprod.Platform(DOMAIN, stack), stack.create, out=lambda l: None)
+
+
+# ------------------------------------------------------------------------------------------------ verify
+def test_verify_passes_on_a_preprod_holding_only_test_data(tmp_path):
+    stack = seeded(tmp_path)
+    lines = []
+    assert preprod.verify(tmp_path, preprod.Platform(DOMAIN, stack), query_for(stack), out=lines.append) == 0
+    assert lines and all(line.startswith('PASS') for line in lines)
+
+
+def test_verify_fails_when_a_real_account_or_universe_is_present(tmp_path):
+    stack = seeded(tmp_path)
+    stack.passwords['julien'] = 'vrai-compte'
+    stack.universes['universe/mon-vrai-monde'] = 'julien'
+    lines = []
+    assert preprod.verify(tmp_path, preprod.Platform(DOMAIN, stack), query_for(stack), out=lines.append) == 2
+    assert [line for line in lines if line.startswith('FAIL')] == [
+        'FAIL  comptes du hub = preprod-admin, preprod-mj, preprod-hote, preprod-joueur1, preprod-joueur2, '
+        'preprod-joueur3 (aucun vrai compte)',
+        'FAIL  univers du codex = universe/cote-des-brumes, universe/cote-des-brumes-ia (aucun vrai univers)']
+
+
+def test_verify_fails_before_seeding(tmp_path):
+    stack = FakeStack()
+    lines = []
+    assert preprod.verify(tmp_path, preprod.Platform(DOMAIN, stack), query_for(stack), out=lines.append) > 0
+    assert 'FAIL  parties de démo créées (lancer `preprod seed`)' in lines
+
+
+# ------------------------------------------------------------------------------------------------ roles
+def test_security_by_role_passes_when_each_role_only_reaches_its_own_data(tmp_path):
+    stack = seeded(tmp_path)
+    lines = []
+    assert preprod.roles(tmp_path, preprod.Platform(DOMAIN, stack), out=lines.append) == 0
+    assert len(lines) == 14 and all(line.startswith('PASS') for line in lines)
+    assert {line.split(' : ')[0][6:] for line in lines} == {'anonyme', 'MJ', 'joueur', 'hôte',
+                                                             'administrateur sans appartenance'}
+
+
+def test_security_by_role_reports_a_player_reading_gm_only_content(tmp_path):
+    stack = seeded(tmp_path)
+    stack.leak = True
+    lines = []
+    assert preprod.roles(tmp_path, preprod.Platform(DOMAIN, stack), out=lines.append) == 1
+    assert [line for line in lines if line.startswith('FAIL')] == [
+        'FAIL  joueur : ne lit pas la fiche « MJ seul » du scénario']
+
+
+# ------------------------------------------------------------------------------------------------ platform.sh
+def copy_platform(tmp_path, env):
+    for name in ('compose.yaml', '.env.example'):
+        shutil.copy(ROOT / name, tmp_path / name)
+    shutil.copytree(ROOT / 'scripts', tmp_path / 'scripts')
+    shutil.copytree(ROOT / 'docs', tmp_path / 'docs')
+    shutil.copytree(ROOT / 'recette', tmp_path / 'recette')
+    if env is not None:
+        (tmp_path / '.env').write_text(env)
+    return tmp_path
+
+
+def run_platform(root, *args):
+    """Faux `docker` (fonction bash exportée) qui laisse un marqueur s'il est appelé, comme test_deploiement_doc.py."""
+    marker = root / 'docker-called'
+    env = {key: value for key, value in os.environ.items() if not key.startswith(('RPG_', 'COMPOSE_', 'PLATFORM_'))}
+    env['BASH_FUNC_docker%%'] = f'() {{ touch {marker}; return 0; }}'
+    result = subprocess.run([str(root / 'scripts/platform.sh'), *args], cwd=root, env=env,
+                            capture_output=True, text=True, timeout=60)
+    return result, marker.exists()
+
+
+@pytest.mark.parametrize('env, message', [
+    ('PLATFORM_DOMAIN=preprod.jdr.yvenat.eu\nRPG_IMAGE_TAG=local\n', 'RPG_IMAGE_TAG=preprod'),
+    ('PLATFORM_DOMAIN=preprod.jdr.yvenat.eu\n', 'RPG_IMAGE_TAG=preprod'),
+    ('PLATFORM_DOMAIN=jdr.yvenat.eu\nRPG_IMAGE_TAG=preprod\n', "commence par 'preprod.'"),
+    (None, '.env absent'),
+])
+def test_preprod_project_refuses_production_images_or_domain_before_docker(tmp_path, env, message):
+    root = copy_platform(tmp_path, env)
+    for command in (['up'], ['build'], ['run', '--rm', '--no-deps', 'rpg-hub-init'], ['down'], ['backup']):
+        result, docker_called = run_platform(root, '-p', 'rpgplat-preprod', *command)
+        assert result.returncode == 2, (command, result.stderr)
+        assert message in result.stderr
+        assert not docker_called
+
+
+def test_preprod_project_with_its_own_tag_and_domain_reaches_docker(tmp_path):
+    root = copy_platform(tmp_path, 'PLATFORM_DOMAIN=preprod.jdr.yvenat.eu\nRPG_IMAGE_TAG=preprod\n')
+    result, docker_called = run_platform(root, '-p', 'rpgplat-preprod', 'run', '--rm', '--no-deps', 'rpg-hub-init')
+    assert result.returncode == 0, result.stderr
+    assert docker_called
+
+
+def test_env_init_of_a_preprod_sets_its_image_tag_and_domain(tmp_path):
+    root = copy_platform(tmp_path, None)
+    result, docker_called = run_platform(root, '-p', 'rpgplat-preprod', 'env-init', 'preprod.jdr.yvenat.eu')
+    assert result.returncode == 0, result.stderr
+    assert 'Domaine : preprod.jdr.yvenat.eu' in result.stdout and 'RPG_IMAGE_TAG=preprod' in result.stdout
+    env = (root / '.env').read_text().splitlines()
+    assert 'RPG_IMAGE_TAG=preprod' in env and 'PLATFORM_DOMAIN=preprod.jdr.yvenat.eu' in env
+    assert not docker_called
+
+
+def test_env_init_of_a_preprod_refuses_the_production_domain(tmp_path):
+    root = copy_platform(tmp_path, None)
+    result, _ = run_platform(root, '-p', 'rpgplat-preprod', 'env-init')
+    assert result.returncode == 2 and "commence par 'preprod.'" in result.stderr
+    assert not (root / '.env').exists()
+
+
+def test_preprod_command_is_refused_outside_a_preprod(tmp_path):
+    root = copy_platform(tmp_path, 'PLATFORM_DOMAIN=jdr.yvenat.eu\n')
+    result, docker_called = run_platform(root, 'preprod', 'seed')
+    assert result.returncode == 2 and "ne vise qu'une préprod" in result.stderr
+    assert not docker_called
+
+
+def test_preprod_command_runs_the_preprod_script_for_the_project(tmp_path):
+    root = copy_platform(tmp_path, 'PLATFORM_DOMAIN=preprod.jdr.yvenat.eu\nRPG_IMAGE_TAG=preprod\n')
+    result, _ = run_platform(root, '-p', 'rpgplat-preprod', 'preprod', 'nimporte')
+    assert result.returncode == 2 and "invalid choice: 'nimporte'" in result.stderr
+
+
+# ------------------------------------------------------------------------------------------------ documentation
+DOCS = ROOT / 'docs/deploiement'
+
+
+def test_preprod_procedure_gives_the_commands_of_a_deployment_from_scratch():
+    text = (DOCS / '05-mise-en-preprod.md').read_text()
+    for command in ('env-init preprod.jdr.yvenat.eu', 'scripts/platform.sh -p rpgplat-preprod up',
+                    'register-ui-client', 'register-service-client', 'scripts/platform.sh -p rpgplat-preprod smoke',
+                    'preprod seed', 'preprod verify', 'down -v'):
+        assert command in text, command
+    assert all(name in text for name in preprod.ACCOUNTS[:3]) and 'preprod-joueur1' in text
+    assert 'ANTHROPIC_API_KEY' in text and 'Attendu' in text
+
+
+def test_checklist_covers_doc9_and_links_the_report_template():
+    text = (DOCS / '06-checklist-production.md').read_text()
+    for item in ('Documentation à jour', 'Tests automatiques', 'Santé', 'Tests de sécurité par rôle',
+                 'Recette Claude API', 'preprod roles', '](modele-rapport-production.md)'):
+        assert item in text, item
+
+
+def test_report_template_has_every_part_required_by_doc19():
+    text = (DOCS / 'modele-rapport-production.md').read_text()
+    for part in ('### 2. Changements', '### 4. Résultats de la checklist', '### 5. Coût de la recette Claude API',
+                 '### 6. Risques', '### 8. Retour arrière', 'scripts/platform.sh restore'):
+        assert part in text, part

@@ -35,6 +35,12 @@ attendu. Si le résultat obtenu diffère, on s'arrête et on le signale : on ne 
 Les trois **agents de déploiement** (préprod, recette, rapport), leurs interdits, leurs accès et la façon de les recréer de
 zéro sont décrits dans [agents/](agents/README.md).
 
+Le [modèle de rapport de mise en production](modele-rapport-production.md) accompagne la checklist (partie 6).
+
+Commandes de la préprod (`scripts/platform.sh -p rpgplat-preprod preprod …`, refusées hors d'une préprod) : `seed` crée
+les comptes de test et la partie de démo, `verify` contrôle qu'il n'y a que ces données, `roles` passe les tests de
+sécurité par rôle ([5. Mise en préprod](05-mise-en-preprod.md)).
+
 Le runbook technique détaillé de la production actuelle (clients machine du hub, bascule de `compose.override.yaml`, réseau
 Traefik, choix de sécurité) reste dans [`../deployment.md`](../deployment.md) ; les parties ci-dessus y renvoient par section.
 
@@ -62,4 +68,4 @@ vérification avant toute action. En cas d'écart, ils s'arrêtent avec le code 
 conteneur. `backup` et `restore` (retour arrière) ne sont jamais bloqués ; le mode `--local` non plus. Il n'existe pas de
 contournement : en urgence, on corrige la documentation (ou on revient en arrière par `restore`).
 
-Tests : `python -m pytest -q tests/test_deploiement_doc.py`.
+Tests : `python -m pytest -q tests/test_deploiement_doc.py tests/test_preprod.py`.

@@ -1,22 +1,60 @@
 # 6. Checklist avant production
 
-> **État au 01/12/2026** : squelette. Le lot 3 du CDC complète cette checklist et ajoute le modèle de rapport de mise en
-> production remis à Julien (résultats des tests, coût de la recette Claude API, changements, risques, commande de retour
-> arrière).
+La checklist se passe **sur la préprod** à jour ([5. Mise en préprod](05-mise-en-preprod.md)), dans `$PREPROD`, par un
+agent ou par Julien (DOC-9). Chaque case a une commande et un résultat attendu. Une case non cochée = pas de proposition
+de mise en production : on corrige, on redéploie la préprod, on reprend la checklist au début.
 
-La checklist se passe **sur la préprod** à jour ([5. Mise en préprod](05-mise-en-preprod.md)). Une case non cochée = pas de
-proposition de mise en production.
+Le résultat de chaque case est recopié dans le [rapport de mise en production](modele-rapport-production.md), remis à
+Julien. **Julien seul décide et déclenche la production** (DOC-20).
 
-1. **Documentation à jour** : `python3 scripts/check-deploiement-doc.py` → `documentation de déploiement à jour`, code 0.
-   Les tâches livrées depuis la dernière production ont mis à jour `docs/deploiement/` (DOC-23).
-2. **Tests automatiques** : la CI (ou la suite complète) de chaque dépôt modifié est verte sur le commit déployé.
-   Attendu : lien du run vert par dépôt dans le rapport.
-3. **Santé** : `scripts/platform.sh -p rpgplat-preprod smoke` → que des `PASS`.
-4. **Recette Claude API** (si demandée) : à décrire par le CDC « Claude API pour les tests et la préprod » ; noter son coût.
-5. **Tests de sécurité par rôle** (MJ, hôte, joueur, anonyme) : à décrire au lot 3.
-6. **Migrations** : la liste des migrations à appliquer (hub, codex, table…) est connue et a été jouée en préprod sans erreur
-   ([7. Migration](07-migration-production.md)).
-7. **Retour arrière prêt** : une sauvegarde de préprod a été restaurée avec succès récemment
-   ([9. Sauvegardes](09-sauvegardes-restauration.md#test-de-restauration-régulier)) ; la commande de retour arrière est
-   écrite dans le rapport ([8. Retour arrière](08-retour-arriere.md)).
-8. **Rapport** remis à Julien. Julien seul décide et déclenche la production.
+## Avant de commencer
+
+0. **Versions** : noter le commit de chaque dépôt déployé en préprod :
+   ```bash
+   echo "rpg-platform $(git rev-parse --short HEAD)"; for d in rpg-*/; do echo "${d%/} $(git -C $d rev-parse --short HEAD)"; done
+   ```
+   Attendu : huit lignes `<dépôt> <commit>`, recopiées dans le rapport (ce sont les commits à mettre en production).
+   Comparer aux commits de la production (`git -C <dossier de production>/<dépôt> rev-parse --short HEAD`) pour lister
+   les dépôts qui changent.
+
+## Les cases
+
+1. **Documentation à jour** (DOC-23 à DOC-25) :
+   `python3 scripts/check-deploiement-doc.py` → `documentation de déploiement à jour`, code 0.
+   Et pour chaque tâche livrée depuis la dernière production qui ajoute un service, un secret ou une migration : son
+   commit touche `docs/deploiement/` (`git log --oneline <commit de prod>..HEAD -- docs/deploiement/`).
+2. **Tests automatiques** : pour chaque dépôt qui change, la CI GitHub Actions est verte sur le commit déployé
+   (`gh run list -R julienyvenat/<dépôt> --commit <sha complet> --json conclusion -q '.[0].conclusion'` → `success`).
+   Dépôt sans CI : sa suite complète lancée une fois sur ce commit (`python -m pytest -q`), sans échec nouveau par
+   rapport à la production ; les échecs connus sont nommés dans le rapport.
+3. **Santé** : `scripts/platform.sh -p rpgplat-preprod smoke` → que des `PASS`, code 0 ; puis
+   `scripts/platform.sh -p rpgplat-preprod preprod verify` → que des `PASS` (la préprod ne contient que les données de test).
+4. **Migrations** : la liste des migrations nouvelles (hub Alembic, codex, table…, voir
+   [1. Architecture](01-architecture.md)) est écrite dans le rapport et a été jouée en préprod à l'étape 3 de la mise à
+   jour, sans erreur dans `scripts/platform.sh -p rpgplat-preprod logs <service>`.
+5. **Tests de sécurité par rôle** :
+   ```bash
+   scripts/platform.sh -p rpgplat-preprod preprod roles
+   ```
+   Attendu : 14 lignes `PASS`, code 0. Ce que chaque rôle doit pouvoir faire, et seulement cela :
+
+   | Rôle (compte de test) | Contrôle |
+   |---|---|
+   | anonyme | hub, codex, characters et table refusent l'appel sans jeton (401) |
+   | MJ (`preprod-mj`) | lit sa campagne et la fiche « MJ seul » de son scénario |
+   | joueur (`preprod-joueur1`) | lit la campagne qu'il a rejointe ; ne lit pas la fiche « MJ seul » ; ne renomme pas la campagne, n'invite personne, ne démarre pas la partie de l'hôte |
+   | hôte (`preprod-hote`) | ne lit ni l'univers ni la campagne du MJ |
+   | administrateur sans appartenance (`preprod-admin`) | ne lit pas la campagne du MJ |
+
+   Une ligne `FAIL` est une faille : **bloquant**, quelle que soit la raison.
+6. **Recette Claude API** (seulement si la tâche ou Julien la demande, DOC-17) : jouer la recette prévue par le CDC
+   « Claude API pour les tests et la préprod » sur la préprod, la seule à détenir la clé. Relever son coût (commande livrée avec le fournisseur Claude API de gm-agents) :
+   `docker exec rpgplat-preprod-rpg-gm-agents-1 rpg-gm-agents costs --run <nom de la recette>`. Attendu : recette verte
+   et coût inférieur au plafond de la préprod. Sans recette demandée : écrire « non demandée » dans le rapport.
+7. **Retour arrière prêt** : une sauvegarde de préprod a été restaurée avec succès depuis la dernière mise en production
+   ([9. Sauvegardes](09-sauvegardes-restauration.md#test-de-restauration-régulier)), et la commande de retour arrière
+   est écrite dans le rapport avec le dossier de sauvegarde qu'elle utilisera ([8. Retour arrière](08-retour-arriere.md)).
+8. **Rapport** : remplir [le modèle](modele-rapport-production.md) et le remettre à Julien (document de la tâche
+   Paperclip). Aucun mot de passe, clé, jeton ni lien d'invitation dans le rapport : seulement des noms et des résultats.
+
+Julien lit le rapport, puis déclenche lui-même la [migration en production](07-migration-production.md).
