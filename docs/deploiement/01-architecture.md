@@ -1,0 +1,73 @@
+# 1. Architecture
+
+## Les huit dépôts
+
+| Dépôt | Rôle | Sous-domaine |
+|---|---|---|
+| `rpg-platform` | Assemblage : compose global, Traefik, scripts de déploiement, sauvegarde, recette, contrats communs. Ne tourne pas lui-même | — |
+| `rpg-hub` | Comptes, SSO et jetons JWT (émetteur du JWKS), campagnes, sessions, journal, front principal, OAuth « Claude comme MJ » | `hub.` |
+| `rpg-rules` | Règles SRD 5.2.1 FR/EN en lecture seule : web, REST, MCP. Public par conception | `rules.` |
+| `rpg-codex` | Univers, lore, scénarios, PNJ, préparation | `codex.` |
+| `rpg-characters` | Fiches et état des personnages, validés contre les règles | `characters.` |
+| `rpg-media` | Images et voix (fournisseurs distants ou PC à GTX 1080), assets, visibilité | `media.` |
+| `rpg-gm-agents` | MJ IA (arbitre, narrateur, directeur de scène) et passerelle MCP « Claude comme MJ » | `gm-agents.` |
+| `rpg-table` | Table en temps réel : WebSocket, battlemap, dés, tours, jets cachés | `table.` |
+
+Chaque service vendore la bibliothèque d'identité commune `rpg-kit` (roue dans `vendor/`, épinglée par sha256).
+
+## Services du compose (`compose.yaml`)
+
+| Service compose | Image / rôle | Démarre après |
+|---|---|---|
+| `rpg-postgres` | `pgvector/pgvector:pg16` ; une base et un rôle par service, réseau interne `db`, aucun port publié | — |
+| `rpg-hub-init` | Exécution unique : migrations du hub et première clé de signature si aucune n'existe | `rpg-postgres` sain |
+| `rpg-hub` | Hub | `rpg-hub-init` terminé |
+| `rpg-rules` | Règles | `rpg-hub` sain |
+| `rpg-media` | Médias | `rpg-hub` sain |
+| `rpg-characters` | Personnages | `rpg-hub` sain |
+| `rpg-codex-migrate` | Exécution unique : `rpg-codex migrate` | `rpg-postgres` sain |
+| `rpg-codex` | Codex | `rpg-codex-migrate` terminé, `rpg-hub` sain |
+| `rpg-gm-agents` | MJ IA | `rpg-hub`, `rpg-rules`, `rpg-characters`, `rpg-codex` et `rpg-media` sains |
+| `rpg-table` | Table | `rpg-postgres` et `rpg-hub` sains |
+
+Réseaux : `proxy` (réseau externe `proxy-rpg`, Traefik ↔ services) et `db` (interne, Postgres seulement). Volumes :
+`postgres_data`, `hub_data`, `media_data`, `characters_data`, `codex_data`, `gm_agents_data`, `table_data`.
+
+## Comment ils se parlent
+
+- **Navigateur → services** : HTTPS par Traefik, un sous-domaine par service (`<sous-domaine>.<PLATFORM_DOMAIN>`), HTTP
+  redirigé vers HTTPS, en-têtes de sécurité, limitation de débit sur les routes de connexion du hub.
+- **SSO du hub** : le hub signe les jetons (RS256) et publie `https://hub.<PLATFORM_DOMAIN>/.well-known/jwks.json` ; chaque
+  service vérifie les jetons contre ce JWKS **en HTTPS par le nom public**. Les pages web des services renvoient vers le hub
+  et reviennent sur leur `/auth/callback`.
+- **Service → service** : REST (`/api/v1/...`) et MCP (`/mcp`) en HTTPS par les noms publics, avec un jeton de service
+  obtenu du hub à partir du secret de client machine du service ([4. Secrets](04-secrets.md)).
+- **MJ IA** : `rpg-gm-agents` appelle les MCP de rules, characters, codex, media et table (`*_MCP_URL`) et le fournisseur
+  d'IA (`LLM_PROVIDER`).
+- **Temps réel** : WebSocket de la table `/api/v1/sessions/{id}/ws`.
+- **Claude comme MJ** : connecteur OAuth du hub (`/oauth/claude/...`) et passerelle `https://gm-agents.<PLATFORM_DOMAIN>/claude/mcp`
+  ([`../claude-mj.md`](../claude-mj.md)).
+- **Base** : hub, codex et table utilisent Postgres ; media, characters et gm-agents restent sur SQLite dans leur volume
+  (leur base Postgres est provisionnée mais inutilisée) ; rules n'a pas de base persistante.
+
+## Inventaire par service
+
+Source : `origin/main` de chaque dépôt au 01/12/2026 et rapports de livraison (`docs/` de chaque dépôt). Port interne :
+celui du conteneur, jamais publié (Traefik seul y accède).
+
+| Service | Base et migrations | Point de santé | Données persistantes | Docs de déploiement du dépôt |
+|---|---|---|---|---|
+| hub | Postgres (`hub`) ; Alembic, dernière révision **0009** ; `rpg-hub db-upgrade` lancé par `rpg-hub-init` (et au démarrage) | `GET /healthz` (HEALTHCHECK Docker), port 8000 | `hub_data` → `/var/hub` : clés privées JWT, clé de chiffrement des secrets | `docker-smoke.md`, `identity.md`, `service-tokens.md` |
+| rules | Aucune : SQLite en lecture seule reconstruite depuis `data/` au démarrage | `GET /healthz` ; HEALTHCHECK Docker sur `/api/v1/editions`, port 8000 | aucune (pas de volume : l'état SSO est perdu au redémarrage) | `spec-v1.md` |
+| codex | Postgres (`codex`, extension `vector`) ; schéma maison, version **13** ; `rpg-codex migrate` lancé par `rpg-codex-migrate`, contrôle `rpg-codex db-status` | `GET /healthz` (HEALTHCHECK Docker ; ne teste pas Postgres), port 8000 | `codex_data` → `/var/lib/rpg-codex` : sessions SSO | `docker.md`, `storage.md`, `migration-7-universe-ids.md` |
+| characters | SQLite (`characters.sqlite`, `rules-cache.sqlite`) ; tables créées au démarrage, pas de version | `GET /healthz` (HEALTHCHECK Docker), port **8002** | `characters_data` → `/var/lib/characters` | `docker.md`, `service-tokens.md` |
+| media | SQLite (`media.sqlite`) ; tables et colonnes ajoutées au démarrage, pas de version | `GET /healthz` (HEALTHCHECK Docker), port 8000 | `media_data` → `/var/media` : assets | `docker.md`, `local-gpu.md`, `image-providers.md` |
+| gm-agents | SQLite (`gm-agents.sqlite`) ; tables créées au démarrage, migration de données `migrate_universe_refs` au démarrage | `GET /healthz` (HEALTHCHECK Docker), port 8000 | `gm_agents_data` → `/var/gm-agents` | `docker.md`, `budget.md`, `claude-gm.md` |
+| table | Postgres (`table`) ; migrations maison, version **15** (`table_schema_version`), appliquées au démarrage sous verrou | `GET /healthz` (HEALTHCHECK Docker), port 8000 | `table_data` → `/var/lib/table` | `docker.md`, `postgres-validation.md` |
+| postgres | — | `pg_isready` (healthcheck compose) | `postgres_data` | [`../deployment.md`](../deployment.md) |
+
+**Migrations sans retour arrière automatique** : aucune migration (hub, codex, table, migrations au démarrage de media et
+gm-agents) ne se défait. Le retour arrière est la restauration de la sauvegarde faite juste avant
+([8. Retour arrière](08-retour-arriere.md)).
+
+À mettre à jour à chaque nouvelle migration : le numéro de version ci-dessus et l'ordre de [7. Migration](07-migration-production.md).

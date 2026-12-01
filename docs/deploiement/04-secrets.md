@@ -1,0 +1,112 @@
+# 4. Secrets
+
+**Jamais de valeur ici, ni dans le Vault, ni dans une issue ou un chat** : seulement le nom, l'emplacement et le
+fournisseur. `python3 scripts/check-deploiement-doc.py` vérifie que chaque secret lu par `compose.yaml`, `.env.example` et
+`scripts/*.sh` figure sur cette page, et qu'aucune valeur n'est écrite dans `docs/`.
+
+Emplacements :
+
+- **`.env`** : fichier du dossier de l'environnement, hors git, mode 600 (production : `.env.production` désigné par
+  `COMPOSE_ENV_FILES`). Modèle versionné sans valeur : `.env.example`. `scripts/platform.sh env-init` génère les mots de
+  passe Postgres sans les afficher.
+- **Dossier de secret hub** : dossier hôte en 700 contenant `hub.secret` en 600, propriétaire = UID du service, monté en
+  lecture seule sur `/run/hub-identity` (voir [`../deployment.md`](../deployment.md), runbook sections 1, 4 et 5).
+- **Volume** : donnée générée par le service dans son volume, couverte par les sauvegardes chiffrées.
+- **Poste de Julien** : jamais sur le NAS.
+
+## Plateforme et Postgres
+
+| Secret | Emplacement | Fournisseur / origine | Utilisé par |
+|---|---|---|---|
+| `POSTGRES_ADMIN_PASSWORD` | `.env` | généré par `env-init` | `rpg-postgres` (rôle `rpg_admin`) |
+| `POSTGRES_PASSWORD` | variable interne du conteneur `rpg-postgres`, alimentée par `POSTGRES_ADMIN_PASSWORD` | — | image Postgres, `scripts/backup.sh`, `scripts/restore.sh` |
+| `HUB_DB_PASSWORD` | `.env` | généré par `env-init` | rôle et base `hub` |
+| `TABLE_DB_PASSWORD` | `.env` | généré par `env-init` | rôle et base `table` |
+| `CODEX_DB_PASSWORD` | `.env` | généré par `env-init` | rôle et base `codex` |
+| `MEDIA_DB_PASSWORD` | `.env` | généré par `env-init` | rôle et base `media` (provisionnée, inutilisée) |
+| `CHARACTERS_DB_PASSWORD` | `.env` | généré par `env-init` | rôle et base `characters` (provisionnée, inutilisée) |
+| `GM_AGENTS_DB_PASSWORD` | `.env` | généré par `env-init` | rôle et base `gm_agents` (provisionnée, inutilisée) |
+| `BACKUP_AGE_RECIPIENT` | `.env` | clé **publique** age (non secrète, mais elle désigne qui peut lire les sauvegardes) | `scripts/backup.sh` |
+| `BACKUP_AGE_RECIPIENTS_FILE` | `.env` : chemin d'un fichier de clés publiques age, une par ligne | Julien | `scripts/backup.sh` |
+| `RESTORE_AGE_IDENTITY` | variable d'environnement au moment de la restauration : chemin de l'identité **privée** age (ou `--identity`) | poste de Julien, copie hors site | `scripts/restore.sh` |
+
+Les mots de passe Postgres sont aussi intégrés aux URL de connexion `HUB_DATABASE_URL`, `CODEX_DATABASE_URL`,
+`TABLE_DATABASE_URL` construites par `compose.yaml` : ne jamais afficher l'environnement d'un conteneur.
+
+## hub
+
+| Secret | Emplacement | Fournisseur / origine |
+|---|---|---|
+| `HUB_DB_PASSWORD` | `.env` (voir ci-dessus) | `env-init` |
+| Clés privées de signature JWT et clé de chiffrement des secrets de clients | volume `hub_data` (`/var/hub/identity-private/`) | créées par `rpg-hub-init`, rotation `rpg-hub identity-rotate` |
+| Secrets des clients machine (table, media, codex, characters, gm-agents) | créés par `rpg-hub register-service-client --secret-file`, puis placés chez chaque service (ci-dessous) | hub |
+
+## table, codex, characters, media : secret de client machine
+
+| Secret | Emplacement | Fournisseur |
+|---|---|---|
+| `TABLE_HUB_SECRET_FILE` | `/run/hub-identity/hub.secret` ← dossier hôte `TABLE_HUB_SECRET_DIRECTORY` (défaut `./.local/hub-identity/table`) | hub, client `table` |
+| `TABLE_HUB_SECRET_DIRECTORY` | `.env` (chemin du dossier, pas de valeur secrète) | — |
+| `CODEX_HUB_SECRET_FILE` | `/run/hub-identity/hub.secret` ← `CODEX_HUB_SECRET_DIRECTORY` (défaut `./.local/hub-identity/codex`) | hub, client `codex` |
+| `CODEX_HUB_SECRET_DIRECTORY` | `.env` (chemin) | — |
+| `CHARACTERS_HUB_SECRET_FILE` | `/run/hub-identity/hub.secret` ← `CHARACTERS_HUB_SECRET_DIRECTORY` (défaut `./.local/hub-identity/characters`) | hub, client `characters` |
+| `CHARACTERS_HUB_SECRET_DIRECTORY` | `.env` (chemin) | — |
+| `MEDIA_HUB_SECRET_FILE` | `/run/hub-identity/hub.secret` ← `MEDIA_HUB_TOKEN_DIRECTORY` (défaut `./.local/hub-identity/media`) | hub, client `media` |
+| `MEDIA_HUB_TOKEN_FILE` | `/run/hub-identity/hub.token` (repli : jeton fixe, fichier vide créé par `prepare`) | hub |
+| `MEDIA_HUB_TOKEN_DIRECTORY` | `.env` (chemin du dossier de media, propriétaire `MEDIA_UID`) | — |
+
+En production actuelle, table et media lisent encore leurs secrets montés par `compose.override.yaml` (hors git) depuis
+`secrets-prod/` : voir [`../deployment.md`](../deployment.md), section 7.
+
+Secrets lus par les services mais **non branchés** par `compose.yaml` (repli ou usage hors compose, à documenter ici s'ils
+le deviennent) : `CODEX_HUB_MEMBERSHIP_TOKEN_FILE`, `CHARACTERS_HUB_TOKEN_FILE`, `CHARACTERS_CODEX_TOKEN_FILE`,
+`CHARACTERS_MEDIA_TOKEN_FILE`, `MEDIA_CREDENTIAL_KEY_FILE` (modèles personnels de media), `FREESOUND_API_KEY` (media),
+`RPG_TOKEN_FILE` (MCP en stdio de chaque service, usage local).
+
+## gm-agents (MJ IA)
+
+| Secret | Emplacement | Fournisseur |
+|---|---|---|
+| `GM_AGENTS_HUB_SECRET` | `.env` (variable d'environnement : lisible par `docker inspect`, limite connue) | hub, client `gm-agents` |
+| `OPENROUTER_API_KEY` | `.env` | OpenRouter (compte de Julien) ; utilisée quand `LLM_PROVIDER=openrouter` ; aussi par media |
+| `OPENAI_API_KEY` | `.env` | OpenAI ; quand `LLM_PROVIDER=openai` ; aussi par media |
+| `GEMINI_API_KEY` | `.env` | Google ; quand `LLM_PROVIDER=gemini` |
+
+La clé Claude API de test sera présente **uniquement en préprod** et la production refusera de démarrer si elle la trouve
+(DOC-17) : son nom et son garde-fou seront ajoutés ici par la tâche du CDC « Claude API pour les tests et la préprod ».
+« Claude comme MJ » n'utilise aucune clé : chaque membre connecte son abonnement par OAuth ([`../claude-mj.md`](../claude-mj.md)).
+
+## codex
+
+| Secret | Emplacement | Fournisseur |
+|---|---|---|
+| `CODEX_EMBEDDING_API_KEY` | `.env` (vide tant que `CODEX_EMBEDDING_PROVIDER=disabled`) | fournisseur d'embeddings choisi |
+
+## media
+
+Clés de fournisseurs d'images et de voix : `OPENROUTER_API_KEY`, `OPENAI_API_KEY` (mêmes variables que gm-agents, dans
+`.env`). Sans budget (`MEDIA_BUDGET_EUR=0`), aucune dépense n'est possible.
+
+## Où sont les secrets selon l'environnement
+
+| Secret | Local (`--local`) | Préprod | Production |
+|---|---|---|---|
+| Mots de passe Postgres | `.env` généré, jetable | `.env` de la préprod, générés, distincts de la production | `.env.production` |
+| Secrets de clients machine | `.local/hub-identity/` du dossier de test | `.local/hub-identity/` du dossier de préprod (clients créés dans le hub de préprod) | `.local/hub-identity/` et `secrets-prod/` |
+| Clés d'IA | valeurs factices (`env-init --local`) | clés de test, plafonds bas, clé Claude API de test | clés de production |
+| Identité age privée | jetable | poste de Julien | poste de Julien |
+
+## Rotation
+
+En production, commencer par `export COMPOSE_ENV_FILES=.env.production` dans le dossier de production ; en préprod,
+ajouter `-p rpgplat-preprod` à chaque `scripts/platform.sh`.
+
+1. **Mot de passe Postgres d'un service** : sauvegarde ([9](09-sauvegardes-restauration.md)), puis
+   `docker exec -it <projet>-rpg-postgres-1 psql -U rpg_admin -d postgres -c '\password <rôle>'` (saisie masquée), même
+   valeur dans `.env`, puis `scripts/platform.sh up --no-deps <service>`. Attendu : service `healthy`, `smoke` vert.
+2. **Secret de client machine** : `docker exec <projet>-rpg-hub-1 rpg-hub register-service-client <client> --rotate --secret-file /tmp/<client>.secret …`
+   (rejouer la définition complète des grants, [`../deployment.md`](../deployment.md) section 4), placer le fichier comme à
+   la section 5, recréer le service. Attendu : aucun `service_token` en erreur dans les journaux.
+3. **Clé d'IA** : la changer chez le fournisseur, mettre la nouvelle dans `.env`, `scripts/platform.sh up --no-deps rpg-gm-agents`
+   (et `rpg-media` si elle sert aussi), révoquer l'ancienne chez le fournisseur.
+4. **Clés de signature du hub** : procédure du hub (`rpg-hub identity-rotate`, `rpg-hub/docs/identity.md`), sauvegarde avant.

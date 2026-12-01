@@ -1,5 +1,8 @@
 # Déploiement de la plateforme rpg-platform
 
+> Point d'entrée : [`deploiement/`](deploiement/README.md) (local → préprod → checklist → production, secrets, retour
+> arrière). Cette page reste le runbook technique détaillé auquel ces parties renvoient.
+
 Un seul compose (`compose.yaml`) assemble les 7 services et Postgres. Il construit chaque image depuis le Dockerfile du
 dépôt du service (contexte = `git archive HEAD`, les fichiers non commités n'entrent jamais dans une image) et ne modifie
 aucun compose ni `.env` des services.
