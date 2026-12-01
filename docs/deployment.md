@@ -255,6 +255,10 @@ table et media ; `GM_AGENTS_HUB_SECRET` dans `.env` pour gm-agents).
   (`MEDIA_BUDGET_EUR` > 0 et `MEDIA_OPENROUTER_IMAGE_MODEL` / `MEDIA_OPENAI_IMAGE_MODEL` / `MEDIA_GEMINI_IMAGE_MODEL` avec la clé
   correspondante), les générations d'images échouent ; le reste de media (assets, `/healthz`) fonctionne. Budget par défaut : 0 EUR
   (aucune dépense). Ne pas présenter la génération comme opérationnelle avant d'avoir testé un modèle payant.
+- **media, GPU local** (identité des PNJ) : `MEDIA_LOCAL_GPU_URL=http://<IP Tailscale du PC>:8090` active les fournisseurs
+  gratuits `local-speech` et `local-image` (PC GTX 1080, `rpg-media/docs/local-gpu.md`). Vérifier d'abord depuis le conteneur :
+  `docker compose exec rpg-media python -c "import urllib.request;print(urllib.request.urlopen('<url>/health').read())"`
+  (l'IP Tailscale évite de dépendre de MagicDNS dans le conteneur). PC éteint : repli automatique, rien à changer.
 
 ### 7. Bascule de `compose.override.yaml` de production (media, table) : sans conflit, sans coupure imprévue
 
