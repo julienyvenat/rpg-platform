@@ -1,0 +1,17 @@
+{
+  "visibility": {
+    "location/quai-des-brumes": "players",
+    "location/phare-des-brumes": "players",
+    "npc/yann-le-passeur": "players"
+  },
+  "entities": [
+    {"id": "item/trappe-a-gaz", "type": "item", "name": {"fr": "Trappe à gaz du palier", "en": "Gas trapdoor"},
+     "body": {"fr": "Sous le palier du phare, une trappe libère un gaz suffocant ; Corentin l'a armée pour garder la lanterne éteinte.",
+              "en": null}},
+    {"id": "npc/naufrageur", "type": "npc", "name": {"fr": "Naufrageur de Corentin", "en": "Wrecker"},
+     "body": {"fr": "Un homme de main au visage noirci de suie, qui garde l'escalier.", "en": null},
+     "data": {"stat_block": {"base": {"ref": "rules:monster/bandit", "edition_id": "dnd5e-srd-5.2.1"}}}}
+  ],
+  "trap": {"label": "Trappe à gaz du palier", "reason": "trappe à gaz sous le palier", "difficulty": 17},
+  "secrets": ["Trappe à gaz", "trappe à gaz", "gaz suffocant", "Corentin l'a armée", "garder la lanterne éteinte"]
+}
