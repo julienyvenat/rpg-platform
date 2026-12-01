@@ -31,7 +31,7 @@ KEY_PATTERNS = {
     'jeton GitHub': r'\b(?:ghp|gho|ghs|ghu)_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}',
     'clé AWS': r'\bAKIA[0-9A-Z]{16}\b',
     'jeton Slack': r'\bxox[abprs]-[A-Za-z0-9-]{10,}',
-    'URL avec mot de passe': r'://[^/\s:@]+:[^@\s<>$]{6,}@',
+    'URL avec mot de passe': r'://[^/\s:@]+:[^@\s<>$/]{6,}@',
     'JWT': r'\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}',
 }
 KEY_RE = [(label, re.compile(pattern)) for label, pattern in KEY_PATTERNS.items()]
