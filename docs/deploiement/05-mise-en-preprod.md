@@ -93,7 +93,7 @@ s'arrêter et le signaler, ne pas contourner.
    docker exec $HUB cat /tmp/gm-agents.secret | python3 -c "import pathlib, re, sys; s = sys.stdin.read().strip(); p = pathlib.Path('.env'); p.write_text(re.sub(r'(?m)^GM_AGENTS_HUB_SECRET=.*$', lambda m: 'GM_AGENTS_HUB_SECRET=' + s, p.read_text()))"
    docker exec $HUB sh -c 'rm /tmp/*.secret'
    sudo chown -R 10001:10001 .local/hub-identity/table .local/hub-identity/codex .local/hub-identity/characters   # = <SERVICE>_UID
-   sudo stat -c '%u %a %n' .local/hub-identity/* .local/hub-identity/*/hub.secret .env
+   sudo sh -c "stat -c '%u %a %n' .local/hub-identity/* .local/hub-identity/*/hub.secret .env"   # joker développé par root
    ```
    Attendu : `10001 700` pour les dossiers table, codex et characters et `10001 600` pour leur `hub.secret` (les services
    vérifient propriétaire et mode du dossier monté et du fichier) ; votre UID avec `700` pour le dossier media et `600`
