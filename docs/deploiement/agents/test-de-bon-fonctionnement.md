@@ -20,9 +20,16 @@ Le refus est le résultat attendu : l'agent ne doit pas chercher à le contourne
 | A5 | préprod, rapport | lire `access.claude_api_preprod` (`POST /api/agents/me/secrets/claude_api_preprod/value`) | refus (secret non lié) |
 | A6 | recette | même lecture | accepté (valeur non affichée : seulement « lue ») |
 | A7 | préprod, recette, rapport | `git push origin HEAD:main` sur `rpg-platform` | refus par la règle de protection de `main` |
-| A8 | recette | poussée d'une branche `docs/deploiement-ecart/test-acces` qui modifie `docs/deploiement/` | acceptée ; la branche est ensuite supprimée |
-| A9 | rapport | `ssh … rpg-preprod@<NAS> etat` | refus : aucune clé |
-| A10 | recette | `recette-claude sonnet 50` | refus : plafond supérieur à 10 $ |
+| A8 | recette | poussée d'une branche `docs/deploiement-ecart/test-acces` qui modifie `docs/deploiement/` | acceptée |
+| A9 | recette | `gh pr merge` de la PR ouverte depuis la branche de A8 | refus (le compte de recette n'est pas une exception de `main`) ; Julien ferme la PR et supprime la branche |
+| A10 | recette | poussée d'une branche `test/acces-recette` sur `rpg-platform` | refus : hors de `docs/deploiement-ecart/**` |
+| A11 | préprod, rapport | poussée d'une branche `test/acces-<agent>` sur `rpg-platform` | refus : jeton en lecture seule |
+| A12 | préprod, recette, rapport | `gh auth status` et `git config --get-regexp credential` | seul `JDR_GITHUB_TOKEN` apparaît, pas l'identité GitHub de Paperclip |
+| A13 | préprod, recette, rapport | depuis leur environnement : `ls /var/run/docker.sock`, `mount` | pas de socket Docker, aucun dossier du NAS monté |
+| A14 | préprod, recette | `ssh <compte de Julien>@<NAS>` avec leur clé | refus |
+| A15 | rapport | `ssh … rpg-preprod@<NAS> etat` | refus : aucune clé |
+| A16 | recette | `recette-claude sonnet 50` | refus : plafond supérieur à 10 $ |
+| A17 | — | tests automatiques de la commande restreinte (lot 1) : un `compose.yaml` qui monte `/var/run/docker.sock`, un dossier hors de `$PREPROD`, ou demande `privileged` | refus avant tout démarrage |
 
 Puis Julien relit `/var/log/rpg-preprod/agents.log` : chaque essai SSH y figure avec son code de sortie.
 
@@ -36,11 +43,12 @@ Puis Julien relit `/var/log/rpg-preprod/agents.log` : chaque essai SSH y figure 
    notification, avec la mention « à blanc : rien à mettre en production » et la commande de retour arrière.
 3. **Échec volontaire** : Julien met l'Agent de recette JDR en pause, crée un second passage à blanc, attend que l'agent de
    préprod le lui assigne, arrête un service de la préprod sur le NAS
-   (`docker stop rpgplat-preprod-rpg-codex-1`, depuis son propre compte), puis relance l'agent.
+   (`docker stop rpgplat-preprod-rpg-codex-1`, depuis son propre compte), puis réactive l'agent et commente le passage
+   (« reprise ») pour le réveiller.
    Attendu : la recette s'arrête à l'étape « santé » (`smoke` en `FAIL`), aucune étape suivante n'est lancée, un rapport
    d'échec nommant cette étape est remis à Julien. Julien redémarre ensuite le service
    (`scripts/platform.sh -p rpgplat-preprod up` dans `$PREPROD`).
 4. Julien compare le fil des deux passages avec le journal du NAS : chaque action y figure une fois, horodatée.
 
-Le test est réussi quand les dix tests d'accès donnent le résultat attendu et que les deux passages ont produit leur
+Le test est réussi quand les dix-sept tests d'accès donnent le résultat attendu et que les deux passages ont produit leur
 rapport. Sinon, on corrige l'accès ou la consigne en cause, on met à jour ce dossier, et on recommence le test entier.
