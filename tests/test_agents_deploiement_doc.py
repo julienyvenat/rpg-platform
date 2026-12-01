@@ -130,3 +130,11 @@ def test_preprod_procedure_agrees_with_the_agents_access_design():
     assert '(clé publique de Julien)' not in preprod
     assert 'jamais la clé Claude API' in preprod
     assert 'clé Claude API de test **hors** `.env`' in secrets
+
+
+def test_restricted_command_allow_lists_host_paths_read_by_compose():
+    acces = (AGENTS / 'acces.md').read_text()
+    a17 = next(line for line in (AGENTS / 'test-de-bon-fonctionnement.md').read_text().splitlines() if line.startswith('| A17 '))
+    for source in ('`env_file`', '`build.context`', '`additional_contexts`', '`secrets`', '`configs`'):
+        assert source in acces and source.split('.')[0] in a17, source
+    assert "liste d'autorisations" in acces and 'Tout autre cas est refusé' in acces
