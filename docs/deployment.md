@@ -99,7 +99,7 @@ service n'obtient aucun jeton : ses appels vers le hub (appartenance, lecture) s
 | table | `TABLE_HUB_SECRET_DIRECTORY` (`./.local/hub-identity/table`) | `TABLE_UID` | `/run/hub-identity/hub.secret` | `TABLE_HUB_SECRET_FILE` |
 | codex | `CODEX_HUB_SECRET_DIRECTORY` (`./.local/hub-identity/codex`) | `CODEX_UID` | `/run/hub-identity/hub.secret` | `CODEX_HUB_SECRET_FILE` |
 | characters | `CHARACTERS_HUB_SECRET_DIRECTORY` (`./.local/hub-identity/characters`) | `CHARACTERS_UID` | `/run/hub-identity/hub.secret` | `CHARACTERS_HUB_SECRET_FILE` |
-| gm-agents | `rpg-hub`: hub:read, hub:membership, hub:append (mémoire de campagne) ; `rpg-rules`: rules:read, rules:write ; `rpg-characters`: characters:read, characters:state ; `rpg-codex`: codex:read, codex:write, codex:prepare ; `rpg-media`: media:read, media:generate, media:prepare ; `rpg-table`: table:read, table:state, table:write |
+| gm-agents | (aucun) | | | `GM_AGENTS_HUB_SECRET` dans `.env` (600) |
 
 Chaque dossier est monté en **lecture seule** (`bind.create_host_path: false` : un dossier absent fait échouer `up` au lieu d'être
 créé par Docker en root). Règle : dossier **700**, fichier `hub.secret` **600**, même propriétaire = UID du
@@ -212,7 +212,7 @@ Grants par service (exacts) :
 | Client | Audience -> scopes |
 |---|---|
 | table | `rpg-hub`: hub:read, hub:membership, hub:append ; `rpg-media`: media:read ; `rpg-characters`: characters:read ; `rpg-codex`: codex:read ; `rpg-rules`: rules:read ; `rpg-gm-agents`: gm-agents:run |
-| gm-agents | `rpg-hub`: hub:read, hub:membership, hub:append (mémoire de campagne) ; `rpg-rules`: rules:read ; `rpg-characters`: characters:read, characters:state ; `rpg-codex`: codex:read, codex:write ; `rpg-media`: media:read, media:generate ; `rpg-table`: table:read, table:state, table:write |
+| gm-agents | `rpg-hub`: hub:read, hub:membership, hub:append (mémoire de campagne) ; `rpg-rules`: rules:read, rules:write ; `rpg-characters`: characters:read, characters:state ; `rpg-codex`: codex:read, codex:write, codex:prepare ; `rpg-media`: media:read, media:generate, media:prepare ; `rpg-table`: table:read, table:state, table:write |
 | media | `rpg-hub`: hub:membership |
 | codex | `rpg-hub`: hub:membership |
 | characters | `rpg-hub`: hub:membership, hub:read ; `rpg-codex`: codex:read ; `rpg-media`: media:read, media:generate |
