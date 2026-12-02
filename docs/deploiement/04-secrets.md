@@ -72,11 +72,17 @@ le deviennent) : `CODEX_HUB_MEMBERSHIP_TOKEN_FILE`, `CHARACTERS_HUB_TOKEN_FILE`,
 | `OPENAI_API_KEY` | `.env` | OpenAI ; quand `LLM_PROVIDER=openai` ; aussi par media |
 | `GEMINI_API_KEY` | `.env` | Google ; quand `LLM_PROVIDER=gemini` |
 | `ANTHROPIC_API_KEY` | `.env` de la **préprod seulement** | Claude API (crédit de Julien, 100 $ par mois, réservé aux tests et à la préprod) ; quand `LLM_PROVIDER=anthropic` |
+| `LLM_ALERT_PAPERCLIP_KEY` | `.env` de la **préprod seulement**, avec `LLM_ALERT_PAPERCLIP_URL` et `LLM_ALERT_PAPERCLIP_ISSUE` (facultatives, les trois ensemble) | Paperclip : clé d'API qui pose les alertes de budget Claude API sur la tâche indiquée |
 
 La clé Claude API est présente **uniquement en préprod**, jamais en production (CA-1, CA-2). La production refusera de
 démarrer si elle la trouve (DOC-17) : ce garde-fou arrive avec le lot 4 du CDC « Claude API pour les tests et la préprod »
 et sera décrit ici. Coût du mois et reste du budget : `rpg-gm-agents costs` dans le conteneur (table `llm_cost`, créée
-au démarrage du service). Réglages : [`rpg-gm-agents/docs/claude-api.md`](https://github.com/julienyvenat/rpg-gm-agents/blob/main/docs/claude-api.md).
+au démarrage du service). Plafonds (lot 3) : `LLM_RUN_BUDGET` par lancement (défaut 2 $, 10 $ si un rôle utilise
+Sonnet), `LLM_DAILY_BUDGET` par jour (20 $), `LLM_MONTHLY_BUDGET` par mois (100 $) ; au-delà, ou si l'API tombe, le
+faux fournisseur réactif répond et la bascule apparaît dans `rpg-gm-agents costs`. Alertes à 50 % et 80 % du mois :
+carte Paperclip si les trois variables `LLM_ALERT_PAPERCLIP_*` sont posées, sinon « à remettre » dans
+`rpg-gm-agents costs`. Tables `llm_fallback` et `llm_budget_alert`, créées au démarrage (aucune migration).
+Réglages : [`rpg-gm-agents/docs/claude-api.md`](https://github.com/julienyvenat/rpg-gm-agents/blob/main/docs/claude-api.md).
 « Claude comme MJ » n'utilise aucune clé : chaque membre connecte son abonnement par OAuth ([`../claude-mj.md`](../claude-mj.md)).
 
 ## codex
