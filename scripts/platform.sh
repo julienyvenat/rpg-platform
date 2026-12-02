@@ -16,6 +16,8 @@
 #   - une préprod (`-p rpgplat-preprod*`, sans `--local`) exige dans .env RPG_IMAGE_TAG=preprod et un PLATFORM_DOMAIN qui
 #     commence par `preprod.` (code 2) : sinon elle remplacerait les images de la production ou capterait son trafic.
 #     Inversement, un .env de préprod (tag `preprod` ou domaine `preprod.*`) est refusé avec tout autre projet (code 2).
+#   - hors préprod, `up` / `run` sans `--local` refusent de partir (code 2) si ANTHROPIC_API_KEY (clé Claude API de test)
+#     est dans le shell ou le fichier d'environnement (CA-16).
 # Rien ne publie, ne pousse ni ne touche aux conteneurs hors du projet nommé.
 set -euo pipefail
 
@@ -63,6 +65,15 @@ if [ -n "$CMD" ]; then
     if [ "$_tag" = preprod ] || [[ "$_domain" == preprod.* ]]; then
       echo "erreur : ce .env est celui d'une préprod (RPG_IMAGE_TAG='${_tag}', PLATFORM_DOMAIN='${_domain}') mais le projet est '$PROJECT' : ajouter -p rpgplat-preprod" >&2; exit 2
     fi
+  fi
+fi
+
+# Production (`up`, `run` hors préprod et sans --local) : la clé Claude API est le crédit de test de Julien, réservé à la
+# préprod et aux tests (CDC Claude API, CA-16) ; présente dans le shell ou le fichier d'environnement, elle bloque le
+# démarrage (code 2), valeur jamais affichée. gm-agents la refuse aussi lui-même (GM_AGENTS_DEPLOYMENT, compose.yaml).
+if [ "$LOCAL" != 1 ] && [[ "${PROJECT,,}" != rpgplat-preprod* ]] && { [ "$CMD" = up ] || [ "$CMD" = run ]; }; then
+  if [ -n "$(python3 "$ROOT/scripts/env-value.py" ANTHROPIC_API_KEY | tr -d '[:space:]')" ]; then
+    echo "erreur : ANTHROPIC_API_KEY présente (shell ou fichier d'environnement) : la clé Claude API de test est réservée à la préprod, la production refuse de démarrer ; la retirer (docs/deploiement/04-secrets.md)" >&2; exit 2
   fi
 fi
 

@@ -284,10 +284,12 @@ def copy_platform(tmp_path, env):
     return tmp_path
 
 
-def run_platform(root, *args):
+def run_platform(root, *args, extra_env=None):
     """Faux `docker` (fonction bash exportée) qui laisse un marqueur s'il est appelé, comme test_deploiement_doc.py."""
     marker = root / 'docker-called'
-    env = {key: value for key, value in os.environ.items() if not key.startswith(('RPG_', 'COMPOSE_', 'PLATFORM_'))}
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith(('RPG_', 'COMPOSE_', 'PLATFORM_')) and key != 'ANTHROPIC_API_KEY'}
+    env.update(extra_env or {})
     env['BASH_FUNC_docker%%'] = f'() {{ touch {marker}; return 0; }}'
     result = subprocess.run([str(root / 'scripts/platform.sh'), *args], cwd=root, env=env,
                             capture_output=True, text=True, timeout=60)
@@ -395,3 +397,52 @@ def test_report_template_has_every_part_required_by_doc19():
     for part in ('### 2. Changements', '### 4. Résultats de la checklist', '### 5. Coût de la recette Claude API',
                  '### 6. Risques', '### 8. Retour arrière', 'scripts/platform.sh restore'):
         assert part in text, part
+
+
+# ------------------------------------------------------------------------- clé Claude API de test (CDC Claude API, lot 4)
+CLE_TEST = 'sk-ant-SENTINELLE-NE-PAS-AFFICHER'
+PROD_ENV = 'PLATFORM_DOMAIN=jdr.yvenat.eu\nRPG_IMAGE_TAG=latest\n'
+PREPROD_ENV = 'PLATFORM_DOMAIN=preprod.jdr.yvenat.eu\nRPG_IMAGE_TAG=preprod\n'
+
+
+@pytest.mark.parametrize('dans_env, dans_shell', [(True, False), (False, True)])
+def test_production_refuses_to_start_with_the_claude_test_key(tmp_path, dans_env, dans_shell):
+    """CA-16 : la clé du crédit Claude API de test, dans le .env ou le shell, bloque `up` et `run` de la production."""
+    root = copy_platform(tmp_path, PROD_ENV + (f'ANTHROPIC_API_KEY="{CLE_TEST}"\n' if dans_env else ''))
+    shell = {'ANTHROPIC_API_KEY': CLE_TEST} if dans_shell else {}
+    for command in (['up', '-d'], ['run', '--rm', '--no-deps', 'rpg-gm-agents']):
+        result, docker_called = run_platform(root, *command, extra_env=shell)
+        assert result.returncode == 2, (command, result.stderr)
+        assert 'ANTHROPIC_API_KEY' in result.stderr and 'production' in result.stderr
+        assert CLE_TEST not in result.stdout + result.stderr
+        assert not docker_called
+
+
+def test_claude_test_key_check_reads_the_production_env_file(tmp_path):
+    root = copy_platform(tmp_path, PROD_ENV)
+    (root / '.env.production').write_text(PROD_ENV + f'ANTHROPIC_API_KEY={CLE_TEST}\n')
+    result, docker_called = run_platform(root, 'up', '-d', extra_env={'COMPOSE_ENV_FILES': '.env.production'})
+    assert result.returncode == 2 and 'ANTHROPIC_API_KEY' in result.stderr and not docker_called
+
+
+@pytest.mark.parametrize('env', [PROD_ENV, PROD_ENV + 'ANTHROPIC_API_KEY=\n'])
+def test_production_without_the_claude_test_key_reaches_docker(tmp_path, env):
+    root = copy_platform(tmp_path, env)
+    result, docker_called = run_platform(root, 'run', '--rm', '--no-deps', 'rpg-hub-init')
+    assert result.returncode == 0, result.stderr
+    assert docker_called
+
+
+def test_preprod_may_hold_the_claude_test_key(tmp_path):
+    root = copy_platform(tmp_path, PREPROD_ENV)
+    result, docker_called = run_platform(root, '-p', 'rpgplat-preprod', 'run', '--rm', '--no-deps', 'rpg-hub-init',
+                                         extra_env={'ANTHROPIC_API_KEY': CLE_TEST})
+    assert result.returncode == 0, result.stderr
+    assert docker_called
+
+
+def test_compose_marks_gm_agents_preprod_for_the_claude_test_key():
+    """gm-agents n'admet la clé en production qu'avec GM_AGENTS_DEPLOYMENT=preprod, dérivé du tag réservé à la préprod."""
+    compose = (ROOT / 'compose.yaml').read_text()
+    service = compose.split('\n  rpg-gm-agents:\n', 1)[1].split('\n  # ---', 1)[0]
+    assert 'GM_AGENTS_DEPLOYMENT: ${RPG_IMAGE_TAG:-local}' in service
