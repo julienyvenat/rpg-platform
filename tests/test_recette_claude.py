@@ -84,8 +84,12 @@ class FakeWorld:
 
     def route(self, who, method, service, path, body):
         if (method, service, path) == ('POST', 'hub', '/api/v1/games'):
-            assert body['gm_type'] == 'ai' and body['lang'] == 'fr' and body['universe_ref'] == 'codex:universe/demo'
+            assert body['gm_type'] == 'ai' and body['lang'] == 'fr' and body['universe_ref'].startswith('codex:universe/')
             return 201, {'session_id': 'session/s1', 'campaign_id': 'campaign/c1', 'join_url': 'https://hub/join/T0K'}
+        if service == 'codex' and method == 'GET' and path.startswith('/api/v1/universes/'):
+            return 200, {}  # univers de démo déjà en place (preprod seed)
+        if service == 'codex' and method == 'POST' and path.endswith('/entities'):
+            return 409, None
         if (method, service, path) == ('POST', 'hub', '/api/v1/join'):
             assert body == {'token': 'T0K'}
             return 200, {}
@@ -101,7 +105,7 @@ class FakeWorld:
             if self.posted == self.refuse_turn:
                 return 404, {'error': {'code': 'not_found'}}
             number = len(self.actions) + 1
-            self.actions[str(number)] = 'failed' if number == self.fail_turn else 'completed'
+            self.actions[str(number)] = getattr(self, 'route_status', 'failed') if number == self.fail_turn else 'completed'
             text = f"Le MJ répond au tour {number}." + (" Il paie pour que le phare reste éteint." if self.leak else '')
             self.events.append({'seq': len(self.events) + 1, 'type': 'agent.narration',
                                 'payload': {'data': {'text': text}}})
@@ -172,7 +176,10 @@ def test_la_presence_est_renouvelee_avant_chaque_action_et_pendant_un_long_tour(
 
 
 def test_une_action_incertaine_pour_la_table_termine_le_tour():
-    assert 'uncertain' in rc.FINAL
+    world = FakeWorld(fail_turn=4)
+    world.route_status = 'uncertain'
+    played = rc.play(members(world), 'universe/demo', 'scenario/phare', sleep=lambda s: None)
+    assert played['turns'][3]['status'] == 'uncertain' and len(played['turns']) == len(rc.ACTIONS)
 
 
 def test_un_tour_en_echec_est_note_et_la_partie_continue():
@@ -242,6 +249,54 @@ def test_preprod_gm_agents_recree_avec_la_cle_puis_remis_sans_elle():
     assert all(KEY not in ' '.join(argv) for argv, _ in runner.calls)  # jamais en argument (visible dans ps)
 
 
+def test_preprod_gm_agents_remis_sans_la_cle_meme_si_sa_recreation_avec_elle_echoue():
+    runner = Runner(fail=rc.OVERRIDE)  # ex. healthcheck en échec : le conteneur porte déjà la clé
+    with pytest.raises(RuntimeError):
+        with rc.claude_gm_agents('rpgplat-preprod', ROOT, rc.gm_env('claude-haiku-5-5', 2.0, 'r1'), KEY, runner):
+            pytest.fail('la partie ne doit pas démarrer')
+    ups = [c for c in runner.calls if 'up' in c[0]]
+    assert len(ups) == 2 and rc.OVERRIDE not in ups[1][0] and 'ANTHROPIC_API_KEY' not in ups[1][1]
+
+
+def test_la_recette_desactive_le_mode_gratuit_seul_de_la_preprod():
+    # Un .env de préprod garde GM_AGENTS_FREE_ONLY=true (.env.example) : gm-agents refuserait le fournisseur anthropic.
+    assert 'GM_AGENTS_FREE_ONLY: "false"' in (ROOT / rc.OVERRIDE).read_text()
+
+
+def preprod_root(tmp_path):
+    (tmp_path / '.env').write_text('PLATFORM_DOMAIN=preprod.jdr.example\nRPG_IMAGE_TAG=preprod\n')
+    (tmp_path / '.local').mkdir()
+    accounts = {name: {'password': 'x', 'created': True} for name in rc.PREPROD_USERS.values()}
+    (tmp_path / '.local/preprod-comptes.json').write_text(json.dumps({'accounts': accounts}))
+    return tmp_path
+
+
+def test_preprod_de_bout_en_bout_resultat_et_historique(tmp_path, monkeypatch, capsys):
+    world, roles = FakeWorld(), {name: role for role, name in rc.PREPROD_USERS.items()}
+    monkeypatch.setattr(rc.preprod, 'Member', lambda platform, name, password: FakeMember(world, roles[name]))
+    root, runner = preprod_root(tmp_path), Runner()
+    code = rc.main(['preprod', '-p', 'rpgplat-preprod', 'haiku', '2'], stdin=io.StringIO(KEY), root=root, environ={},
+                   runner=runner, now=NOW)
+    assert code == 0
+    label = 'recette-claude-haiku-20261202T150000Z'
+    assert (root / f'.local/recettes-claude/{label}.md').exists()
+    costs = [c for c in runner.calls if 'costs' in c[0]]
+    assert costs and costs[0][0][-3:] == ['--run', label, '--json'] and 'ANTHROPIC_API_KEY' not in costs[0][1]
+    history = [json.loads(line) for line in (root / '.local/recettes-claude/historique.jsonl').read_text().splitlines()]
+    assert [(h['label'], h.get('provisional')) for h in history] == [(label, None)]
+    assert KEY not in capsys.readouterr().out
+
+
+def test_une_recette_interrompue_compte_son_plafond_dans_le_total_du_jour(tmp_path, capsys):
+    root = preprod_root(tmp_path)
+    code = rc.main(['preprod', '-p', 'rpgplat-preprod', 'sonnet', '10'], stdin=io.StringIO(KEY), root=root, environ={},
+                   runner=Runner(fail=rc.OVERRIDE), now=NOW)
+    assert code == 1 and 'interrompue' in capsys.readouterr().err
+    assert rc.spent(root / '.local/recettes-claude', NOW) == (10.0, 10.0)  # dépense inconnue : le plafond compte
+    with pytest.raises(rc.Refused, match='jour'):
+        rc.check_launch('sonnet', 10, spent_today=rc.spent(root / '.local/recettes-claude', NOW)[0] + 1)
+
+
 def test_preprod_gm_agents_remis_meme_si_la_partie_echoue():
     runner = Runner()
     with pytest.raises(RuntimeError):
@@ -274,3 +329,13 @@ def test_plafond_refuse_avant_de_lire_la_cle_ou_de_toucher_a_la_preprod(tmp_path
                    environ={}, runner=runner)
     err = capsys.readouterr().err
     assert code == 2 and runner.calls == [] and 'plafond' in err and KEY not in err
+
+
+
+def test_un_refus_avant_la_partie_ne_laisse_aucune_depense(tmp_path, monkeypatch):
+    def absent(*args):
+        raise rc.Refused('venv de rpg-hub introuvable')
+    monkeypatch.setattr(rc, 'run_local', absent)
+    code = rc.main(['local', 'haiku', '2', '--out', str(tmp_path)], stdin=io.StringIO(KEY), root=tmp_path, environ={},
+                   now=NOW)
+    assert code == 2 and rc.spent(tmp_path, NOW) == (0.0, 0.0)

@@ -46,7 +46,7 @@ copie de `scripts/platform.sh` ; voir [deploiement/agents/acces.md](deploiement/
 ```
 
 gm-agents est recréé avec la clé et [`deploy/preprod/recette-claude.yaml`](../deploy/preprod/recette-claude.yaml)
-(fournisseur `anthropic`, modèle, tarifs, plafonds, test `LLM_COST_RUN`), la partie est jouée avec les comptes
+(fournisseur `anthropic`, mode « gratuit seul » levé, modèle, tarifs, plafonds, test `LLM_COST_RUN`), la partie est jouée avec les comptes
 `preprod-hote`, `preprod-joueur1` et `preprod-joueur2` dans l'univers `cote-des-brumes-ia`, puis gm-agents est recréé
 **sans** la clé, même si la recette échoue. Pendant la recette, toute partie au MJ IA de la préprod passe par Claude.
 
@@ -73,7 +73,9 @@ Dossier des résultats : `--out`, sinon `RECETTE_CLAUDE_DIR`, sinon `.local/rece
   mois**, mesures de qualité et transcription vue par un joueur ;
 - `<test>.json` : les mêmes données, avec les commits des dépôts joués ;
 - une ligne dans `historique.jsonl` (date, modèle, plafond, coût, reste du mois, bascules, mesures de qualité) : c'est
-  la courbe de qualité et de coût du MJ IA dans le temps, et la base du contrôle des 20 $ par jour.
+  la courbe de qualité et de coût du MJ IA dans le temps, et la base du contrôle des 20 $ par jour. La ligne est écrite
+  dès le lancement avec le plafond pour coût (`provisional`), puis remplacée par le coût mesuré : une recette
+  interrompue compte donc pour son plafond dans le total du jour.
 
 Mesures de qualité : tours terminés, tours sans narration, durée moyenne et maximale d'un tour, volume narré, phrases
 « MJ seul » des fiches recopiées telles quelles à l'écran d'un joueur, passage de fin de séance de la mémoire. La

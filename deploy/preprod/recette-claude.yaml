@@ -7,6 +7,8 @@ services:
     environment:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?clé Claude API fournie par la recette seulement}
       LLM_PROVIDER: ${RECETTE_LLM_PROVIDER:?}
+      # Le .env de la préprod garde le mode « gratuit seul » (OpenRouter) : il refuserait le fournisseur anthropic.
+      GM_AGENTS_FREE_ONLY: "false"
       MODEL_ROUTER: ${RECETTE_MODEL_ROUTER:?}
       MODEL_ARBITER: ${RECETTE_MODEL_ARBITER:?}
       MODEL_NARRATOR: ${RECETTE_MODEL_NARRATOR:?}

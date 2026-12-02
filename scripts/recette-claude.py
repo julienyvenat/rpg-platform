@@ -115,6 +115,13 @@ def remember(out, entry):
         history.write(json.dumps(entry, ensure_ascii=False) + '\n')
 
 
+def forget(out, label):
+    path = out / 'historique.jsonl'
+    if path.exists():
+        kept = [line for line in path.read_text(encoding='utf-8').splitlines() if json.loads(line)['label'] != label]
+        path.write_text(''.join(line + '\n' for line in kept), encoding='utf-8')
+
+
 def spent(out, now):
     """Dépense des recettes de l'historique : (aujourd'hui UTC, ce mois)."""
     path, today, month = out / 'historique.jsonl', 0.0, 0.0
@@ -276,6 +283,7 @@ def save(out, r):
     out.mkdir(mode=0o700, parents=True, exist_ok=True)
     (out / f"{r['label']}.json").write_text(json.dumps(r, ensure_ascii=False, indent=1), encoding='utf-8')
     (out / f"{r['label']}.md").write_text(render(r), encoding='utf-8')
+    forget(out, r['label'])  # la ligne provisoire du lancement (coût = plafond) cède la place au coût mesuré
     remember(out, {k: r[k] for k in ('date', 'mode', 'model', 'cap', 'label', 'cost', 'month_left', 'fallbacks', 'quality')})
 
 
@@ -302,25 +310,25 @@ def claude_gm_agents(project, root, env, key, runner):
     files = ['-f', 'compose.yaml'] + (['-f', 'compose.override.yaml'] if (root / 'compose.override.yaml').exists() else [])
     up = ['up', '-d', '--no-deps', '--no-build', '--force-recreate', '--wait', 'rpg-gm-agents']
     shell = {'RPG_CONTEXT_ROOT': str(root / '.build'), 'COMPOSE_PROJECT_NAME': project}
-    runner(['docker', 'compose', '-p', project, *files, '-f', OVERRIDE, *up],
-           shell | {'RECETTE_' + k: v for k, v in env.items()} | {'ANTHROPIC_API_KEY': key})
-    try:
+    try:  # même si la recréation avec la clé échoue (santé, image), le conteneur la porte déjà : toujours la retirer
+        runner(['docker', 'compose', '-p', project, *files, '-f', OVERRIDE, *up],
+               shell | {'RECETTE_' + k: v for k, v in env.items()} | {'ANTHROPIC_API_KEY': key})
         yield
     finally:
         runner(['docker', 'compose', '-p', project, *files, *up], shell)
 
 
-def run_preprod(project, domain, model_id, cap, label, key, runner):
+def run_preprod(root, project, domain, model_id, cap, label, key, runner):
     demo = json.loads(preprod.DEMO.read_text(encoding='utf-8'))
-    accounts = preprod.load_secrets(ROOT)['accounts']
+    accounts = preprod.load_secrets(root)['accounts']
     platform = preprod.Platform(domain, preprod.Http())
-    with claude_gm_agents(project, ROOT, gm_env(model_id, cap, label), key, runner):
+    with claude_gm_agents(project, root, gm_env(model_id, cap, label), key, runner):
         team = {role: preprod.Member(platform, name, accounts[name]['password']) for role, name in PREPROD_USERS.items()}
         universe = preprod.seed_universe(team['hote'], preprod.GAMES[preprod.HOTE][0], demo)
         played = play(team, universe, demo['scenario'])
         costs = json.loads(runner(['docker', 'exec', f'{project}-rpg-gm-agents-1', 'rpg-gm-agents', 'costs', '--run',
                                    label, '--json']))
-    return played, costs, commits(ROOT)
+    return played, costs, commits(root)
 
 
 # ------------------------------------------------------------------------------------------------ pile locale
@@ -396,17 +404,21 @@ def main(argv=None, stdin=sys.stdin, root=ROOT, environ=None, runner=run, now=No
         return 2
     label = f"recette-claude-{args.model}-{started:%Y%m%dT%H%M%SZ}"
     print(f'recette {label} : {model_id}, plafond {cap:g} $ ({today:.2f} $ déjà dépensés aujourd’hui)', file=sys.stderr)
+    # Avant toute dépense : une recette interrompue compte pour son plafond dans le total du jour (dépense inconnue).
+    remember(out, {'date': started.isoformat(), 'mode': args.mode, 'model': args.model, 'cap': cap, 'label': label,
+                   'cost': cap, 'provisional': True})
     clock = time.monotonic()
     try:
         if args.mode == 'preprod':
-            played, costs, found = run_preprod(args.project, domain, model_id, cap, label, key, runner)
+            played, costs, found = run_preprod(root, args.project, domain, model_id, cap, label, key, runner)
         else:
             played, costs, found = run_local(model_id, cap, label, key, out)
-    except Refused as refused:
+    except Refused as refused:  # refus avant la partie (pile locale absente) : rien n'a été dépensé
+        forget(out, label)
         print(f'erreur : {refused}', file=sys.stderr)
         return 2
-    except (RuntimeError, KeyError, OSError, subprocess.CalledProcessError) as error:
-        print(f'erreur : recette interrompue : {error}', file=sys.stderr)
+    except Exception as error:  # noqa: BLE001 - réseau, docker, réponse inattendue : code 1, jamais de trace
+        print(f'erreur : recette interrompue ({type(error).__name__}) : {error}', file=sys.stderr)
         return 1
     r = result(mode=args.mode, model=args.model, cap=cap, label=label, started=started, seconds=time.monotonic() - clock,
                played=played, costs=costs, spent_month_before=month, commits=found)
