@@ -237,6 +237,9 @@ services:
       MEDIA_OPENROUTER_SPEECH_MODEL: ${MEDIA_OPENROUTER_SPEECH_MODEL:-}
       MEDIA_OPENROUTER_IMAGE_MODEL: ${MEDIA_OPENROUTER_IMAGE_MODEL:-}
       MEDIA_GEMINI_IMAGE_MODEL: ${MEDIA_GEMINI_IMAGE_MODEL:-}
+      # Serveur GPU GTX 1080 (identité des PNJ), joint par Tailscale ; vide = aucun fournisseur local.
+      MEDIA_LOCAL_GPU_URL: ${MEDIA_LOCAL_GPU_URL:-}
+      MEDIA_LOCAL_GPU_TIMEOUT: ${MEDIA_LOCAL_GPU_TIMEOUT:-600}
     depends_on:
       rpg-hub:
         condition: service_healthy
