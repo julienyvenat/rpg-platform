@@ -186,7 +186,9 @@ Propagation :
   s'il est un UUID valide, sinon remplacé. Chaque appel HTTP sortant fait
   pendant l'action (client `httpx`, y compris le client MCP du SDK) porte
   `X-Request-ID` avec la valeur du contexte, sauf si l'appelant l'a déjà posé.
-  Chaque service installe ce comportement une seule fois au démarrage.
+  Chaque service installe ce comportement une seule fois au démarrage. Un
+  appel vers un fournisseur tiers (IA, import externe) s'en retire avec
+  l'extension httpx `rpg_no_request_id` : l'identifiant reste interne.
 - **WebSocket** : la poignée de main reprend `X-Request-ID` comme en REST.
   Le `request_id` de chaque commande (UUID imposé par le protocole) devient
   l'identifiant du contexte pendant son traitement ; l'accusé, l'erreur et
