@@ -163,6 +163,58 @@ Les exceptions de fournisseur sont filtrées avant toute sortie ; un message
 brut ou une trace qui contient des secrets ne doit pas être journalisé.
 Les logs des serveurs et bibliothèques doivent respecter la même règle.
 
+### Contexte d'une action et propagation (page santé, lot 0, SA-7)
+
+Pour retrouver tout le chemin d'une action d'un service à l'autre, chaque
+service garde le **contexte de l'action en cours** (variables de contexte
+Python) et l'ajoute automatiquement à **chacune** de ses lignes de log, y
+compris les événements de bibliothèque :
+
+| Champ | Contenu | Présent |
+|---|---|---|
+| `request_id` | UUID de l'action | dès qu'une requête, un outil MCP ou une commande WebSocket est en cours |
+| `session_id` | partie (session de jeu) concernée, telle que le service la nomme | quand le service la connaît |
+| `user_id` | `sub` du jeton vérifié (joueur, MJ ou client de service), identifiant opaque | après vérification de l'identité |
+
+`level` reprend le niveau Python (`INFO`, `WARNING`, `ERROR`…) ; le collecteur
+le compare sans tenir compte de la casse. Le `message` reste une phrase fixe
+par événement ; aucun nom, texte saisi, limite ou secret n'y entre.
+
+Propagation :
+
+- **REST et MCP (Streamable HTTP)** : à l'entrée, `X-Request-ID` est repris
+  s'il est un UUID valide, sinon remplacé. Chaque appel HTTP sortant fait
+  pendant l'action (client `httpx`, y compris le client MCP du SDK) porte
+  `X-Request-ID` avec la valeur du contexte, sauf si l'appelant l'a déjà posé.
+  Chaque service installe ce comportement une seule fois au démarrage.
+- **WebSocket** : la poignée de main reprend `X-Request-ID` comme en REST.
+  Le `request_id` de chaque commande (UUID imposé par le protocole) devient
+  l'identifiant du contexte pendant son traitement ; l'accusé, l'erreur et
+  les appels sortants le portent, et le service journalise un événement par
+  commande (type, résultat, durée).
+- **Tâches de fond** : une tâche lancée par une action (tour de l'IA MJ,
+  génération de média) hérite de son contexte, donc de son `request_id`.
+  Une tâche périodique sans action d'origine génère son propre UUID par
+  passage.
+
+### Filtre automatique des secrets
+
+Chaque ligne passe, juste avant l'écriture, par un filtre de motifs qui
+remplace par `[redacted]` : jetons JWT, en-têtes `Bearer`, clés d'API au
+format connu (`sk-…`, `sk-ant-…`, `sk-or-…`, `AIza…`), blocs de clé privée
+PEM, couples `password=`, `secret=`, `token=`, `api_key=` (et `:`),
+identifiants dans une URL (`://utilisateur:motdepasse@`) et paramètres de
+signature d'URL (`sig`, `signature`, `X-Amz-Signature`). Le filtre est un
+filet de sécurité : la liste blanche de champs et les messages fixes restent
+la protection principale. Les contenus privés (limites des joueurs, secrets
+du MJ, notes privées) n'ont aucun champ autorisé et ne sont jamais journalisés.
+
+Tests attendus dans chaque service : une requête qui transporte des valeurs
+sentinelles (jeton, mot de passe, clé, limite de joueur ou secret du MJ selon
+le service) ne laisse aucune sentinelle dans les logs capturés ; un secret
+glissé dans un champ autorisé ressort filtré ; un appel sortant pendant
+une requête porte le même `X-Request-ID` que la requête entrante.
+
 ## Dépôts et workflow
 
 Chaque service est un dépôt Git indépendant sous
