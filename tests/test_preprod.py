@@ -418,7 +418,7 @@ def test_production_refuses_to_start_with_the_claude_test_key(tmp_path, dans_env
         assert not docker_called
 
 
-def test_production_key_check_reads_the_production_env_file(tmp_path):
+def test_claude_test_key_check_reads_the_production_env_file(tmp_path):
     root = copy_platform(tmp_path, PROD_ENV)
     (root / '.env.production').write_text(PROD_ENV + f'ANTHROPIC_API_KEY={CLE_TEST}\n')
     result, docker_called = run_platform(root, 'up', '-d', extra_env={'COMPOSE_ENV_FILES': '.env.production'})
@@ -426,7 +426,7 @@ def test_production_key_check_reads_the_production_env_file(tmp_path):
 
 
 @pytest.mark.parametrize('env', [PROD_ENV, PROD_ENV + 'ANTHROPIC_API_KEY=\n'])
-def test_production_without_the_key_reaches_docker(tmp_path, env):
+def test_production_without_the_claude_test_key_reaches_docker(tmp_path, env):
     root = copy_platform(tmp_path, env)
     result, docker_called = run_platform(root, 'run', '--rm', '--no-deps', 'rpg-hub-init')
     assert result.returncode == 0, result.stderr
@@ -441,7 +441,7 @@ def test_preprod_may_hold_the_claude_test_key(tmp_path):
     assert docker_called
 
 
-def test_compose_marks_gm_agents_preprod_from_the_image_tag():
+def test_compose_marks_gm_agents_preprod_for_the_claude_test_key():
     """gm-agents n'admet la clé en production qu'avec GM_AGENTS_DEPLOYMENT=preprod, dérivé du tag réservé à la préprod."""
     compose = (ROOT / 'compose.yaml').read_text()
     service = compose.split('\n  rpg-gm-agents:\n', 1)[1].split('\n  # ---', 1)[0]

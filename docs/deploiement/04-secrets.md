@@ -71,7 +71,7 @@ le deviennent) : `CODEX_HUB_MEMBERSHIP_TOKEN_FILE`, `CHARACTERS_HUB_TOKEN_FILE`,
 | `OPENROUTER_API_KEY` | `.env` | OpenRouter (compte de Julien) ; utilisée quand `LLM_PROVIDER=openrouter` ; aussi par media |
 | `OPENAI_API_KEY` | `.env` | OpenAI ; quand `LLM_PROVIDER=openai` ; aussi par media |
 | `GEMINI_API_KEY` | `.env` | Google ; quand `LLM_PROVIDER=gemini` |
-| `ANTHROPIC_API_KEY` | `.env` de la **préprod seulement** | Claude API (crédit de Julien, 100 $ par mois, réservé aux tests et à la préprod) ; quand `LLM_PROVIDER=anthropic` |
+| `ANTHROPIC_API_KEY` | **jamais dans un `.env`** : Paperclip `jdr-deploiement/claude-api-preprod`, transmise à chaque recette de préprod sur l'entrée standard ([agents](agents/acces.md#clé-claude-api)) | Claude API (crédit de Julien, 100 $ par mois, réservé aux tests et à la préprod) ; quand `LLM_PROVIDER=anthropic` |
 | `LLM_ALERT_PAPERCLIP_KEY` | `.env` de la **préprod seulement**, avec `LLM_ALERT_PAPERCLIP_URL` et `LLM_ALERT_PAPERCLIP_ISSUE` (facultatives, les trois ensemble) | Paperclip : clé d'API qui pose les alertes de budget Claude API sur la tâche indiquée |
 
 La clé Claude API est présente **uniquement en préprod**, jamais en production (CA-1, CA-2). C'est une clé dédiée à
@@ -84,6 +84,10 @@ JDR 4.0, créée par Julien dans sa console Claude et révocable seule (CA-17) ;
   (`claude_test_key_in_production`, code 2) sauf si `GM_AGENTS_DEPLOYMENT=preprod`. `compose.yaml` pose
   `GM_AGENTS_DEPLOYMENT` d'après `RPG_IMAGE_TAG`, et `platform.sh` réserve `RPG_IMAGE_TAG=preprod` au projet de préprod :
   ne jamais définir `GM_AGENTS_DEPLOYMENT` à la main.
+
+`compose.yaml` ne transmet pas `ANTHROPIC_API_KEY` à gm-agents : une clé posée dans le `.env` de la production est
+arrêtée par `platform.sh` ; gm-agents arrête celle qui l'atteindrait autrement (`run -e`, `compose.override.yaml`).
+Avec `--local`, `GM_AGENTS_DEPLOYMENT=local` : gm-agents refuse aussi la clé.
 
 Pour vérifier le garde-fou sans toucher à la production : `python3 -m pytest -q tests/test_preprod.py -k claude` dans
 rpg-platform, et `tests/test_production_guard.py` dans rpg-gm-agents. Coût du mois et reste du budget : `rpg-gm-agents costs` dans le conteneur (table `llm_cost`, créée
