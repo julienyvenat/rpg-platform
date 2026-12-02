@@ -96,8 +96,8 @@ Clés de fournisseurs d'images et de voix : `OPENROUTER_API_KEY`, `OPENAI_API_KE
 |---|---|---|---|
 | Mots de passe Postgres | `.env` généré, jetable | `.env` de la préprod, générés, distincts de la production | `.env.production` |
 | Secrets de clients machine | `.local/hub-identity/` du dossier de test | `.local/hub-identity/` du dossier de préprod (clients créés dans le hub de préprod) | `.local/hub-identity/` et `secrets-prod/` |
-| Clés d'IA | valeurs factices (`env-init --local`) | clés de test, plafonds bas, clé Claude API de test | clés de production |
-| Identité age privée | jetable | poste de Julien | poste de Julien |
+| Clés d'IA | valeurs factices (`env-init --local`) | clés de test, plafonds bas ; clé Claude API de test **hors** `.env`, fournie à chaque recette par l'agent de recette ([agents](agents/acces.md#clé-claude-api)) | clés de production |
+| Identité age privée | jetable | poste de Julien, plus la paire propre à la préprod, lisible par `root` seulement ([agents](agents/acces.md#compte-de-préprod-sur-le-nas)) | poste de Julien |
 
 ## Rotation
 

@@ -32,6 +32,9 @@ attendu. Si le résultat obtenu diffère, on s'arrête et on le signale : on ne 
 | 9 | [Sauvegardes et restauration](09-sauvegardes-restauration.md) | Sauvegardes chiffrées, restauration, test régulier |
 | 10 | [Exploitation courante](10-exploitation.md) | Surveillance, journaux, mises à jour |
 
+Les trois **agents de déploiement** (préprod, recette, rapport), leurs interdits, leurs accès et la façon de les recréer de
+zéro sont décrits dans [agents/](agents/README.md).
+
 Le runbook technique détaillé de la production actuelle (clients machine du hub, bascule de `compose.override.yaml`, réseau
 Traefik, choix de sécurité) reste dans [`../deployment.md`](../deployment.md) ; les parties ci-dessus y renvoient par section.
 

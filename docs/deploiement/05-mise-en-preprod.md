@@ -19,8 +19,10 @@ projet `rpgplat-preprod`, domaine `preprod.jdr.yvenat.eu`.
    scripts/platform.sh -p rpgplat-preprod env-init preprod.jdr.yvenat.eu
    ```
    Attendu : `.env créé (mode 600, secrets aléatoires, aucun affiché). Domaine : preprod.jdr.yvenat.eu`.
-4. Compléter `.env` **sans afficher son contenu** (éditeur sur le NAS) : `TRAEFIK_CERTRESOLVER`, `BACKUP_AGE_RECIPIENT`
-   (clé publique de Julien), clés d'IA **de test** et `MODEL_*`, `LLM_PRICES`, plafonds bas `MAX_COST_EUR_PER_*`
+4. Compléter `.env` **sans afficher son contenu** (éditeur sur le NAS) : `TRAEFIK_CERTRESOLVER`, `BACKUP_AGE_RECIPIENTS_FILE`
+   (clés publiques de Julien et de la paire age propre à la préprod, voir [agents/acces.md](agents/acces.md#compte-de-préprod-sur-le-nas)),
+   clés d'IA **de test** (jamais la clé Claude API : l'agent de recette la fournit à chaque recette) et `MODEL_*`,
+   `LLM_PRICES`, plafonds bas `MAX_COST_EUR_PER_*`
    ([4. Secrets](04-secrets.md)), et **`RPG_IMAGE_TAG=preprod`** : les images s'appellent `rpgplat-<service>:<RPG_IMAGE_TAG>`
    quel que soit le projet ; sans tag distinct, construire la préprod remplacerait les images de la production.
    Ne jamais y copier une valeur de `.env.production`.
