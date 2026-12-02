@@ -51,9 +51,11 @@ Julien. **Julien seul décide et déclenche la production** (DOC-20).
    « Claude API pour les tests et la préprod » sur la préprod, la seule à détenir la clé. Relever son coût (commande livrée avec le fournisseur Claude API de gm-agents) :
    `docker exec rpgplat-preprod-rpg-gm-agents-1 rpg-gm-agents costs --run <nom de la recette>`. Attendu : recette verte
    et coût inférieur au plafond de la préprod. Sans recette demandée : écrire « non demandée » dans le rapport.
-7. **Retour arrière prêt** : une sauvegarde de préprod a été restaurée avec succès depuis la dernière mise en production
-   ([9. Sauvegardes](09-sauvegardes-restauration.md#test-de-restauration-régulier)), et la commande de retour arrière
-   est écrite dans le rapport avec le dossier de sauvegarde qu'elle utilisera ([8. Retour arrière](08-retour-arriere.md)).
+7. **Retour arrière prêt** : `scripts/platform.sh -p rpgplat-preprod preprod restore-test --identity <identité de la préprod>`
+   a donné `PASS` depuis la dernière mise en production
+   ([9. Sauvegardes](09-sauvegardes-restauration.md#test-de-restauration-régulier)) ; la version proposée a été déployée
+   en préprod par `deploy` ; le rapport donne la commande de mise en production et celle du retour arrière
+   ([8. Retour arrière](08-retour-arriere.md)), dont le dossier de sauvegarde sera affiché par `deploy`.
 8. **Rapport** : remplir [le modèle](modele-rapport-production.md) et le remettre à Julien (document de la tâche
    Paperclip). Aucun mot de passe, clé, jeton ni lien d'invitation dans le rapport : seulement des noms et des résultats.
 

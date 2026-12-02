@@ -136,17 +136,16 @@ La préprod est prête : passer la [checklist](06-checklist-production.md).
 
 ## Mise à jour de la préprod (chaque nouvelle version)
 
-1. `cd $PREPROD` puis, pour chaque dépôt modifié, `git -C <dépôt> fetch && git -C <dépôt> checkout <commit à tester>`
-   (et `git fetch && git checkout <commit>` pour `rpg-platform`). Attendu : `git status --short` vide partout.
-2. Sauvegarde : `scripts/platform.sh -p rpgplat-preprod backup`. Attendu : `backups/rpgplat-preprod-<horodatage>/` avec
-   `SHA256SUMS` et `MANIFEST`.
-3. Suivre l'ordre de [7. Migration en production](07-migration-production.md) **en restant dans `$PREPROD`** : sauter
-   ses deux premières lignes (`cd <dossier de production>` et `export COMPOSE_ENV_FILES=.env.production` ; la préprod lit
-   `.env`), ajouter `-p rpgplat-preprod` à chaque commande `scripts/platform.sh` et remplacer `rpgplat-` par
-   `rpgplat-preprod-` dans les noms de conteneurs.
-4. `scripts/platform.sh -p rpgplat-preprod smoke` puis `scripts/platform.sh -p rpgplat-preprod preprod verify`.
-   Attendu : que des `PASS`.
-5. Passer la [checklist](06-checklist-production.md).
+1. `cd $PREPROD` puis, pour chaque dépôt modifié, `git -C <dépôt> fetch` (et `git fetch` pour `rpg-platform`). Attendu :
+   aucune erreur.
+2. Mise à jour, avec la commande de la production ([7. Migration en production](07-migration-production.md), étape 3) :
+   ```bash
+   scripts/platform.sh -p rpgplat-preprod deploy --yes <dépôt>=<commit à tester>…
+   ```
+   Attendu : `point de retour arrière : backups/rpgplat-preprod-<horodatage>` (sauvegarde faite avant toute mise à jour),
+   une ligne `<dépôt> → <sha court>` par dépôt, puis `mise en production terminée`, code 0.
+3. `scripts/platform.sh -p rpgplat-preprod preprod verify`. Attendu : que des `PASS`.
+4. Passer la [checklist](06-checklist-production.md).
 
 ## Remise à zéro
 

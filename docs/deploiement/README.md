@@ -37,9 +37,18 @@ zéro sont décrits dans [agents/](agents/README.md).
 
 Le [modèle de rapport de mise en production](modele-rapport-production.md) accompagne la checklist (partie 6).
 
+La note de synthèse du Vault (DOC-2), qui renvoie ici sans recopier : [NOTE-VAULT.md](NOTE-VAULT.md) (texte à déposer dans
+le Vault, « My Work/Projects/JDR 4.0/rpg-platform/ »).
+
 Commandes de la préprod (`scripts/platform.sh -p rpgplat-preprod preprod …`, refusées hors d'une préprod) : `seed` crée
 les comptes de test et la partie de démo, `verify` contrôle qu'il n'y a que ces données, `roles` passe les tests de
 sécurité par rôle ([5. Mise en préprod](05-mise-en-preprod.md)).
+
+Mise en production et retour arrière, chacun en une commande lancée par Julien seul : `scripts/platform.sh deploy
+<dépôt>=<commit>…` (sauvegarde automatique juste avant, services mis à jour dans l'ordre, puis `smoke`) et
+`scripts/platform.sh rollback <sauvegarde> --identity <identité age>` (données et code d'avant). En préprod, les mêmes
+commandes avec `-p rpgplat-preprod`, plus `preprod restore-test` pour le test de restauration régulier
+([7](07-migration-production.md), [8](08-retour-arriere.md), [9](09-sauvegardes-restauration.md)).
 
 Le runbook technique détaillé de la production actuelle (clients machine du hub, bascule de `compose.override.yaml`, réseau
 Traefik, choix de sécurité) reste dans [`../deployment.md`](../deployment.md) ; les parties ci-dessus y renvoient par section.
@@ -65,7 +74,8 @@ accents graves dans la partie concernée.
 **Blocage de la mise en production** : `scripts/platform.sh up` et `scripts/platform.sh run` sans `--local` lancent cette
 vérification avant toute action. En cas d'écart, ils s'arrêtent avec le code **3** et le message
 `documentation de déploiement en retard sur le code : mise en production refusée`, sans construire ni démarrer aucun
-conteneur. `backup` et `restore` (retour arrière) ne sont jamais bloqués ; le mode `--local` non plus. Il n'existe pas de
+conteneur. `deploy` fait le même contrôle sur la documentation **de la version visée**, avant sa sauvegarde (code 3).
+`backup`, `restore` et `rollback` (retour arrière) ne sont jamais bloqués ; le mode `--local` non plus. Il n'existe pas de
 contournement : en urgence, on corrige la documentation (ou on revient en arrière par `restore`).
 
-Tests : `python -m pytest -q tests/test_deploiement_doc.py tests/test_preprod.py`.
+Tests : `python -m pytest -q tests/test_deploiement_doc.py tests/test_preprod.py tests/test_mise_en_production.py`.

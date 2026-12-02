@@ -60,21 +60,25 @@ Pour chaque risque : probabilité (faible / moyenne / forte), impact, parade.
 
 ### 7. Mise en production (à lancer par Julien)
 
-Procédure : [7. Migration en production](07-migration-production.md). Dépôts à mettre à jour, dans l'ordre :
-`<liste>`. Durée estimée : `<minutes>`. Coupure visible des joueurs : `<oui / non, durée>`.
-
-### 8. Retour arrière
-
-Si la vérification de santé de la production échoue (procédure : [8. Retour arrière](08-retour-arriere.md)) :
+Procédure : [7. Migration en production](07-migration-production.md). Commande, avec les seuls dépôts qui changent :
 
 ```bash
 cd <dossier de production>
 export COMPOSE_ENV_FILES=.env.production
-# 1. code : pour chaque dépôt mis à jour
-git -C <dépôt> checkout <sha en production avant la mise à jour>
-# 2. données : la sauvegarde faite juste avant la mise en production (nom noté à l'étape 2 de la migration)
-scripts/platform.sh restore backups/rpgplat-<horodatage> --identity <chemin de l'identité age>
-scripts/platform.sh up && scripts/platform.sh smoke
+scripts/platform.sh deploy <dépôt>=<sha> <dépôt>=<sha>…
 ```
 
-Objectif : production revenue à l'état d'avant en moins de 15 minutes.
+Durée estimée : `<minutes>`. Coupure visible des joueurs : `<oui / non, durée>`. Variables ou secrets à ajouter à
+`.env.production` avant : `<noms, ou aucun>`.
+
+### 8. Retour arrière
+
+Si la vérification de santé de la production échoue (procédure : [8. Retour arrière](08-retour-arriere.md)), avec le
+dossier affiché par `deploy` (`point de retour arrière : …`) :
+
+```bash
+scripts/platform.sh rollback backups/rpgplat-<horodatage> --identity <chemin de l'identité age>
+```
+
+Dernier test de restauration en préprod : `<JJ/MM/AAAA>`, `PASS`. Durée du dernier retour arrière répété en préprod :
+`<minutes>`. Objectif : production revenue à l'état d'avant en moins de 15 minutes.

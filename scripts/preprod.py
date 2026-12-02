@@ -4,6 +4,7 @@
     scripts/platform.sh -p rpgplat-preprod preprod seed     # comptes de test, univers et parties « Le Phare des Brumes »
     scripts/platform.sh -p rpgplat-preprod preprod verify   # la préprod ne contient que ces données de test (DOC-15, DOC-16)
     scripts/platform.sh -p rpgplat-preprod preprod roles    # tests de sécurité par rôle de la checklist (DOC-9)
+    scripts/platform.sh -p rpgplat-preprod preprod restore-test --identity <fichier>   # test de restauration (DOC-12)
 
 Refuse de partir (code 2, avant toute action) hors d'un projet `rpgplat-preprod*` dont le domaine commence par
 `preprod.` : ce script n'écrit jamais dans la production. Bibliothèque standard seulement (Python du NAS).
@@ -341,12 +342,50 @@ def roles(root, platform, out=print):
     return report.fails
 
 
+BACKUP_FILES = [f'db/{db}.dump.age' for db in ('hub', 'table', 'codex', 'media', 'characters', 'gm_agents')] + \
+    [f'volumes/{volume}.tar.age' for volume in ('hub_data', 'media_data')]
+
+
+def restore_test(root, platform, project, identity, run, out=print, now=time.strftime):
+    """Test de restauration régulier (DOC-12) : sauvegarde, renommage de la campagne du MJ, restauration, nom d'avant revenu.
+
+    `run(args)` lance `scripts/platform.sh -p <projet> <args…>` et rend son code de sortie."""
+    report, data = Report(out), load_secrets(root)
+    password = data['accounts'][MJ]['password']
+    campaign = '/api/v1/campaigns/' + data['games']['cote-des-brumes']['campaign'].split('/', 1)[1]
+    status, before = Member(platform, MJ, password).api('GET', 'hub', campaign)
+    expect(status, (200,), 'lecture de la campagne du MJ')
+    stamp = now('%Y%m%dT%H%M%S')
+    backup = root / 'backups' / f'{project}-{stamp}'
+    report.check(f'sauvegarde {backup.name}', run(['backup', str(backup)]) == 0)
+    report.check('la sauvegarde contient les bases et les médias',
+                 all((backup / name).is_file() and (backup / name).stat().st_size for name in BACKUP_FILES))
+    if report.fails:
+        return report.fails
+    marker = f'test de restauration {stamp}'
+    status, _ = Member(platform, MJ, password).api('PATCH', 'hub', campaign, {
+        'names': {'fr': marker, 'en': marker}, 'gm_type': before['gm_type'], 'expected_version': before['version']})
+    report.check('campagne du MJ renommée après la sauvegarde', status == 200)
+    report.check('restauration de la sauvegarde',
+                 run(['restore', str(backup), '--yes', '--identity', identity]) == 0 and run(['up']) == 0)
+    status, after = Member(platform, MJ, password).api('GET', 'hub', campaign)
+    report.check(f"campagne du MJ revenue à son nom d'avant (« {before['names'].get('fr')} »)",
+                 status == 200 and after['names'] == before['names'])
+    report.check('santé après restauration (smoke)', run(['smoke']) == 0)
+    out(f"test de restauration du {now('%d/%m/%Y')} : {'FAIL' if report.fails else 'PASS'} (à noter dans le rapport)")
+    return report.fails
+
+
 def main(argv=None, environ=None):
     environ = os.environ if environ is None else environ
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     parser.add_argument('-p', dest='project', default=environ.get('RPG_PROJECT', ''))
-    parser.add_argument('command', choices=['seed', 'verify', 'roles'])
+    parser.add_argument('command', choices=['seed', 'verify', 'roles', 'restore-test'])
+    parser.add_argument('--identity', default=environ.get('RESTORE_AGE_IDENTITY', ''),
+                        help='identité age privée de la préprod (restore-test)')
     args = parser.parse_args(argv)
+    if args.command == 'restore-test' and not args.identity:
+        parser.error('restore-test exige --identity <fichier> (ou RESTORE_AGE_IDENTITY)')
     try:
         domain = target(ROOT, args.project, environ)
     except Refused as refused:
@@ -358,7 +397,10 @@ def main(argv=None, environ=None):
             seed(ROOT, platform, lambda name, password, admin: create_account(
                 hub_command(args.project, admin), name, password))
             return 0
-        if args.command == 'verify':
+        if args.command == 'restore-test':
+            fails = restore_test(ROOT, platform, args.project, args.identity, lambda command: subprocess.run(
+                [str(ROOT / 'scripts/platform.sh'), '-p', args.project, *command]).returncode)
+        elif args.command == 'verify':
             fails = verify(ROOT, platform, lambda role, sql: psql(args.project, role, sql))
         else:
             fails = roles(ROOT, platform)

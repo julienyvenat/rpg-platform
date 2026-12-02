@@ -2,6 +2,7 @@
 # Sauvegarde CHIFFRÉE de la plateforme : pg_dump (format custom) de chaque base + archive tar de chaque volume de données,
 # chiffrés à la volée avec age (clé publique) : AUCUN fichier en clair n'est jamais écrit sur le disque.
 #   scripts/platform.sh [-p projet] backup [dossier-destination]      (défaut : ./backups/<projet>-<horodatage>)
+# MANIFEST : projet, date, image Postgres et version déployée (version_<dépôt>=<commit>, lue par `platform.sh rollback`).
 # Destinataire(s) : BACKUP_AGE_RECIPIENT (age1...) dans l'environnement ou .env, ou BACKUP_AGE_RECIPIENTS_FILE (un par ligne).
 # Sans destinataire valide, le script REFUSE de sauvegarder (hub_data contient les clés privées JWT et la clé de chiffrement des
 # secrets du hub : jamais en clair). La clé privée (identité) ne doit pas se trouver sur le NAS, ni dans le dépôt, ni dans backups/.
@@ -81,6 +82,11 @@ done
 if find "$DEST" -type f ! -name '*.age' | grep -q .; then die "fichier non chiffré détecté dans $DEST"; fi
 
 ( cd "$DEST" && find db volumes -type f | sort | xargs sha256sum > SHA256SUMS )
-{ echo "projet=$PROJECT"; echo "date=$STAMP"; echo "image_postgres=$IMAGE"; echo "chiffrement=age"; } > "$DEST/MANIFEST"
+{ echo "projet=$PROJECT"; echo "date=$STAMP"; echo "image_postgres=$IMAGE"; echo "chiffrement=age"
+  # Version déployée (commit de chaque dépôt, celui que `up` construit) : `platform.sh rollback` y ramène le code.
+  for repo in rpg-platform rpg-rules rpg-media rpg-characters rpg-codex rpg-gm-agents rpg-hub rpg-table; do
+    dir="$ROOT"; [ "$repo" = rpg-platform ] || dir="$ROOT/$repo"
+    if [ -e "$dir/.git" ]; then echo "version_$repo=$(git -C "$dir" rev-parse HEAD)"; fi
+  done; } > "$DEST/MANIFEST"
 chmod 600 "$DEST/SHA256SUMS" "$DEST/MANIFEST"
 echo "Sauvegarde chiffrée : $DEST ($(du -sh "$DEST" | cut -f1)). Seule l'identité age privée (hors NAS) permet de la lire."

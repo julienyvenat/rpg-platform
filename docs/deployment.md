@@ -399,8 +399,9 @@ WantedBy=timers.target
 ```
 
 Activation : `systemctl --user daemon-reload && systemctl --user enable --now rpg-backup.timer`. Équivalent cron :
-`30 3 * * * cd /chemin/vers/rpg-platform && scripts/platform.sh backup`. Copie hors site des `.age` (rclone, restic...) et test
-de restauration périodique : à prévoir, non fait ici.
+`30 3 * * * cd /chemin/vers/rpg-platform && scripts/platform.sh backup`. Copie hors site des `.age` (rclone, restic...) : à prévoir,
+non fait ici. Test de restauration régulier en préprod : `preprod restore-test`
+([deploiement/09](deploiement/09-sauvegardes-restauration.md#test-de-restauration-régulier)).
 
 ## Contrôles automatiques (`smoke`)
 
