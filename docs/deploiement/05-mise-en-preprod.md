@@ -1,52 +1,166 @@
 # 5. Mise en préprod
 
-> **État au 01/12/2026** : la préprod n'existe pas encore. Cette procédure est la cible ; elle sera éprouvée et complétée
-> par le lot 1 du CDC (domaine, bases et médias séparés, données et comptes de test). Toute différence constatée en la
-> suivant est corrigée ici dans la même tâche.
+La préprod est une copie de la production **sur le même NAS**, avec le même `compose.yaml` et le même Traefik, mais son
+propre dossier, son propre projet compose, ses propres bases et médias, son adresse à part et ses comptes de test
+(DOC-14 à DOC-17). Elle ne contient **aucun vrai compte ni univers** : seulement les comptes `preprod-*` et la partie de
+démo « Le Phare des Brumes ».
 
-Variables de la procédure : `PREPROD=<dossier de la préprod sur le NAS>` (distinct du dossier de production),
-projet `rpgplat-preprod`, domaine `preprod.jdr.yvenat.eu`.
+| | Valeur |
+|---|---|
+| Dossier | `PREPROD=<dossier de la préprod sur le NAS>`, distinct du dossier de production (ex. `~/rpg-platform-preprod`) |
+| Projet compose | `rpgplat-preprod` : conteneurs `rpgplat-preprod-*`, volumes `rpgplat-preprod_*`, routes Traefik `rpgplat-preprod-*` |
+| Domaine | `preprod.jdr.yvenat.eu` : `https://hub.preprod.jdr.yvenat.eu`, `https://table.preprod.jdr.yvenat.eu`… |
+| Images | `rpgplat-<service>:preprod` (`RPG_IMAGE_TAG=preprod`) : celles de la production ne sont jamais remplacées |
+| Comptes de test | `preprod-admin`, `preprod-mj`, `preprod-hote`, `preprod-joueur1` à `3` ; mots de passe dans `$PREPROD/.local/preprod-comptes.json` (600) |
+
+**Garde-fous** (`scripts/platform.sh`, code 2 avant toute action) : avec `-p rpgplat-preprod`, `.env` doit contenir
+`RPG_IMAGE_TAG=preprod` et un `PLATFORM_DOMAIN` qui commence par `preprod.`. Sinon la préprod remplacerait les images de
+la production (les noms d'image ne dépendent pas du projet) ou capterait son trafic (Traefik route par domaine).
+`scripts/platform.sh … preprod` refuse tout projet qui n'est pas `rpgplat-preprod*`. Inversement, un `.env` de préprod
+(tag `preprod` ou domaine `preprod.*`) est refusé sans `-p rpgplat-preprod` (code 2) : un `-p` oublié dans `$PREPROD`
+viserait les conteneurs et volumes `rpgplat_*` de la production.
+
+Toutes les commandes se lancent **dans `$PREPROD`**, avec `-p rpgplat-preprod`. Un résultat différent de l'attendu :
+s'arrêter et le signaler, ne pas contourner.
 
 ## Première installation (de zéro)
 
-1. Vérifier les [prérequis](03-prerequis.md), dont le DNS `*.preprod.jdr.yvenat.eu` et le réseau `proxy-rpg`.
-   Attendu : `getent hosts hub.preprod.jdr.yvenat.eu` renvoie l'adresse du NAS.
-2. Cloner `rpg-platform` et les sept services dans `$PREPROD` ([3. Prérequis](03-prerequis.md#code)), aux commits à
-   tester. Attendu : `git status --short` vide partout.
-3. Générer la configuration :
+1. **DNS** (une fois, par Julien chez le registrar) : un enregistrement `*.preprod.jdr.yvenat.eu` vers l'adresse publique
+   du NAS ; le joker de la production ne couvre pas ce second niveau ([3. Prérequis](03-prerequis.md#domaines-et-dns)).
+   Attendu : `getent hosts hub.preprod.jdr.yvenat.eu` et `getent hosts table.preprod.jdr.yvenat.eu` renvoient l'adresse
+   du NAS.
+2. **Traefik** : rien à créer. La préprod utilise le réseau `proxy-rpg` et le resolver ACME de la production ; Traefik
+   demande les certificats de `*.preprod.jdr.yvenat.eu` au premier appel. Attendu :
+   `docker network inspect proxy-rpg --format '{{range .Containers}}{{.Name}} {{end}}'` contient le conteneur Traefik.
+3. **Code** : cloner `rpg-platform` et les sept services dans `$PREPROD`, aux commits à tester :
    ```bash
-   cd $PREPROD
+   git clone git@github.com:julienyvenat/rpg-platform.git $PREPROD && cd $PREPROD
+   for s in rpg-hub rpg-rules rpg-media rpg-characters rpg-codex rpg-gm-agents rpg-table; do
+     git clone git@github.com:julienyvenat/$s.git $s
+   done
+   git status --short; for s in rpg-*/; do git -C $s status --short; done
+   ```
+   Attendu : aucune ligne affichée par les `status`.
+4. **Configuration** :
+   ```bash
    scripts/platform.sh -p rpgplat-preprod env-init preprod.jdr.yvenat.eu
    ```
-   Attendu : `.env créé (mode 600, secrets aléatoires, aucun affiché). Domaine : preprod.jdr.yvenat.eu`.
-4. Compléter `.env` **sans afficher son contenu** (éditeur sur le NAS) : `TRAEFIK_CERTRESOLVER`, `BACKUP_AGE_RECIPIENTS_FILE`
-   (clés publiques de Julien et de la paire age propre à la préprod, voir [agents/acces.md](agents/acces.md#compte-de-préprod-sur-le-nas)),
-   clés d'IA **de test** (jamais la clé Claude API : l'agent de recette la fournit à chaque recette) et `MODEL_*`,
-   `LLM_PRICES`, plafonds bas `MAX_COST_EUR_PER_*`
-   ([4. Secrets](04-secrets.md)), et **`RPG_IMAGE_TAG=preprod`** : les images s'appellent `rpgplat-<service>:<RPG_IMAGE_TAG>`
-   quel que soit le projet ; sans tag distinct, construire la préprod remplacerait les images de la production.
-   Ne jamais y copier une valeur de `.env.production`.
-5. Contrôler la documentation : `python3 scripts/check-deploiement-doc.py`. Attendu : `documentation de déploiement à jour`.
-6. Démarrer :
+   Attendu : `.env créé (mode 600, secrets aléatoires, aucun affiché). Domaine : preprod.jdr.yvenat.eu; RPG_IMAGE_TAG=preprod`.
+   Les mots de passe des bases sont propres à la préprod.
+5. **Compléter `.env`** avec un éditeur, **sans afficher son contenu** et sans jamais y copier une valeur de la
+   production ([4. Secrets](04-secrets.md)) :
+   - `TRAEFIK_CERTRESOLVER` : le même nom de resolver que la production ;
+   - `HUB_TRUSTED_PROXIES` : le sous-réseau de `proxy-rpg` (`docker network inspect proxy-rpg --format '{{(index .IPAM.Config 0).Subnet}}'`) ;
+   - `BACKUP_AGE_RECIPIENTS_FILE` : les clés **publiques** de Julien et de la paire age propre à la préprod
+     ([agents/acces.md](agents/acces.md#compte-de-préprod-sur-le-nas)) ;
+   - IA : `LLM_PROVIDER`, une clé **de test** du fournisseur choisi, `MODEL_*`, `LLM_PRICES` et des plafonds bas
+     (`MAX_COST_EUR_PER_TURN=0.05`, `MAX_COST_EUR_PER_SESSION=0.50`) ;
+   - **jamais la clé Claude API** (`ANTHROPIC_API_KEY`, préprod seulement, DOC-17) : elle n'est écrite dans aucun `.env` ;
+     l'agent de recette la fournit à chaque recette sur l'entrée standard ([agents/acces.md](agents/acces.md#clé-claude-api)) ;
+   - laisser `RPG_IMAGE_TAG=preprod` et `PLATFORM_DOMAIN=preprod.jdr.yvenat.eu`.
+   Attendu : `stat -c %a .env` → `600`.
+6. **Documentation à jour** : `python3 scripts/check-deploiement-doc.py`. Attendu : `documentation de déploiement à jour`.
+7. **Démarrer** :
    ```bash
    scripts/platform.sh -p rpgplat-preprod up
    ```
-   Attendu : construction des images (`contexte rpg-… @ <commit>`), puis tous les services `Healthy`, code 0.
-   Code 3 = documentation en retard : la corriger dans la tâche concernée, ne pas contourner.
-7. Créer l'administrateur : `docker exec -it rpgplat-preprod-rpg-hub-1 rpg-hub bootstrap-admin` (saisie interactive).
-8. Enregistrer les cinq clients machine **dans le hub de préprod** et placer leurs secrets : [`../deployment.md`](../deployment.md),
-   sections 4 et 5, en remplaçant `HUB=rpgplat-rpg-hub-1` par `HUB=rpgplat-preprod-rpg-hub-1` et en travaillant dans `$PREPROD`.
-   Puis `scripts/platform.sh -p rpgplat-preprod up --no-deps rpg-media rpg-characters rpg-codex rpg-table rpg-gm-agents`.
-9. Contrôler : `scripts/platform.sh -p rpgplat-preprod smoke`. Attendu : que des `PASS`, code 0.
-10. Données et comptes de test (partie de démo « Le Phare des Brumes », un MJ, un hôte, des joueurs) : **à écrire au lot 1**.
+   Attendu : `contexte rpg-… @ <commit>` pour chaque dépôt, la construction des images `rpgplat-*:preprod`, puis tous
+   les conteneurs `Healthy`, code 0. Code 2 : un garde-fou de préprod (lire le message). Code 3 : documentation en
+   retard, la corriger dans la tâche concernée.
+8. **Clients du hub** (navigateur et machines), avec `HUB=rpgplat-preprod-rpg-hub-1`. Les clients navigateur :
+   ```bash
+   HUB=rpgplat-preprod-rpg-hub-1; D=preprod.jdr.yvenat.eu
+   for c in characters codex rules table; do docker exec $HUB rpg-hub register-ui-client $c https://$c.$D/auth/callback; done
+   docker exec $HUB rpg-hub register-ui-client table-presence https://table.$D/auth/presence/callback
+   ```
+   Attendu : cinq lignes `UI client registered: <client>`. Puis les cinq clients machine, **créés** avec leur secret
+   (mêmes droits que la production ; référence : `rpg-hub/docs/identity.md`, recette `recette/support/hub.py`) :
+   ```bash
+   reg() { docker exec $HUB rpg-hub register-service-client "$1" --secret-file /tmp/$1.secret --global-membership --all-campaigns --grants "$2"; }
+   reg table '{"rpg-hub":["hub:read","hub:membership","hub:append"],"rpg-codex":["codex:read","codex:write"],"rpg-media":["media:read","media:generate"],"rpg-characters":["characters:read","characters:state"],"rpg-rules":["rules:read"],"rpg-gm-agents":["gm-agents:run"]}'
+   reg gm-agents '{"rpg-hub":["hub:read","hub:membership","hub:append"],"rpg-rules":["rules:read","rules:write"],"rpg-characters":["characters:read","characters:state"],"rpg-codex":["codex:read","codex:write","codex:prepare"],"rpg-media":["media:read","media:generate","media:prepare"],"rpg-table":["table:read","table:state","table:write"]}'
+   reg media '{"rpg-hub":["hub:membership"]}'
+   reg codex '{"rpg-hub":["hub:membership"],"rpg-media":["media:read","media:prepare"]}'
+   reg characters '{"rpg-hub":["hub:membership","hub:read"],"rpg-codex":["codex:read"],"rpg-media":["media:read","media:generate"]}'
+   ```
+   Attendu : cinq lignes `Service client registered: <service> (secret written to /tmp/<service>.secret, mode 600)`.
+9. **Placer les secrets** sans les afficher (ils sont dans le tmpfs du hub, que `docker cp` ne lit pas) :
+   ```bash
+   for s in table codex characters; do
+     (umask 077; docker exec $HUB cat /tmp/$s.secret > .local/hub-identity/$s/hub.secret)
+   done
+   (umask 077; docker exec $HUB cat /tmp/media.secret > .local/hub-identity/media/hub.secret)
+   docker exec $HUB cat /tmp/gm-agents.secret | python3 -c "import pathlib, re, sys; s = sys.stdin.read().strip(); p = pathlib.Path('.env'); p.write_text(re.sub(r'(?m)^GM_AGENTS_HUB_SECRET=.*$', lambda m: 'GM_AGENTS_HUB_SECRET=' + s, p.read_text()))"
+   docker exec $HUB sh -c 'rm /tmp/*.secret'
+   sudo chown -R 10001:10001 .local/hub-identity/table .local/hub-identity/codex .local/hub-identity/characters   # = <SERVICE>_UID
+   sudo sh -c "stat -c '%u %a %n' .local/hub-identity/* .local/hub-identity/*/hub.secret .env"   # joker développé par root
+   ```
+   Attendu : `10001 700` pour les dossiers table, codex et characters et `10001 600` pour leur `hub.secret` (les services
+   vérifient propriétaire et mode du dossier monté et du fichier) ; votre UID avec `700` pour le dossier media et `600`
+   pour son `hub.secret` (`MEDIA_UID`) et pour `.env`.
+10. **Recréer les services** qui lisent ces secrets :
+    ```bash
+    scripts/platform.sh -p rpgplat-preprod up --no-deps rpg-media rpg-characters rpg-codex rpg-table rpg-gm-agents
+    ```
+    Attendu : les cinq conteneurs `Healthy`, code 0.
+11. **Santé** : `scripts/platform.sh -p rpgplat-preprod smoke`. Attendu : que des `PASS`, code 0.
+12. **Données et comptes de test** (DOC-15, DOC-16) :
+    ```bash
+    scripts/platform.sh -p rpgplat-preprod preprod seed
+    ```
+    Attendu, en une à deux minutes :
+    ```
+    compte preprod-admin : créé
+    … (un compte par ligne, jusqu'à preprod-joueur3)
+    univers universe/cote-des-brumes : « La Côte des Brumes », 10 fiches (propriétaire preprod-mj)
+    partie « Le Phare des Brumes » (MJ humain) : campaign/…, hôte preprod-mj, 3 joueurs
+    univers universe/cote-des-brumes-ia : « La Côte des Brumes », 10 fiches (propriétaire preprod-hote)
+    partie « Le Phare des Brumes » (MJ IA) : campaign/…, hôte preprod-hote, 3 joueurs
+    données de test en place ; mots de passe et liens d'invitation : .local/preprod-comptes.json (mode 600, jamais affichés)
+    ```
+    Les comptes sont créés par `rpg-hub bootstrap-admin` / `create-user` dans le conteneur du hub (le script répond à leurs
+    invites dans un terminal) ; les univers, parties et invitations par l'API, comme le ferait un navigateur. Relancer la
+    commande ne recrée rien. Les fiches du scénario sont « MJ seul » ; le MJ et l'hôte les révèlent depuis le Studio.
+13. **Contrôle de la préprod** :
+    ```bash
+    scripts/platform.sh -p rpgplat-preprod preprod verify
+    ```
+    Attendu : que des `PASS`, code 0, dont `comptes du hub = preprod-admin, preprod-mj, … (aucun vrai compte)` et
+    `univers du codex = universe/cote-des-brumes, universe/cote-des-brumes-ia (aucun vrai univers)`.
+14. **Accès humain** : ouvrir `https://hub.preprod.jdr.yvenat.eu`, se connecter avec un compte de test. Les mots de passe
+    se lisent sur le NAS, dans un terminal privé, avec
+    `python3 -c "import json; print(json.load(open('.local/preprod-comptes.json'))['accounts']['preprod-mj']['password'])"` ;
+    ne jamais les coller dans une issue, un chat ou un journal.
+
+La préprod est prête : passer la [checklist](06-checklist-production.md).
 
 ## Mise à jour de la préprod (chaque nouvelle version)
 
-1. `cd $PREPROD` puis, pour chaque dépôt, `git -C <dépôt> fetch && git -C <dépôt> checkout <commit à tester>`.
-   Attendu : `git status --short` vide partout.
+1. `cd $PREPROD` puis, pour chaque dépôt modifié, `git -C <dépôt> fetch && git -C <dépôt> checkout <commit à tester>`
+   (et `git fetch && git checkout <commit>` pour `rpg-platform`). Attendu : `git status --short` vide partout.
 2. Sauvegarde : `scripts/platform.sh -p rpgplat-preprod backup`. Attendu : `backups/rpgplat-preprod-<horodatage>/` avec
    `SHA256SUMS` et `MANIFEST`.
-3. Suivre l'ordre de [7. Migration en production](07-migration-production.md) en ajoutant `-p rpgplat-preprod` à chaque
-   commande `scripts/platform.sh` et en remplaçant `rpgplat-` par `rpgplat-preprod-` dans les noms de conteneurs.
-4. `scripts/platform.sh -p rpgplat-preprod smoke`. Attendu : que des `PASS`.
+3. Suivre l'ordre de [7. Migration en production](07-migration-production.md) **en restant dans `$PREPROD`** : sauter
+   ses deux premières lignes (`cd <dossier de production>` et `export COMPOSE_ENV_FILES=.env.production` ; la préprod lit
+   `.env`), ajouter `-p rpgplat-preprod` à chaque commande `scripts/platform.sh` et remplacer `rpgplat-` par
+   `rpgplat-preprod-` dans les noms de conteneurs.
+4. `scripts/platform.sh -p rpgplat-preprod smoke` puis `scripts/platform.sh -p rpgplat-preprod preprod verify`.
+   Attendu : que des `PASS`.
 5. Passer la [checklist](06-checklist-production.md).
+
+## Remise à zéro
+
+Pour repartir de données de test neuves (après une recette qui a tout mélangé, ou pour rejouer l'installation) :
+
+1. `scripts/platform.sh -p rpgplat-preprod down -v`. Attendu : conteneurs et volumes `rpgplat-preprod_*` supprimés ; la
+   production (`rpgplat-*`) n'est pas touchée (`docker ps --filter name=rpgplat-rpg-hub-1` la montre toujours).
+2. Effacer les secrets des clients du hub effacé, devenus caducs, et rendre les dossiers à l'opérateur pour que l'étape 9
+   puisse les réécrire :
+   ```bash
+   sudo rm -f .local/hub-identity/table/hub.secret .local/hub-identity/codex/hub.secret .local/hub-identity/characters/hub.secret
+   sudo chown -R "$(id -u):$(id -g)" .local/hub-identity/table .local/hub-identity/codex .local/hub-identity/characters
+   rm -f .local/hub-identity/media/hub.secret .local/preprod-comptes.json
+   ls .local/hub-identity/*/
+   ```
+   Attendu : aucun `hub.secret` listé.
+3. Reprendre l'installation à l'étape 7.

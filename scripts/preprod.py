@@ -1,0 +1,372 @@
+#!/usr/bin/env python3
+"""Données et contrôles de la préprod (CDC « Documentation de mise en préprod et en production », lots 1 et 3).
+
+    scripts/platform.sh -p rpgplat-preprod preprod seed     # comptes de test, univers et parties « Le Phare des Brumes »
+    scripts/platform.sh -p rpgplat-preprod preprod verify   # la préprod ne contient que ces données de test (DOC-15, DOC-16)
+    scripts/platform.sh -p rpgplat-preprod preprod roles    # tests de sécurité par rôle de la checklist (DOC-9)
+
+Refuse de partir (code 2, avant toute action) hors d'un projet `rpgplat-preprod*` dont le domaine commence par
+`preprod.` : ce script n'écrit jamais dans la production. Bibliothèque standard seulement (Python du NAS).
+
+Comptes : `preprod-admin` (administrateur), `preprod-mj` (MJ humain), `preprod-hote` (hôte d'une partie au MJ IA) et
+`preprod-joueur1` à `3`. Ils sont créés par `rpg-hub bootstrap-admin` / `create-user` dans le conteneur du hub, au travers
+d'un terminal (ces commandes l'exigent). Les mots de passe sont tirés au hasard et rangés dans `.local/preprod-comptes.json`
+(mode 600, hors git) avec les liens d'invitation des parties ; ils ne sont jamais affichés.
+"""
+import argparse
+import http.cookiejar
+import json
+import os
+import pty
+import re
+import secrets
+import select
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'scripts'))
+from importlib import import_module  # noqa: E402
+
+read_value = import_module('env-value').read_value
+
+EDITION = 'dnd5e-srd-5.2.1'
+DEMO = ROOT / 'recette/phare-des-brumes.json'
+ADMIN = 'preprod-admin'
+MJ, HOTE = 'preprod-mj', 'preprod-hote'
+JOUEURS = ['preprod-joueur1', 'preprod-joueur2', 'preprod-joueur3']
+ACCOUNTS = [ADMIN, MJ, HOTE, *JOUEURS]
+# Une partie par meneur : le MJ mène lui-même, l'hôte lance une partie au MJ IA. Même scénario de démo, univers séparés
+# (seul le créateur d'un univers peut y rattacher une campagne).
+GAMES = {MJ: ('cote-des-brumes', 'human'), HOTE: ('cote-des-brumes-ia', 'ai')}
+SECRETS = '.local/preprod-comptes.json'
+
+
+class Refused(Exception):
+    """Cible qui n'est pas une préprod : rien n'a été fait."""
+
+
+def target(root, project, environ):
+    """Domaine de la préprod, ou Refused si le projet ou le domaine pourraient être ceux de la production."""
+    if not re.fullmatch(r'rpgplat-preprod[a-z0-9-]*', project or ''):
+        raise Refused(f"projet '{project}' : ce script ne vise qu'une préprod (-p rpgplat-preprod)")
+    domain = read_value(root, 'PLATFORM_DOMAIN', environ)
+    if not domain.startswith('preprod.'):
+        raise Refused(f"PLATFORM_DOMAIN '{domain}' : le domaine d'une préprod commence par 'preprod.'")
+    return domain
+
+
+# ------------------------------------------------------------------------------------------------ fichier des comptes
+def load_secrets(root):
+    path = root / SECRETS
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
+def save_secrets(root, data):
+    path = root / SECRETS
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    tmp = path.with_suffix('.tmp')
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, 'w') as out:
+        json.dump(data, out, indent=1, sort_keys=True)
+    os.replace(tmp, path)
+
+
+# ------------------------------------------------------------------------------------------------ comptes (terminal)
+def create_account(command, username, password, timeout=60):
+    """Répond aux invites de `rpg-hub create-user` / `bootstrap-admin` dans un pseudo-terminal. Vrai si le compte est créé.
+
+    `command` : par exemple ['docker', 'exec', '-it', 'rpgplat-preprod-rpg-hub-1', 'rpg-hub', 'create-user']."""
+    answers = [username, password, password]
+    leader, follower = pty.openpty()
+    proc = subprocess.Popen(command, stdin=follower, stdout=follower, stderr=follower, close_fds=True,
+                            start_new_session=True)
+    os.close(follower)
+    output, answered, deadline = b'', 0, time.monotonic() + timeout
+    try:
+        while time.monotonic() < deadline:
+            ready, _, _ = select.select([leader], [], [], 0.2)
+            if ready:
+                try:
+                    chunk = os.read(leader, 4096)
+                except OSError:  # le processus a fermé le terminal
+                    break
+                if not chunk:
+                    break
+                output += chunk
+                # Chaque invite (« Username: », « Password: », « Confirm password: ») reçoit la réponse suivante.
+                if answers and re.search(rb'(Username|Password|password): *$', output[answered:]):
+                    os.write(leader, answers.pop(0).encode() + b'\n')
+                    answered = len(output)
+            elif proc.poll() is not None:
+                break
+    finally:
+        os.close(leader)
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+    return proc.returncode == 0 and b'Created: user/' in output
+
+
+def hub_command(project, admin):
+    return ['docker', 'exec', '-it', f'{project}-rpg-hub-1', 'rpg-hub', 'bootstrap-admin' if admin else 'create-user']
+
+
+# ------------------------------------------------------------------------------------------------ HTTP (urllib)
+class Http:
+    """Transport HTTPS minimal ; remplacé par un faux dans les tests."""
+
+    def __init__(self):
+        self.jars = {}
+
+    def __call__(self, user, method, url, headers, body):
+        jar = self.jars.setdefault(user, http.cookiejar.CookieJar())
+        opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+        data = None if body is None else json.dumps(body).encode()
+        request = urllib.request.Request(url, data=data, method=method,
+                                         headers={'Content-Type': 'application/json', **headers})
+        try:
+            with opener.open(request, timeout=60) as response:
+                status, raw, retry = response.status, response.read(), None
+        except urllib.error.HTTPError as error:
+            status, raw, retry = error.code, error.read(), error.headers.get('Retry-After')
+        try:
+            value = json.loads(raw) if raw else None
+        except ValueError:
+            value = None
+        return status, value, retry
+
+
+class Member:
+    """Session hub d'un compte de test (cookie + CSRF) et jetons par audience, comme e2e/lib.py."""
+
+    def __init__(self, platform, name, password):
+        self.platform, self.name, self.tokens = platform, name, {}
+        for _ in range(6):  # Traefik limite la connexion (10/min, rafale 5)
+            status, body, retry = platform.call(name, 'POST', 'hub', '/api/v1/auth/login',
+                                                {'Origin': platform.origin('hub')},
+                                                {'username': name, 'password': password})
+            if status != 429:
+                break
+            platform.sleep(float(retry or 15) + 1)
+        if status != 200:
+            raise RuntimeError(f'connexion de {name} refusée (HTTP {status})')
+        self.csrf, self.sub = body['csrf_token'], body['user']['id']
+
+    def token(self, audience):
+        if audience not in self.tokens:
+            status, body, _ = self.platform.call(self.name, 'POST', 'hub', '/api/v1/auth/token',
+                                                 {'Origin': self.platform.origin('hub'), 'X-CSRF-Token': self.csrf},
+                                                 {'audience': audience})
+            if status != 200:
+                raise RuntimeError(f'jeton {audience} refusé à {self.name} (HTTP {status})')
+            self.tokens[audience] = body['access_token']
+        return self.tokens[audience]
+
+    def forget(self):
+        """Les jetons portent les univers et campagnes du compte au moment de leur émission."""
+        self.tokens = {}
+
+    def api(self, method, service, path, body=None):
+        headers = {'Authorization': 'Bearer ' + self.token('rpg-' + service)}
+        status, value, _ = self.platform.call(self.name, method, service, path, headers, body)
+        return status, value
+
+
+class Platform:
+    def __init__(self, domain, transport, sleep=time.sleep):
+        self.domain, self.transport, self.sleep = domain, transport, sleep
+
+    def origin(self, service):
+        return f'https://{service}.{self.domain}'
+
+    def call(self, user, method, service, path, headers, body=None):
+        return self.transport(user, method, self.origin(service) + path, headers, body)
+
+
+# ------------------------------------------------------------------------------------------------ seed
+def expect(status, accepted, what):
+    if status not in accepted:
+        raise RuntimeError(f'{what} : HTTP {status}')
+
+
+def seed_universe(member, slug, demo):
+    universe = 'universe/' + slug
+    status, _ = member.api('GET', 'codex', f'/api/v1/universes/{slug}')
+    if status == 404:
+        status, _ = member.api('POST', 'codex', '/api/v1/universes', {
+            'id': universe, 'owner_sub': member.sub, 'edition_id': EDITION,
+            'name': demo['universe']['name'], 'description': demo['universe']['description']})
+        expect(status, (201,), f'création de {universe}')
+        member.forget()  # le nouveau jeton porte l'univers créé
+    else:
+        expect(status, (200,), f'lecture de {universe}')
+    for entity in demo['entities']:
+        status, _ = member.api('POST', 'codex', f'/api/v1/universes/{slug}/entities',
+                               {'universe_id': universe, 'visibility': 'gm', 'data': {}, **entity})
+        expect(status, (201, 409), f"fiche {entity['id']} de {universe}")  # 409 : déjà là (relance)
+    return universe
+
+
+def seed(root, platform, create, out=print):
+    demo = json.loads(DEMO.read_text(encoding='utf-8'))
+    data = load_secrets(root)
+    accounts = data.setdefault('accounts', {})
+    for name in ACCOUNTS:
+        account = accounts.setdefault(name, {'password': secrets.token_urlsafe(24), 'created': False})
+        save_secrets(root, data)  # le mot de passe est gardé avant d'être donné au hub
+        if account['created']:
+            out(f'compte {name} : déjà créé')
+            continue
+        if not create(name, account['password'], name == ADMIN):
+            raise RuntimeError(f'création du compte {name} refusée par le hub (nom déjà pris par un autre mot de passe ?)')
+        account['created'] = True
+        save_secrets(root, data)
+        out(f'compte {name} : créé')
+    members = {name: Member(platform, name, accounts[name]['password']) for name in ACCOUNTS}
+    games = data.setdefault('games', {})
+    for owner, (slug, gm_type) in GAMES.items():
+        member = members[owner]
+        universe = seed_universe(member, slug, demo)
+        out(f"univers {universe} : « {demo['universe']['name']['fr']} », {len(demo['entities'])} fiches (propriétaire {owner})")
+        if slug not in games:
+            status, lobby = member.api('POST', 'hub', '/api/v1/games', {
+                'universe_ref': 'codex:' + universe, 'edition_id': EDITION, 'gm_type': gm_type,
+                'expected_players': len(JOUEURS), 'lang': 'fr',
+                'scenario': {'id': 'codex:' + demo['scenario'], 'name': 'Le Phare des Brumes'}})
+            expect(status, (200, 201), f'partie de {owner}')
+            games[slug] = {'campaign': lobby['campaign_id'], 'session': lobby['session_id'],
+                           'join_url': lobby['join_url'], 'gm_type': gm_type, 'owner': owner, 'joined': []}
+            save_secrets(root, data)
+        game = games[slug]
+        for name in JOUEURS:
+            if name in game['joined']:
+                continue
+            status, _ = members[name].api('POST', 'hub', '/api/v1/join', {'token': game['join_url'].rsplit('/', 1)[1]})
+            expect(status, (200, 201), f'{name} rejoint la partie de {owner}')
+            game['joined'].append(name)
+            save_secrets(root, data)
+        out(f"partie « Le Phare des Brumes » ({'MJ IA' if gm_type == 'ai' else 'MJ humain'}) : {game['campaign']}, "
+            f"hôte {owner}, {len(game['joined'])} joueurs")
+    out(f'données de test en place ; mots de passe et liens d’invitation : {SECRETS} (mode 600, jamais affichés)')
+
+
+# ------------------------------------------------------------------------------------------------ contrôles
+class Report:
+    def __init__(self, out=print):
+        self.out, self.fails = out, 0
+
+    def check(self, label, ok):
+        self.out(('PASS  ' if ok else 'FAIL  ') + label)
+        self.fails += 0 if ok else 1
+
+
+def psql(project, role, sql):
+    """Requête en lecture dans le conteneur PostgreSQL de la préprod ; mot de passe lu dans le conteneur (smoke-test.sh)."""
+    var = role.upper() + '_DB_PASSWORD'
+    command = ['docker', 'exec', f'{project}-rpg-postgres-1', 'bash', '-c',
+               f'PGPASSWORD="${var}" PGCONNECT_TIMEOUT=5 psql -X -h 127.0.0.1 -U {role} -d {role} -tAc \'{sql}\'']
+    result = subprocess.run(command, capture_output=True, text=True, timeout=60)
+    if result.returncode != 0:
+        raise RuntimeError(f'lecture de la base {role} impossible')
+    return sorted(line for line in result.stdout.splitlines() if line)
+
+
+def verify(root, platform, query, out=print):
+    """DOC-15/16 : seuls les comptes et univers de test existent, et les comptes fonctionnent."""
+    report, data = Report(out), load_secrets(root)
+    accounts = data.get('accounts', {})
+    report.check(f'comptes du hub = {", ".join(ACCOUNTS)} (aucun vrai compte)',
+                 query('hub', 'SELECT username FROM "user"') == sorted(ACCOUNTS))
+    expected = sorted('universe/' + slug for slug, _ in GAMES.values())
+    report.check(f'univers du codex = {", ".join(expected)} (aucun vrai univers)',
+                 query('codex', 'SELECT id FROM codex_universe') == expected)
+    members = {}
+    for name in ACCOUNTS:
+        try:
+            members[name] = Member(platform, name, accounts[name]['password'])
+        except (KeyError, RuntimeError):
+            members[name] = None
+        report.check(f'connexion de {name}', members[name] is not None)
+    for slug, game in sorted(data.get('games', {}).items()):
+        for name in [game['owner'], *JOUEURS]:
+            ok = members.get(name) is not None and \
+                members[name].api('GET', 'hub', '/api/v1/campaigns/' + game['campaign'].split('/', 1)[1])[0] == 200
+            report.check(f'{name} voit la campagne de {slug}', ok)
+    if len(data.get('games', {})) != len(GAMES):
+        report.check('parties de démo créées (lancer `preprod seed`)', False)
+    return report.fails
+
+
+def roles(root, platform, out=print):
+    """Tests de sécurité par rôle (checklist avant production, DOC-9) : chaque rôle n'atteint que ce qui lui revient."""
+    report, data = Report(out), load_secrets(root)
+    games = data['games']
+    mj_game, ia_game = games['cote-des-brumes'], games['cote-des-brumes-ia']
+    mj_campaign = '/api/v1/campaigns/' + mj_game['campaign'].split('/', 1)[1]
+    members = {name: Member(platform, name, data['accounts'][name]['password']) for name in ACCOUNTS}
+    joueur, mj, hote, admin = members[JOUEURS[0]], members[MJ], members[HOTE], members[ADMIN]
+    denied = (401, 403, 404)
+
+    ia_session = ia_game['session'].split('/', 1)[1]
+    for service, path in (('hub', mj_campaign), ('codex', '/api/v1/universes/cote-des-brumes'),
+                          ('characters', '/api/v1/characters'), ('table', f'/api/v1/sessions/{ia_session}/state')):
+        status, _, _ = platform.call('anonyme', 'GET', service, path, {})
+        report.check(f'anonyme : GET {service} {path} refusé (401)', status == 401)
+    report.check('MJ : lit sa campagne', mj.api('GET', 'hub', mj_campaign)[0] == 200)
+    report.check('MJ : lit la fiche « MJ seul » du scénario',
+                 mj.api('GET', 'codex', '/api/v1/universes/cote-des-brumes/entities/scenario/phare-des-brumes')[0] == 200)
+    report.check('joueur : lit la campagne qu’il a rejointe', joueur.api('GET', 'hub', mj_campaign)[0] == 200)
+    report.check('joueur : ne lit pas la fiche « MJ seul » du scénario',
+                 joueur.api('GET', 'codex', '/api/v1/universes/cote-des-brumes/entities/scenario/phare-des-brumes')[0]
+                 in denied)
+    report.check('joueur : ne renomme pas la campagne du MJ',
+                 joueur.api('PATCH', 'hub', mj_campaign, {'expected_version': 1, 'names': {'fr': 'x', 'en': 'x'}})[0]
+                 in denied)
+    report.check('joueur : n’invite personne dans la campagne du MJ',
+                 joueur.api('POST', 'hub', mj_campaign + '/invitations')[0] in denied)
+    report.check('joueur : ne démarre pas la partie de l’hôte',
+                 joueur.api('POST', 'hub', f'/api/v1/games/{ia_session}/start')[0] in denied)
+    report.check('hôte : ne lit pas l’univers du MJ',
+                 hote.api('GET', 'codex', '/api/v1/universes/cote-des-brumes')[0] in denied)
+    report.check('hôte : ne lit pas la campagne du MJ', hote.api('GET', 'hub', mj_campaign)[0] in denied)
+    report.check('administrateur sans appartenance : ne lit pas la campagne du MJ',
+                 admin.api('GET', 'hub', mj_campaign)[0] in denied)
+    return report.fails
+
+
+def main(argv=None, environ=None):
+    environ = os.environ if environ is None else environ
+    parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
+    parser.add_argument('-p', dest='project', default=environ.get('RPG_PROJECT', ''))
+    parser.add_argument('command', choices=['seed', 'verify', 'roles'])
+    args = parser.parse_args(argv)
+    try:
+        domain = target(ROOT, args.project, environ)
+    except Refused as refused:
+        print('erreur : ' + str(refused), file=sys.stderr)
+        return 2
+    platform = Platform(domain, Http())
+    try:
+        if args.command == 'seed':
+            seed(ROOT, platform, lambda name, password, admin: create_account(
+                hub_command(args.project, admin), name, password))
+            return 0
+        if args.command == 'verify':
+            fails = verify(ROOT, platform, lambda role, sql: psql(args.project, role, sql))
+        else:
+            fails = roles(ROOT, platform)
+    except (RuntimeError, KeyError, OSError) as error:
+        print(f'erreur : {error}', file=sys.stderr)
+        return 1
+    return 1 if fails else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

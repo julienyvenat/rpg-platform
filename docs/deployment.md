@@ -205,7 +205,7 @@ docker exec $HUB rpg-hub register-service-client media --global-membership --all
 
 # codex, characters : CRÉATION (secret écrit dans le tmpfs du conteneur hub)
 docker exec $HUB rpg-hub register-service-client codex --secret-file /tmp/codex.secret --global-membership --all-campaigns \
-  --grants '{"rpg-hub":["hub:membership"]}'
+  --grants '{"rpg-hub":["hub:membership"],"rpg-media":["media:read","media:generate"]}'
 docker exec $HUB rpg-hub register-service-client characters --secret-file /tmp/characters.secret --global-membership --all-campaigns \
   --grants '{"rpg-hub":["hub:membership","hub:read"],"rpg-codex":["codex:read"],"rpg-media":["media:read","media:generate"]}'
 ```
@@ -217,7 +217,7 @@ Grants par service (exacts) :
 | table | `rpg-hub`: hub:read, hub:membership, hub:append ; `rpg-media`: media:read ; `rpg-characters`: characters:read ; `rpg-codex`: codex:read ; `rpg-rules`: rules:read ; `rpg-gm-agents`: gm-agents:run |
 | gm-agents | `rpg-hub`: hub:read, hub:membership, hub:append (mémoire de campagne) ; `rpg-rules`: rules:read, rules:write ; `rpg-characters`: characters:read, characters:state ; `rpg-codex`: codex:read, codex:write, codex:prepare ; `rpg-media`: media:read, media:generate, media:prepare ; `rpg-table`: table:read, table:state, table:write |
 | media | `rpg-hub`: hub:membership |
-| codex | `rpg-hub`: hub:membership |
+| codex | `rpg-hub`: hub:membership ; `rpg-media`: media:read, media:generate (cartes du créateur d'univers) |
 | characters | `rpg-hub`: hub:membership, hub:read ; `rpg-codex`: codex:read ; `rpg-media`: media:read, media:generate |
 
 Pour characters, la liste vient du rapport de `rpg-characters` (commit `445a14b`) et `rpg-hub/docs/identity.md` est aligné dessus :
