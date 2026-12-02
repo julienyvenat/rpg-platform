@@ -161,9 +161,18 @@ services:
     image: rpgplat-rules:${RPG_IMAGE_TAG:-local}
     <<: *hardening
     tmpfs: *tmp
+    # File de traduction et sessions SSO (translations.sqlite, sso.sqlite) : la racine est en lecture seule.
+    volumes:
+      - rules_data:/var/lib/rpg-rules
     environment:
       RULES_ALLOWED_HOSTS: rules.${PLATFORM_DOMAIN},rules.${PLATFORM_DOMAIN}:*
       RULES_ALLOWED_ORIGINS: https://rules.${PLATFORM_DOMAIN},https://rules.${PLATFORM_DOMAIN}:*
+      # Les défauts de rpg-rules visent le hub de production : toujours celui de la pile (préprod comprise).
+      RULES_ISSUER: https://hub.${PLATFORM_DOMAIN}
+      RULES_JWKS_URL: https://hub.${PLATFORM_DOMAIN}/.well-known/jwks.json
+      RULES_UI_ORIGIN: https://rules.${PLATFORM_DOMAIN}
+      # Gardiens des règles (sub hub `user/<uuid>`, séparés par des virgules) : vide = personne ne valide de traduction.
+      RULES_GUARDIANS: ${RULES_GUARDIANS:-}
     depends_on:
       rpg-hub:
         condition: service_healthy
@@ -572,6 +581,7 @@ services:
 volumes:
   postgres_data:
   hub_data:
+  rules_data:
   media_data:
   characters_data:
   codex_data:

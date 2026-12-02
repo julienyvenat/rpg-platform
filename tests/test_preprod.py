@@ -519,3 +519,19 @@ def test_compose_marks_gm_agents_preprod_for_the_claude_test_key():
     compose = (ROOT / 'compose.yaml').read_text()
     service = compose.split('\n  rpg-gm-agents:\n', 1)[1].split('\n  # ---', 1)[0]
     assert 'GM_AGENTS_DEPLOYMENT: ${RPG_IMAGE_TAG:-local}' in service
+
+
+def test_prepare_does_not_report_a_secret_missing_from_a_directory_the_operator_cannot_read(tmp_path):
+    """Étape 9 : le dossier appartient à <SERVICE>_UID en 700, l'opérateur ne voit plus hub.secret ; ne pas le dire absent."""
+    root = copy_platform(tmp_path, f'PLATFORM_DOMAIN=preprod.jdr.yvenat.eu\nRPG_IMAGE_TAG=preprod\nMEDIA_UID={os.getuid()}\n')
+    hidden, empty = root / '.local/hub-identity/table', root / '.local/hub-identity/codex'
+    for directory in (hidden, empty):
+        directory.mkdir(parents=True, mode=0o700)
+    (hidden / 'hub.secret').write_text('x')
+    hidden.chmod(0o600)  # non traversable, comme un dossier d'un autre UID en 700
+    try:
+        result, _ = run_platform(root, '-p', 'rpgplat-preprod', 'prepare')
+    finally:
+        hidden.chmod(0o700)
+    assert 'table/hub.secret absent' not in result.stderr
+    assert 'codex/hub.secret absent' in result.stderr

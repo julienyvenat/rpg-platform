@@ -65,7 +65,8 @@ s'arrêter et le signaler, ne pas contourner.
    scripts/platform.sh -p rpgplat-preprod up
    ```
    Attendu : `contexte rpg-… @ <commit>` pour chaque dépôt, la construction des images `rpgplat-*:preprod`, puis tous
-   les conteneurs `Healthy`, code 0. Code 2 : un garde-fou de préprod (lire le message). Code 3 : documentation en
+   les conteneurs `Healthy`, code 0. À cette étape, les lignes `attention : … appartient à l'UID …` et
+   `note : … hub.secret absent` pour table, codex et characters sont normales : les étapes 8 et 9 les corrigent. Code 2 : un garde-fou de préprod (lire le message). Code 3 : documentation en
    retard, la corriger dans la tâche concernée.
 8. **Clients du hub** (navigateur et machines), avec `HUB=rpgplat-preprod-rpg-hub-1`. Les clients navigateur :
    ```bash

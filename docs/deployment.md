@@ -14,7 +14,7 @@ aucun compose ni `.env` des services.
 | `rpg-postgres` (pgvector/pgvector:pg16) | une base ET un rôle par service (`hub`, `table`, `codex`, `media`, `characters`, `gm_agents`), scram-sha-256, `REVOKE CONNECT FROM PUBLIC` : aucun rôle ne peut ouvrir la base d'un autre. Réseau `db` uniquement (`internal: true`), aucun port publié. |
 | réseau `db` | interne, Postgres + services qui l'utilisent. Aucune route vers l'extérieur. |
 | réseau `proxy` | réseau **dédié** Traefik<->services (nom `proxy-rpg`, variable `TRAEFIK_NETWORK`). Les 7 services y sont, Postgres jamais. **Pas** `net-multimedia` (voir « Réseau Traefik »). |
-| volumes | `postgres_data`, `hub_data` (clés privées JWT), `media_data` (assets), `characters_data`, `codex_data`, `gm_agents_data`, `table_data` |
+| volumes | `postgres_data`, `hub_data` (clés privées JWT), `rules_data` (file de traduction, sessions SSO), `media_data` (assets), `characters_data`, `codex_data`, `gm_agents_data`, `table_data` |
 
 Routage par sous-domaine (labels Traefik, HTTP redirigé vers HTTPS) : `hub`, `rules`, `media`, `characters`, `codex`,
 `gm-agents`, `table` + `.${PLATFORM_DOMAIN}` (prod : `jdr.yvenat.eu`).
