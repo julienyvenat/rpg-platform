@@ -27,13 +27,17 @@ Prérequis :
       Sinon : code 1 et rien n'est fait.
    2. **Données** (`restore`) : sommes de contrôle, déchiffrement et validation de toutes les archives **avant** d'arrêter
       quoi que ce soit, puis arrêt des services applicatifs (Postgres reste démarré) et remplacement des six bases et des
-      volumes. Si la restauration échoue, la commande s'arrête avant de toucher au code.
+      volumes. Si la restauration échoue (code 1), la commande s'arrête avant de toucher au code ; si l'échec survient après
+      l'arrêt des services, ils restent arrêtés et des bases peuvent être à moitié remplacées : corriger la cause (message
+      affiché) et relancer la même commande `rollback`.
    3. **Code** : chaque service puis `rpg-platform` reviennent au commit noté. Attendu : une ligne `<dépôt> → <sha court>`
       par dépôt.
    4. **Redémarrage** par les scripts de la version restaurée (`up`) : images reconstruites depuis ces commits (le cache
       Docker les a gardées), tous les services `Healthy`.
    5. **Vérification de santé** (`smoke`). Attendu : que des `PASS`, puis
-      `retour arrière terminé en <N> min <N> s : données et code de rpgplat-<horodatage>`, code 0.
+      `retour arrière terminé en <N> min <N> s : données et code de rpgplat-<horodatage>`, code 0. Un `FAIL` : code 1, la
+      production est déjà revenue aux données et au code d'avant ; lire les lignes `FAIL` et les journaux
+      ([10. Exploitation](10-exploitation.md#journaux)).
 2. Effacer la copie de l'identité age : `rm <chemin de l'identité age>`.
 3. Noter dans le rapport l'heure de début, la durée affichée, la cause, et ouvrir une tâche de correction.
 

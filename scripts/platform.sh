@@ -240,12 +240,14 @@ confirm() {  # confirm <action> : retaper le nom du projet, sauf --yes
 
 declare -A TARGET=()
 cmd_deploy() {  # deploy [--yes] [--apres-sauvegarde <dossier>] <dépôt>=<commit>…
-  local after="" args=() t repo sha dest
+  local after="" args=() t repo sha
   YES=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --yes) YES=1; shift ;;
-      --apres-sauvegarde) after="${2:?}"; shift 2 ;;
+      --apres-sauvegarde)  # suite interne après la sauvegarde, posée seulement par l'exec ci-dessous
+        [ "${RPG_DEPLOY_SUITE:-}" = 1 ] || die "--apres-sauvegarde est interne à deploy"
+        after="${2:?}"; shift 2 ;;
       *) args+=("$1"); shift ;;
     esac
   done
@@ -270,26 +272,33 @@ cmd_deploy() {  # deploy [--yes] [--apres-sauvegarde <dossier>] <dépôt>=<commi
     fi
     python3 "$CHECK/scripts/check-deploiement-doc.py" "$CHECK" >&2 || {
       echo "erreur : documentation de déploiement en retard sur le code : mise en production refusée (docs/deploiement/README.md)" >&2; exit 3; }
+    if [ "$CHECK" != "$ROOT" ]; then
+      # La suite tourne avec les scripts de la version visée : ils doivent savoir la reprendre.
+      grep -q -- '--apres-sauvegarde' "$CHECK/scripts/platform.sh" \
+        || die "la version visée de rpg-platform ne connaît pas 'deploy' : mise à jour manuelle (docs/deploiement/07-migration-production.md)"
+      rm -rf "$CHECK"; trap - EXIT
+    fi
     confirm "Mise en production"
     # DOC-21 : sauvegarde juste avant, avec la version en place (MANIFEST). Services applicatifs arrêtés pour des copies
     # cohérentes de leurs volumes SQLite (Postgres reste démarré pour pg_dump) ; relancés si la sauvegarde échoue.
-    dest="$ROOT/backups/$PROJECT-$(date +%Y%m%dT%H%M%S)"
+    BACKUP_DEST="$ROOT/backups/$PROJECT-$(date +%Y%m%dT%H%M%S)"
     compose stop $APPS
-    RPG_PROJECT="$PROJECT" "$ROOT/scripts/backup.sh" "$dest" || {
+    RPG_PROJECT="$PROJECT" "$ROOT/scripts/backup.sh" "$BACKUP_DEST" || {
       compose start $APPS || true
       die "sauvegarde en échec : mise en production annulée, rien n'a été mis à jour (services relancés)"; }
-    echo "point de retour arrière : $dest"
+    echo "point de retour arrière : $BACKUP_DEST"
     if [ -n "${TARGET[rpg-platform]:-}" ] && [ "${TARGET[rpg-platform]}" != "$(git -C "$ROOT" rev-parse HEAD)" ]; then
-      trap - EXIT; rm -rf "$CHECK"
       git -C "$ROOT" checkout -q --detach "${TARGET[rpg-platform]}"
       echo "rpg-platform → $(git -C "$ROOT" rev-parse --short HEAD) ; la suite utilise ses scripts"
-      exec "$ROOT/scripts/platform.sh" "${again[@]}" deploy --apres-sauvegarde "$dest" "${args[@]}"
+      RPG_DEPLOY_SUITE=1 exec "$ROOT/scripts/platform.sh" "${again[@]}" deploy --apres-sauvegarde "$BACKUP_DEST" "${args[@]}"
     fi
   else
-    dest="$after"
+    [ -f "$after/MANIFEST" ] || die "sauvegarde introuvable : $after"
+    BACKUP_DEST="$after"
   fi
 
-  trap 'rc=$?; [ $rc -eq 0 ] || echo "échec de la mise en production (code $rc). Retour arrière (Julien) : $SHOWN rollback $dest --identity <identité age>" >&2' EXIT
+  # Variable globale : le trap EXIT s'exécute hors de la fonction (set -e).
+  trap 'rc=$?; [ $rc -eq 0 ] || echo "échec de la mise en production (code $rc). Retour arrière (Julien) : $SHOWN rollback $BACKUP_DEST --identity <identité age>" >&2; exit $rc' EXIT
   for repo in $SERVICES_REPOS; do
     [ -n "${TARGET[$repo]:-}" ] || continue
     git -C "$ROOT/$repo" checkout -q --detach "${TARGET[$repo]}"
@@ -298,6 +307,7 @@ cmd_deploy() {  # deploy [--yes] [--apres-sauvegarde <dossier>] <dépôt>=<commi
   local waitopts=(-d --wait --wait-timeout "${WAIT_TIMEOUT:-300}")
   cmd_prepare
   compose build
+  if [ "$LOCAL" = 1 ]; then local_certifi_paths; fi
   compose run --rm --no-deps rpg-hub-init         # hub d'abord : migrations Alembic, émetteur du JWKS
   compose up "${waitopts[@]}" --no-deps rpg-hub
   compose run --rm --no-deps rpg-codex-migrate    # migrations explicites du codex
@@ -309,11 +319,11 @@ cmd_deploy() {  # deploy [--yes] [--apres-sauvegarde <dossier>] <dépôt>=<commi
   if ! RPG_PROJECT="$PROJECT" RPG_LOCAL="$LOCAL" "$ROOT/scripts/smoke-test.sh"; then
     trap - EXIT
     echo "erreur : vérification de santé en échec après la mise en production. Retour arrière (Julien) :" >&2
-    echo "  $SHOWN rollback $dest --identity <identité age>" >&2
+    echo "  $SHOWN rollback $BACKUP_DEST --identity <identité age>" >&2
     exit 4
   fi
   trap - EXIT
-  echo "mise en production terminée ; en cas de problème : $SHOWN rollback $dest --identity <identité age>"
+  echo "mise en production terminée ; en cas de problème : $SHOWN rollback $BACKUP_DEST --identity <identité age>"
 }
 
 cmd_rollback() {  # rollback <sauvegarde> [--identity <fichier>] [--yes]
@@ -347,7 +357,8 @@ cmd_rollback() {  # rollback <sauvegarde> [--identity <fichier>] [--yes]
   confirm "Retour arrière (données et code remplacés par $(basename "$src"))"
   start="$(date +%s)"
   # 1. Données : restore.sh vérifie et déchiffre tout avant d'arrêter les services ; ils restent arrêtés.
-  RPG_PROJECT="$PROJECT" "$ROOT/scripts/restore.sh" "$src" --yes "${ident[@]}" || die "restauration en échec : code non modifié"
+  RPG_PROJECT="$PROJECT" "$ROOT/scripts/restore.sh" "$src" --yes "${ident[@]}" \
+    || die "restauration en échec : code non modifié ; services applicatifs peut-être arrêtés et bases partiellement remplacées : corriger la cause puis relancer la même commande rollback"
   # 2. Code : services d'abord, rpg-platform en dernier (ses scripts relancent ensuite l'ancienne version).
   for repo in $SERVICES_REPOS rpg-platform; do
     [ -n "${VERSION[$repo]:-}" ] || continue
@@ -356,7 +367,8 @@ cmd_rollback() {  # rollback <sauvegarde> [--identity <fichier>] [--yes]
   done
   # 3. Redémarrage par les scripts de la version restaurée, puis contrôle de santé.
   "$ROOT/scripts/platform.sh" "${again[@]}" up
-  "$ROOT/scripts/platform.sh" "${again[@]}" smoke || die "vérification de santé en échec après le retour arrière"
+  "$ROOT/scripts/platform.sh" "${again[@]}" smoke \
+    || die "vérification de santé en échec après le retour arrière : données et code sont ceux de $(basename "$src") ; voir les FAIL ci-dessus"
   echo "retour arrière terminé en $(( ($(date +%s) - start) / 60 )) min $(( ($(date +%s) - start) % 60 )) s : données et code de $(basename "$src")"
 }
 

@@ -57,6 +57,11 @@ la taille des médias) plus la construction des images qui changent. Choisir un 
 Nouvelle variable ou nouveau secret dans la version : les ajouter à `.env.production` (ou au dossier de secrets) **avant**
 l'étape 3, d'après la partie « Changements » du rapport et [4. Secrets](04-secrets.md).
 
+**Première utilisation** : tant que la production tourne sur un `rpg-platform` d'avant `deploy`, faire une fois, sans
+recréer aucun service : `scripts/platform.sh backup`, puis `git checkout <commit de rpg-platform du rapport>` dans le
+dossier de production, puis `scripts/platform.sh deploy` pour les autres dépôts. `deploy` refuse aussi une version visée de
+`rpg-platform` qui ne le connaît pas (code 1, avant la sauvegarde).
+
 La même commande sert en préprod, depuis `$PREPROD` : `scripts/platform.sh -p rpgplat-preprod deploy --yes <dépôt>=<sha>…`
 ([5. Mise en préprod](05-mise-en-preprod.md#mise-à-jour-de-la-préprod-chaque-nouvelle-version)).
 

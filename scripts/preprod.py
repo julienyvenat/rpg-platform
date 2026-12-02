@@ -366,8 +366,8 @@ def restore_test(root, platform, project, identity, run, out=print, now=time.str
     status, _ = Member(platform, MJ, password).api('PATCH', 'hub', campaign, {
         'names': {'fr': marker, 'en': marker}, 'gm_type': before['gm_type'], 'expected_version': before['version']})
     report.check('campagne du MJ renommée après la sauvegarde', status == 200)
-    report.check('restauration de la sauvegarde',
-                 run(['restore', str(backup), '--yes', '--identity', identity]) == 0 and run(['up']) == 0)
+    restored = run(['restore', str(backup), '--yes', '--identity', identity]) == 0
+    report.check('restauration de la sauvegarde', run(['up']) == 0 and restored)  # up dans tous les cas : préprod relancée
     status, after = Member(platform, MJ, password).api('GET', 'hub', campaign)
     report.check(f"campagne du MJ revenue à son nom d'avant (« {before['names'].get('fr')} »)",
                  status == 200 and after['names'] == before['names'])

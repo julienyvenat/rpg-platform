@@ -321,6 +321,16 @@ def test_restore_test_fails_when_the_restore_does_not_bring_the_data_back(tmp_pa
     assert lines[-1].endswith(': FAIL (à noter dans le rapport)')
 
 
+def test_restore_test_restarts_the_preprod_even_when_the_restore_fails(tmp_path):
+    stack = seeded(tmp_path)
+    commands = FakePlatformCommands(stack)
+    commands_with_failure = lambda args: 1 if args[0] == 'restore' else commands(args)
+    lines = []
+    assert preprod.restore_test(tmp_path, preprod.Platform(DOMAIN, stack), 'rpgplat-preprod', 'id',
+                                commands_with_failure, out=lines.append) > 0
+    assert 'up' in commands.calls and 'FAIL  restauration de la sauvegarde' in lines
+
+
 def test_restore_test_stops_before_changing_anything_when_media_are_missing_from_the_backup(tmp_path):
     stack = seeded(tmp_path)
     commands, lines = FakePlatformCommands(stack, files=preprod.BACKUP_FILES[:-1]), []

@@ -133,6 +133,35 @@ def test_failed_health_check_stops_and_gives_the_rollback_command(platform):
     assert f'scripts/platform.sh rollback {backup_folder(calls)} --identity' in result.stderr
 
 
+def test_any_failure_after_the_backup_keeps_its_code_and_gives_the_rollback_command(platform):
+    root, versions = platform
+    log = root.parent / 'appels.log'
+    failing = f'() {{ echo "docker $*" >> {log}; case "$*" in *" build"*) return 17 ;; esac; return 0; }}'
+    result, calls = run(root, 'deploy', '--yes', f'rpg-platform={versions["rpg-platform"][1]}',
+                        f'rpg-hub={versions["rpg-hub"][1]}', env={'BASH_FUNC_docker%%': failing})
+    assert result.returncode == 17
+    assert f'scripts/platform.sh rollback {backup_folder(calls)} --identity' in result.stderr
+    assert 'unbound variable' not in result.stderr
+
+
+def test_the_internal_resume_option_cannot_skip_the_backup(platform):
+    root, versions = platform
+    result, calls = run(root, 'deploy', '--apres-sauvegarde', str(root), f'rpg-hub={versions["rpg-hub"][1]}')
+    assert result.returncode == 1 and 'interne à deploy' in result.stderr
+    assert calls == [] and heads(root)['rpg-hub'] == versions['rpg-hub'][0]
+
+
+def test_deploy_refuses_a_platform_version_that_cannot_resume_after_the_backup(platform):
+    root, versions = platform
+    script = root / 'scripts/platform.sh'
+    script.write_text(script.read_text().replace('--apres-sauvegarde', '--autre-option'))
+    old = commit(root, 'rpg-platform sans deploy')
+    git(root, 'checkout', '-q', versions['rpg-platform'][0])
+    result, calls = run(root, 'deploy', '--yes', f'rpg-platform={old}')
+    assert result.returncode == 1 and "ne connaît pas 'deploy'" in result.stderr
+    assert calls == []
+
+
 def test_failed_backup_restarts_the_services_and_updates_nothing(platform):
     root, versions = platform
     before = heads(root)
@@ -258,7 +287,6 @@ def test_rollback_is_never_blocked_by_the_documentation_check(platform):
     with (root / '.env.example').open('a') as env:
         env.write('HUB_SMTP_PASSWORD=\n')
     commit(root, 'documentation en retard')
-    git(root, 'checkout', '-q', 'HEAD')
     result, _ = run(root, 'rollback', str(backup), '--yes')
     assert result.returncode == 0, result.stderr
 
