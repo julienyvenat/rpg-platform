@@ -74,9 +74,19 @@ le deviennent) : `CODEX_HUB_MEMBERSHIP_TOKEN_FILE`, `CHARACTERS_HUB_TOKEN_FILE`,
 | `ANTHROPIC_API_KEY` | `.env` de la **préprod seulement** | Claude API (crédit de Julien, 100 $ par mois, réservé aux tests et à la préprod) ; quand `LLM_PROVIDER=anthropic` |
 | `LLM_ALERT_PAPERCLIP_KEY` | `.env` de la **préprod seulement**, avec `LLM_ALERT_PAPERCLIP_URL` et `LLM_ALERT_PAPERCLIP_ISSUE` (facultatives, les trois ensemble) | Paperclip : clé d'API qui pose les alertes de budget Claude API sur la tâche indiquée |
 
-La clé Claude API est présente **uniquement en préprod**, jamais en production (CA-1, CA-2). La production refusera de
-démarrer si elle la trouve (DOC-17) : ce garde-fou arrive avec le lot 4 du CDC « Claude API pour les tests et la préprod »
-et sera décrit ici. Coût du mois et reste du budget : `rpg-gm-agents costs` dans le conteneur (table `llm_cost`, créée
+La clé Claude API est présente **uniquement en préprod**, jamais en production (CA-1, CA-2). C'est une clé dédiée à
+JDR 4.0, créée par Julien dans sa console Claude et révocable seule (CA-17) ; elle est rangée dans Paperclip
+(`jdr-deploiement/claude-api-preprod`, [agents](agents/acces.md#clé-claude-api)), jamais dans un dépôt, le Vault ou un `.env`.
+**La production refuse de démarrer si elle la trouve** (CA-16, DOC-17), à deux niveaux, valeur jamais affichée :
+- `scripts/platform.sh up` / `run` hors projet `rpgplat-preprod*` (et sans `--local`) : code 2 si `ANTHROPIC_API_KEY`
+  est non vide dans le shell ou le fichier d'environnement (`.env`, ou `COMPOSE_ENV_FILES=.env.production`) ;
+- gm-agents lui-même : avec `GM_AGENTS_ENV=production`, `ANTHROPIC_API_KEY` présente fait échouer le démarrage
+  (`claude_test_key_in_production`, code 2) sauf si `GM_AGENTS_DEPLOYMENT=preprod`. `compose.yaml` pose
+  `GM_AGENTS_DEPLOYMENT` d'après `RPG_IMAGE_TAG`, et `platform.sh` réserve `RPG_IMAGE_TAG=preprod` au projet de préprod :
+  ne jamais définir `GM_AGENTS_DEPLOYMENT` à la main.
+
+Pour vérifier le garde-fou sans toucher à la production : `python3 -m pytest -q tests/test_preprod.py -k claude` dans
+rpg-platform, et `tests/test_production_guard.py` dans rpg-gm-agents. Coût du mois et reste du budget : `rpg-gm-agents costs` dans le conteneur (table `llm_cost`, créée
 au démarrage du service). Plafonds (lot 3) : `LLM_RUN_BUDGET` par lancement (défaut 2 $, 10 $ si un rôle utilise
 Sonnet), `LLM_DAILY_BUDGET` par jour (20 $), `LLM_MONTHLY_BUDGET` par mois (100 $) ; au-delà, ou si l'API tombe, le
 faux fournisseur réactif répond et la bascule apparaît dans `rpg-gm-agents costs`. Alertes à 50 % et 80 % du mois :

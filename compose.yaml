@@ -429,6 +429,8 @@ services:
       - gm_agents_data:/var/gm-agents
     environment:
       GM_AGENTS_ENV: ${GM_AGENTS_ENV:-production}
+      # Clé Claude API de test admise seulement en préprod (CA-16) : RPG_IMAGE_TAG=preprod est réservé au projet de préprod.
+      GM_AGENTS_DEPLOYMENT: ${RPG_IMAGE_TAG:-local}
       GM_AGENTS_DATABASE_URL: sqlite:////var/gm-agents/gm-agents.sqlite
       GM_AGENTS_ALLOWED_HOSTS: gm-agents.${PLATFORM_DOMAIN},gm-agents.${PLATFORM_DOMAIN}:*
       GM_AGENTS_HUB_URL: https://hub.${PLATFORM_DOMAIN}
