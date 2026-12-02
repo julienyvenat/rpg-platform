@@ -241,13 +241,16 @@ confirm() {  # confirm <action> : retaper le nom du projet, sauf --yes
 declare -A TARGET=()
 cmd_deploy() {  # deploy [--yes] [--apres-sauvegarde <dossier>] <dépôt>=<commit>…
   local after="" args=() t repo sha
+  # Dès la sauvegarde faite, tout échec affiche la commande de retour arrière. BACKUP_DEST est globale : le trap EXIT
+  # s'exécute hors de la fonction (set -e).
+  rollback_hint() { trap 'rc=$?; [ $rc -eq 0 ] || echo "échec de la mise en production (code $rc). Retour arrière (Julien) : $SHOWN rollback $BACKUP_DEST --identity <identité age>" >&2; exit $rc' EXIT; }
   YES=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --yes) YES=1; shift ;;
       --apres-sauvegarde)  # suite interne après la sauvegarde, posée seulement par l'exec ci-dessous
         [ "${RPG_DEPLOY_SUITE:-}" = 1 ] || die "--apres-sauvegarde est interne à deploy"
-        after="${2:?}"; shift 2 ;;
+        after="${2:?}"; BACKUP_DEST="$after"; rollback_hint; shift 2 ;;
       *) args+=("$1"); shift ;;
     esac
   done
@@ -287,6 +290,7 @@ cmd_deploy() {  # deploy [--yes] [--apres-sauvegarde <dossier>] <dépôt>=<commi
       compose start $APPS || true
       die "sauvegarde en échec : mise en production annulée, rien n'a été mis à jour (services relancés)"; }
     echo "point de retour arrière : $BACKUP_DEST"
+    rollback_hint
     if [ -n "${TARGET[rpg-platform]:-}" ] && [ "${TARGET[rpg-platform]}" != "$(git -C "$ROOT" rev-parse HEAD)" ]; then
       git -C "$ROOT" checkout -q --detach "${TARGET[rpg-platform]}"
       echo "rpg-platform → $(git -C "$ROOT" rev-parse --short HEAD) ; la suite utilise ses scripts"
@@ -296,9 +300,8 @@ cmd_deploy() {  # deploy [--yes] [--apres-sauvegarde <dossier>] <dépôt>=<commi
     [ -f "$after/MANIFEST" ] || die "sauvegarde introuvable : $after"
     BACKUP_DEST="$after"
   fi
+  rollback_hint
 
-  # Variable globale : le trap EXIT s'exécute hors de la fonction (set -e).
-  trap 'rc=$?; [ $rc -eq 0 ] || echo "échec de la mise en production (code $rc). Retour arrière (Julien) : $SHOWN rollback $BACKUP_DEST --identity <identité age>" >&2; exit $rc' EXIT
   for repo in $SERVICES_REPOS; do
     [ -n "${TARGET[$repo]:-}" ] || continue
     git -C "$ROOT/$repo" checkout -q --detach "${TARGET[$repo]}"

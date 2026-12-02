@@ -59,7 +59,9 @@ l'étape 3, d'après la partie « Changements » du rapport et [4. Secrets](04-s
 
 **Première utilisation** : tant que la production tourne sur un `rpg-platform` d'avant `deploy`, faire une fois, sans
 recréer aucun service : `scripts/platform.sh backup`, puis `git checkout <commit de rpg-platform du rapport>` dans le
-dossier de production, puis `scripts/platform.sh deploy` pour les autres dépôts. `deploy` refuse aussi une version visée de
+dossier de production, puis `scripts/platform.sh deploy` pour les autres dépôts. Pour un retour arrière, utiliser le dossier affiché par ce `deploy` : la sauvegarde manuelle, faite avec l'ancien
+`backup.sh`, ne note pas les versions et relève de la procédure manuelle ([8. Retour arrière](08-retour-arriere.md)).
+`deploy` refuse aussi une version visée de
 `rpg-platform` qui ne le connaît pas (code 1, avant la sauvegarde).
 
 La même commande sert en préprod, depuis `$PREPROD` : `scripts/platform.sh -p rpgplat-preprod deploy --yes <dépôt>=<sha>…`
