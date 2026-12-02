@@ -17,7 +17,8 @@ début de chaque passage (`JDR_GITHUB_TOKEN`, lecture seule).
    - coût de la recette Claude API (ou « non demandée ») ;
    - migrations à appliquer en production ;
    - risques ;
-   - commande de retour arrière (`08-retour-arriere.md`) avec la sauvegarde et les commits concernés ;
+   - commande de mise en production (`scripts/platform.sh deploy <dépôt>=<sha>…`) et de retour arrière
+     (`scripts/platform.sh rollback <sauvegarde affichée par deploy> --identity <identité>`, `08-retour-arriere.md`) ;
    - en cas d'échec : l'étape en cause, ce qui a été constaté, l'état dans lequel la préprod a été laissée.
 3. Remets-le : crée sur le passage une demande de confirmation (`request_confirmation`, `resolverPolicy`
    `human_only`) adressée à Julien (« Rapport prêt : décider de la mise en production », ou « Rapport d'échec : … »),

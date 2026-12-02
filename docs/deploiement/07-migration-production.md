@@ -3,8 +3,8 @@
 **Julien seul exécute cette partie** (DOC-20), après lecture du rapport de la [checklist](06-checklist-production.md).
 Aucun agent ne lance ces commandes sur le projet `rpgplat`.
 
-> **État au 01/12/2026** : procédure manuelle tirée du runbook en vigueur ([`../deployment.md`](../deployment.md), section 3).
-> Le lot 2 du CDC la scripte (sauvegarde automatique, mise en production et retour arrière en une commande).
+Une seule commande fait la sauvegarde, la mise à jour et la vérification : `scripts/platform.sh deploy`. Elle prend la liste
+des dépôts à mettre à jour avec leur commit, celle de la partie « 7. Mise en production » du rapport.
 
 Dans le dossier de production, avec la configuration de production :
 
@@ -15,48 +15,70 @@ export COMPOSE_ENV_FILES=.env.production
 
 ## Étapes
 
-1. **Contrôles (lecture seule)**. `git status --short` vide dans `rpg-platform` et chaque `rpg-*` ; chaque HEAD est le
-   commit validé en préprod (`git -C <dépôt> rev-parse --short HEAD`, à comparer au rapport) ;
-   `scripts/platform.sh config >/dev/null && echo config-ok` → `config-ok` (ne jamais afficher la sortie de `config`) ;
-   `python3 scripts/check-deploiement-doc.py` → `documentation de déploiement à jour`.
-2. **Sauvegarde juste avant** (DOC-21) : `scripts/platform.sh backup`. Attendu : `backups/rpgplat-<horodatage>/` avec
-   `db/hub.dump.age`, `db/codex.dump.age`, `db/table.dump.age` non vides, `SHA256SUMS`, `MANIFEST`. Noter le nom du dossier et les
-   commits actuels (`git -C <dépôt> rev-parse HEAD`) : c'est le point de retour arrière.
-3. **Hub d'abord** (émetteur du JWKS, migrations Alembic) :
+1. **Récupérer les commits** du rapport dans chaque dépôt concerné (lecture seule, ne change pas la version en place) :
+   `git -C <dépôt> fetch` (`git fetch` pour `rpg-platform`). Attendu : aucune erreur.
+2. **Contrôle de la configuration**, sans rien afficher :
+   `scripts/platform.sh config >/dev/null && echo config-ok`. Attendu : `config-ok`. Ne jamais afficher la sortie de
+   `config` : elle contient les secrets.
+3. **Mise en production** :
    ```bash
-   scripts/platform.sh build rpg-hub-init rpg-hub
-   scripts/platform.sh run --rm --no-deps rpg-hub-init     # attendu : migrations appliquées, "Hub signing key already present: no rotation"
-   scripts/platform.sh up --no-deps rpg-hub                # attendu : rpg-hub Healthy
-   curl -fsS https://hub.jdr.yvenat.eu/.well-known/jwks.json | head -c 80   # attendu : {"keys":[{…
+   scripts/platform.sh deploy rpg-platform=<sha> rpg-hub=<sha> rpg-table=<sha>   # seulement les dépôts qui changent
    ```
-4. **Codex** (migrations explicites) :
-   ```bash
-   scripts/platform.sh build rpg-codex-migrate rpg-codex
-   scripts/platform.sh run --rm --no-deps rpg-codex-migrate   # attendu : version de schéma = celle de 1. Architecture
-   scripts/platform.sh up --no-deps rpg-codex
-   ```
-5. **Les autres, un par un**, en vérifiant l'état entre chaque (table applique ses migrations au démarrage ; media,
-   characters et gm-agents adaptent leur SQLite au démarrage) :
-   ```bash
-   scripts/platform.sh build rpg-media rpg-characters rpg-table rpg-gm-agents
-   scripts/platform.sh up --no-deps rpg-rules              # seulement si rpg-rules a changé (build rpg-rules avant)
-   scripts/platform.sh up --no-deps rpg-media rpg-characters
-   scripts/platform.sh up --no-deps rpg-table
-   scripts/platform.sh up --no-deps rpg-gm-agents
-   ```
-   Ne recréer que les services qui changent. Ne jamais lancer `down`.
-6. **Vérification de santé** : `scripts/platform.sh smoke` → que des `PASS` ;
-   `docker logs rpgplat-rpg-<service>-1 --since 10m` sans `service_token` en erreur. En cas d'échec :
+   La commande demande de retaper `rpgplat` pour confirmer, puis enchaîne seule :
+   1. **Refus sans rien toucher** si un dépôt a des modifications non commitées (code 1), si un commit est inconnu
+      (code 1 : refaire l'étape 1) ou si la documentation **de la version visée** est en retard sur son code (code 3,
+      DOC-25).
+   2. **Sauvegarde juste avant** (DOC-21), avec la version en place. Les services applicatifs sont arrêtés pendant la
+      sauvegarde pour que les copies de leurs volumes soient cohérentes (Postgres reste démarré) : **la coupure commence
+      ici**. Si la sauvegarde échoue, ils sont relancés et rien n'est mis à jour (code 1). Résultat :
+      `backups/rpgplat-<horodatage>/` avec
+      `db/<base>.dump.age` pour les six bases, `volumes/<volume>.tar.age` (dont `media_data`), `SHA256SUMS` et `MANIFEST`,
+      qui note le commit de chaque dépôt (`version_<dépôt>=<sha>`). Attendu : la ligne
+      `point de retour arrière : <dossier>`. **Noter ce dossier** dans le rapport.
+   3. **Code** : `rpg-platform` passe au commit visé et la suite utilise ses scripts, puis chaque service passe au sien.
+      Attendu : une ligne `<dépôt> → <sha court>` par dépôt mis à jour.
+   4. **Services, dans l'ordre** (DOC-10), images construites depuis les commits :
+      `rpg-hub-init` (migrations Alembic du hub), `rpg-hub` (émetteur du JWKS), `rpg-codex-migrate` (migrations du
+      codex), `rpg-codex`, puis `rpg-rules`, `rpg-media`, `rpg-characters`, puis `rpg-table` (migrations au démarrage),
+      puis `rpg-gm-agents`, enfin le reste (Postgres, tout nouveau service). Docker ne recrée que les conteneurs dont
+      l'image ou la configuration a changé ; il n'y a jamais de `down`. Attendu : chaque service `Healthy`.
+   5. **Vérification de santé** (`smoke`). Attendu : que des `PASS`, puis
+      `mise en production terminée ; en cas de problème : scripts/platform.sh rollback <dossier> --identity <identité age>`,
+      code 0.
+4. **Si la commande échoue après la sauvegarde** (code 4 : santé en échec ; autre code : une étape a échoué), elle s'arrête
+   et affiche la commande de retour arrière. Julien décide : corriger tout de suite, ou revenir en arrière avec
    [8. Retour arrière](08-retour-arriere.md).
+5. Vérifier les journaux des services mis à jour : `docker logs rpgplat-rpg-<service>-1 --since 10m`. Attendu : aucun
+   `service_token` en erreur. Noter dans le rapport l'heure de fin et le résultat.
 
-Chaque `up` / `run` refuse de partir (code 3) si la documentation est en retard : corriger la documentation dans la tâche
-concernée, ne pas contourner.
+Durée et coupure : de l'arrêt des services (étape 3.2) à la fin de l'étape 3.4, soit la sauvegarde (quelques minutes selon
+la taille des médias) plus la construction des images qui changent. Choisir un moment sans partie en cours.
+
+Nouvelle variable ou nouveau secret dans la version : les ajouter à `.env.production` (ou au dossier de secrets) **avant**
+l'étape 3, d'après la partie « Changements » du rapport et [4. Secrets](04-secrets.md).
+
+**Première utilisation** : tant que la production tourne sur un `rpg-platform` d'avant `deploy`, faire une fois, sans
+recréer aucun service : `scripts/platform.sh backup`, puis `git checkout <commit de rpg-platform du rapport>` dans le
+dossier de production, puis `scripts/platform.sh deploy` pour les autres dépôts. Pour un retour arrière, utiliser le dossier affiché par ce `deploy` : la sauvegarde manuelle, faite avec l'ancien
+`backup.sh`, ne note pas les versions et relève de la procédure manuelle ([8. Retour arrière](08-retour-arriere.md)).
+`deploy` refuse aussi une version visée de
+`rpg-platform` qui ne le connaît pas (code 1, avant la sauvegarde).
+
+La même commande sert en préprod, depuis `$PREPROD` : `scripts/platform.sh -p rpgplat-preprod deploy --yes <dépôt>=<sha>…`
+([5. Mise en préprod](05-mise-en-preprod.md#mise-à-jour-de-la-préprod-chaque-nouvelle-version)).
 
 ## Transfert de données vers la production
 
-- **Comptes, univers, médias** de la bêta : ils sont déjà en production (volumes `rpgplat_*`) ; une mise à jour ne les
-  déplace pas. Les données de préprod ne vont **jamais** en production.
-- Nouvelle machine ou reconstruction : restaurer la dernière sauvegarde de production
-  ([9. Sauvegardes](09-sauvegardes-restauration.md)), avec `.env.production`, `compose.override.yaml` et les dossiers de
-  secrets sauvegardés à part (ils ne sont pas dans les archives).
+- **Comptes, univers, médias** de la bêta : ils sont déjà en production (base du hub, base et volume du codex, volume
+  `rpgplat_media_data`) ; une mise à jour ne les déplace pas, elle les migre sur place (migrations ci-dessus). Les données
+  de préprod ne vont **jamais** en production.
+- Nouvelle machine ou reconstruction : cloner les dépôts aux commits du `MANIFEST` de la dernière sauvegarde de production,
+  remettre `.env.production`, `compose.override.yaml` et les dossiers de secrets (sauvegardés à part, ils ne sont pas dans
+  les archives), lancer `scripts/platform.sh up` pour créer Postgres et les volumes, puis restaurer la sauvegarde
+  ([9. Sauvegardes](09-sauvegardes-restauration.md#restaurer)).
 - Migration SQLite → Postgres de media, characters, gm-agents : non décidée, hors de cette version.
+
+## Détail technique
+
+Ordre et raisons (JWKS, clients machine, bascule de `compose.override.yaml`) : [`../deployment.md`](../deployment.md),
+section 3. Le script : `cmd_deploy` dans `scripts/platform.sh`. Tests : `tests/test_mise_en_production.py`.

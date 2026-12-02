@@ -70,4 +70,5 @@ celui du conteneur, jamais publié (Traefik seul y accède).
 gm-agents) ne se défait. Le retour arrière est la restauration de la sauvegarde faite juste avant
 ([8. Retour arrière](08-retour-arriere.md)).
 
-À mettre à jour à chaque nouvelle migration : le numéro de version ci-dessus et l'ordre de [7. Migration](07-migration-production.md).
+À mettre à jour à chaque nouvelle migration : le numéro de version ci-dessus et l'ordre de [7. Migration](07-migration-production.md),
+qu'applique `cmd_deploy` dans `scripts/platform.sh` (`deploy`).

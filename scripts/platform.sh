@@ -2,8 +2,11 @@
 # Pilote le compose global de la plateforme.
 #   scripts/platform.sh [--local] [-p <projet>] <commande> [args compose...]
 # Commandes : env-init | prepare | build | up | run | down | ps | logs | config | smoke | backup | restore | preprod
+#             | deploy [--yes] <dépôt>=<commit>… | rollback <sauvegarde> [--identity <fichier>] [--yes]
 #   --local : ajoute compose.local.yaml (Traefik de test sur 127.0.0.1:${LOCAL_HTTPS_PORT}, CA locale + bundle système, réseau propre).
 #   -p      : nom de projet compose (défaut rpgplat ; utiliser rpgplat-test pour un essai à côté d'une vraie pile).
+# deploy (mise en production, Julien seul) : sauvegarde, puis mise à jour des dépôts et des services dans l'ordre, puis smoke.
+# rollback (retour arrière, Julien seul) : restaure les données d'une sauvegarde puis remet le code à sa version (MANIFEST).
 # Garde-fous (avant toute action, toutes commandes) :
 #   - `--local` est REFUSÉ si le projet résolu est `rpgplat` (défaut, -p rpgplat ou RPG_PROJECT=rpgplat) : c'est la production
 #     (compose.local.yaml recréerait ses conteneurs, `prepare` écrirait la CA de test dans son .local/). Exiger `-p <autre nom>`.
@@ -78,7 +81,8 @@ if [ "$LOCAL" != 1 ] && [[ "${PROJECT,,}" != rpgplat-preprod* ]] && { [ "$CMD" =
 fi
 
 # Production (`up`, `run` sans --local) : refus si docs/deploiement/ est en retard sur le code ou contient une valeur de
-# secret (docs/deploiement/04-secrets.md, DOC-25). `restore` (retour arrière) et `backup` ne sont jamais bloqués.
+# secret (docs/deploiement/04-secrets.md, DOC-25). `restore`, `rollback` (retour arrière) et `backup` ne sont jamais bloqués ;
+# `deploy` contrôle la documentation de la version visée (cmd_deploy).
 if [ "$LOCAL" != 1 ] && { [ "$CMD" = up ] || [ "$CMD" = run ]; }; then
   if ! python3 "$ROOT/scripts/check-deploiement-doc.py" "$ROOT" >/dev/null; then
     echo "erreur : documentation de déploiement en retard sur le code : mise en production refusée (voir les écarts ci-dessus, docs/deploiement/README.md)" >&2; exit 3
@@ -222,6 +226,166 @@ cmd_prepare() {
   cmd_export_contexts
 }
 
+# --- Mise en production et retour arrière (docs/deploiement/07-migration-production.md et 08-retour-arriere.md).
+ALL_REPOS="rpg-platform $SERVICES_REPOS"
+APPS="rpg-table rpg-gm-agents rpg-characters rpg-codex rpg-media rpg-hub rpg-rules"   # tout sauf Postgres
+repo_dir() { if [ "$1" = rpg-platform ]; then echo "$ROOT"; else echo "$ROOT/$1"; fi; }
+again=(); [ "$LOCAL" = 1 ] && again+=(--local); again+=(-p "$PROJECT")   # même cible pour un sous-appel de ce script
+SHOWN="scripts/platform.sh ${again[*]}"; SHOWN="${SHOWN% -p rpgplat}"   # commande affichée (production : sans -p)
+
+require_clean() {  # les images sont construites depuis HEAD : un fichier suivi modifié ne serait pas déployé (ni défait)
+  local repo
+  for repo in $ALL_REPOS; do
+    [ -z "$(git -C "$(repo_dir "$repo")" status --porcelain --untracked-files=no)" ] \
+      || die "$repo : modifications locales non commitées (git -C $(repo_dir "$repo") status) : rien n'a été fait"
+  done
+}
+
+confirm() {  # confirm <action> : retaper le nom du projet, sauf --yes
+  [ "$YES" = 1 ] && return 0
+  [ -t 0 ] || die "confirmation impossible sans terminal : relancer dans un terminal (ou ajouter --yes)"
+  local ans
+  read -r -p "$1 du projet '$PROJECT'. Retaper le nom du projet pour confirmer : " ans
+  [ "$ans" = "$PROJECT" ] || die "annulé"
+}
+
+declare -A TARGET=()
+cmd_deploy() {  # deploy [--yes] [--apres-sauvegarde <dossier>] <dépôt>=<commit>…
+  local after="" args=() t repo sha
+  # Dès la sauvegarde faite, tout échec affiche la commande de retour arrière. BACKUP_DEST est globale : le trap EXIT
+  # s'exécute hors de la fonction (set -e).
+  rollback_hint() { trap 'rc=$?; [ $rc -eq 0 ] || echo "échec de la mise en production (code $rc). Retour arrière (Julien) : $SHOWN rollback $BACKUP_DEST --identity <identité age>" >&2; exit $rc' EXIT; }
+  YES=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --yes) YES=1; shift ;;
+      --apres-sauvegarde)  # suite interne après la sauvegarde, posée seulement par l'exec ci-dessous
+        [ "${RPG_DEPLOY_SUITE:-}" = 1 ] || die "--apres-sauvegarde est interne à deploy"
+        after="${2:?}"; BACKUP_DEST="$after"; rollback_hint; shift 2 ;;
+      *) args+=("$1"); shift ;;
+    esac
+  done
+  [ "${#args[@]}" -gt 0 ] || die "usage : scripts/platform.sh deploy [--yes] <dépôt>=<commit>… (ex. rpg-hub=1a2b3c4)"
+  for t in "${args[@]}"; do
+    [[ "$t" =~ ^([a-z-]+)=([0-9a-f]{7,40})$ ]] \
+      || die "cible '$t' invalide : <dépôt>=<commit> attendu (commit attendu : 7 à 40 caractères hexadécimaux)"
+    repo="${BASH_REMATCH[1]}"
+    case " $ALL_REPOS " in *" $repo "*) ;; *) die "dépôt inconnu : $repo (attendu : $ALL_REPOS)" ;; esac
+    sha="$(git -C "$(repo_dir "$repo")" rev-parse -q --verify "${BASH_REMATCH[2]}^{commit}")" \
+      || die "commit absent de $repo : ${BASH_REMATCH[2]} (git -C $(repo_dir "$repo") fetch)"
+    TARGET[$repo]="$sha"
+  done
+
+  if [ -z "$after" ]; then
+    require_clean
+    # DOC-25 : documentation de la version qui sera déployée, avant toute sauvegarde ou mise à jour.
+    CHECK="$ROOT"
+    if [ -n "${TARGET[rpg-platform]:-}" ]; then
+      CHECK="$(mktemp -d)"; trap 'rm -rf "$CHECK"' EXIT
+      git -C "$ROOT" archive "${TARGET[rpg-platform]}" | tar -x -C "$CHECK"
+    fi
+    python3 "$CHECK/scripts/check-deploiement-doc.py" "$CHECK" >&2 || {
+      echo "erreur : documentation de déploiement en retard sur le code : mise en production refusée (docs/deploiement/README.md)" >&2; exit 3; }
+    if [ "$CHECK" != "$ROOT" ]; then
+      # La suite tourne avec les scripts de la version visée : ils doivent savoir la reprendre.
+      grep -q -- '--apres-sauvegarde' "$CHECK/scripts/platform.sh" \
+        || die "la version visée de rpg-platform ne connaît pas 'deploy' : mise à jour manuelle (docs/deploiement/07-migration-production.md)"
+      rm -rf "$CHECK"; trap - EXIT
+    fi
+    confirm "Mise en production"
+    # DOC-21 : sauvegarde juste avant, avec la version en place (MANIFEST). Services applicatifs arrêtés pour des copies
+    # cohérentes de leurs volumes SQLite (Postgres reste démarré pour pg_dump) ; relancés si la sauvegarde échoue.
+    BACKUP_DEST="$ROOT/backups/$PROJECT-$(date +%Y%m%dT%H%M%S)"
+    compose stop $APPS
+    RPG_PROJECT="$PROJECT" "$ROOT/scripts/backup.sh" "$BACKUP_DEST" || {
+      compose start $APPS || true
+      die "sauvegarde en échec : mise en production annulée, rien n'a été mis à jour (services relancés)"; }
+    echo "point de retour arrière : $BACKUP_DEST"
+    rollback_hint
+    if [ -n "${TARGET[rpg-platform]:-}" ] && [ "${TARGET[rpg-platform]}" != "$(git -C "$ROOT" rev-parse HEAD)" ]; then
+      git -C "$ROOT" checkout -q --detach "${TARGET[rpg-platform]}"
+      echo "rpg-platform → $(git -C "$ROOT" rev-parse --short HEAD) ; la suite utilise ses scripts"
+      RPG_DEPLOY_SUITE=1 exec "$ROOT/scripts/platform.sh" "${again[@]}" deploy --apres-sauvegarde "$BACKUP_DEST" "${args[@]}"
+    fi
+  else
+    [ -f "$after/MANIFEST" ] || die "sauvegarde introuvable : $after"
+    BACKUP_DEST="$after"
+  fi
+  rollback_hint
+
+  for repo in $SERVICES_REPOS; do
+    [ -n "${TARGET[$repo]:-}" ] || continue
+    git -C "$ROOT/$repo" checkout -q --detach "${TARGET[$repo]}"
+    echo "$repo → $(git -C "$ROOT/$repo" rev-parse --short HEAD)"
+  done
+  local waitopts=(-d --wait --wait-timeout "${WAIT_TIMEOUT:-300}")
+  cmd_prepare
+  compose build
+  if [ "$LOCAL" = 1 ]; then local_certifi_paths; fi
+  compose run --rm --no-deps rpg-hub-init         # hub d'abord : migrations Alembic, émetteur du JWKS
+  compose up "${waitopts[@]}" --no-deps rpg-hub
+  compose run --rm --no-deps rpg-codex-migrate    # migrations explicites du codex
+  compose up "${waitopts[@]}" --no-deps rpg-codex
+  compose up "${waitopts[@]}" --no-deps rpg-rules rpg-media rpg-characters
+  compose up "${waitopts[@]}" --no-deps rpg-table      # migrations au démarrage
+  compose up "${waitopts[@]}" --no-deps rpg-gm-agents
+  compose up "${waitopts[@]}"                          # le reste (Postgres, nouveau service) ; ne recrée que ce qui a changé
+  if ! RPG_PROJECT="$PROJECT" RPG_LOCAL="$LOCAL" "$ROOT/scripts/smoke-test.sh"; then
+    trap - EXIT
+    echo "erreur : vérification de santé en échec après la mise en production. Retour arrière (Julien) :" >&2
+    echo "  $SHOWN rollback $BACKUP_DEST --identity <identité age>" >&2
+    exit 4
+  fi
+  trap - EXIT
+  echo "mise en production terminée ; en cas de problème : $SHOWN rollback $BACKUP_DEST --identity <identité age>"
+}
+
+cmd_rollback() {  # rollback <sauvegarde> [--identity <fichier>] [--yes]
+  local src="" ident=() line repo sha saved start
+  declare -A VERSION=()
+  YES=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --yes) YES=1; shift ;;
+      --identity) ident=(--identity "${2:?--identity exige un fichier}"); shift 2 ;;
+      -*) die "option inconnue : $1" ;;
+      *) [ -z "$src" ] || die "une seule sauvegarde attendue"; src="$1"; shift ;;
+    esac
+  done
+  [ -n "$src" ] && [ -f "$src/MANIFEST" ] || die "usage : scripts/platform.sh rollback <dossier de sauvegarde> [--identity <fichier>] [--yes]"
+  src="$(cd "$src" && pwd)"
+  saved="$(sed -n 's/^projet=//p' "$src/MANIFEST")"
+  [ "$saved" = "$PROJECT" ] || die "sauvegarde du projet '$saved', pas de '$PROJECT' : rien n'a été fait"
+  while IFS= read -r line; do
+    [[ "$line" == version_* ]] || continue
+    [[ "$line" =~ ^version_([a-z-]+)=([0-9a-f]{40})$ ]] || die "version invalide dans $src/MANIFEST : $line"
+    repo="${BASH_REMATCH[1]}"
+    case " $ALL_REPOS " in *" $repo "*) ;; *) die "dépôt inconnu dans $src/MANIFEST : $repo" ;; esac
+    git -C "$(repo_dir "$repo")" cat-file -e "${BASH_REMATCH[2]}^{commit}" 2>/dev/null \
+      || die "commit absent de $repo : ${BASH_REMATCH[2]} (git -C $(repo_dir "$repo") fetch)"
+    VERSION[$repo]="${BASH_REMATCH[2]}"
+  done < "$src/MANIFEST"
+  [ -n "${VERSION[rpg-platform]:-}" ] \
+    || die "version déployée absente de $src/MANIFEST (sauvegarde d'avant le lot 2) : retour arrière manuel, docs/deploiement/08-retour-arriere.md"
+  require_clean
+  confirm "Retour arrière (données et code remplacés par $(basename "$src"))"
+  start="$(date +%s)"
+  # 1. Données : restore.sh vérifie et déchiffre tout avant d'arrêter les services ; ils restent arrêtés.
+  RPG_PROJECT="$PROJECT" "$ROOT/scripts/restore.sh" "$src" --yes "${ident[@]}" \
+    || die "restauration en échec : code non modifié ; services applicatifs peut-être arrêtés et bases partiellement remplacées : corriger la cause puis relancer la même commande rollback"
+  # 2. Code : services d'abord, rpg-platform en dernier (ses scripts relancent ensuite l'ancienne version).
+  for repo in $SERVICES_REPOS rpg-platform; do
+    [ -n "${VERSION[$repo]:-}" ] || continue
+    git -C "$(repo_dir "$repo")" checkout -q --detach "${VERSION[$repo]}"
+    echo "$repo → $(git -C "$(repo_dir "$repo")" rev-parse --short HEAD)"
+  done
+  # 3. Redémarrage par les scripts de la version restaurée, puis contrôle de santé.
+  "$ROOT/scripts/platform.sh" "${again[@]}" up
+  "$ROOT/scripts/platform.sh" "${again[@]}" smoke \
+    || die "vérification de santé en échec après le retour arrière : données et code sont ceux de $(basename "$src") ; voir les FAIL ci-dessus"
+  echo "retour arrière terminé en $(( ($(date +%s) - start) / 60 )) min $(( ($(date +%s) - start) % 60 )) s : données et code de $(basename "$src")"
+}
+
 case "$CMD" in
   env-init) cmd_env_init "$@" ;;
   prepare) cmd_prepare ;;
@@ -236,5 +400,7 @@ case "$CMD" in
   backup) RPG_PROJECT="$PROJECT" exec "$ROOT/scripts/backup.sh" "$@" ;;
   restore) RPG_PROJECT="$PROJECT" exec "$ROOT/scripts/restore.sh" "$@" ;;
   preprod) exec python3 "$ROOT/scripts/preprod.py" -p "$PROJECT" "$@" ;;
-  *) sed -n 2,7p "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  deploy) cmd_deploy "$@" ;;
+  rollback) cmd_rollback "$@" ;;
+  *) sed -n 2,10p "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

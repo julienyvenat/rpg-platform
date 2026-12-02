@@ -4,6 +4,7 @@ test, tests de sécurité par rôle.
 Aucun conteneur ni réseau : un faux hub/codex en mémoire répond comme les vrais services sur les routes utilisées, et un
 faux `rpg-hub create-user` exige un vrai terminal comme celui du hub.
 """
+import copy
 import importlib.util
 import json
 import os
@@ -73,7 +74,9 @@ class FakeStack:
         if service == 'hub' and method == 'POST' and path == '/api/v1/games':
             ident = f'{len(self.campaigns)}'
             assert self.universes[body['universe_ref'].removeprefix('codex:')] == who
-            self.campaigns[ident] = {'owner': who, 'members': {who}, 'token': 'join-token-' + ident * 16}
+            self.campaigns[ident] = {'owner': who, 'members': {who}, 'token': 'join-token-' + ident * 16,
+                                     'names': {'fr': body['scenario']['name'], 'en': None}, 'version': 1,
+                                     'gm_type': body['gm_type']}
             return 201, {'campaign_id': 'campaign/' + ident, 'session_id': 'session/' + ident,
                          'join_url': f'https://hub.{DOMAIN}/join/' + self.campaigns[ident]['token']}, None
         if service == 'hub' and path == '/api/v1/join':
@@ -84,9 +87,16 @@ class FakeStack:
             campaign = self.campaigns[parts[4]]
             if who not in campaign['members']:
                 return 404, None, None
+            view = {key: campaign[key] for key in ('names', 'version', 'gm_type')}
             if method == 'GET':
-                return 200, {}, None
-            return (200, {}, None) if who == campaign['owner'] else (403, None, None)
+                return 200, view, None
+            if who != campaign['owner']:
+                return 403, None, None
+            if method == 'PATCH':
+                if body['expected_version'] != campaign['version']:
+                    return 409, None, None
+                campaign.update(names=body['names'], version=campaign['version'] + 1, gm_type=body['gm_type'])
+            return 200, view, None
         raise AssertionError(f'route inattendue {method} {service}{path}')
 
 
@@ -272,6 +282,69 @@ def test_security_by_role_reports_a_player_reading_gm_only_content(tmp_path):
         'FAIL  joueur : ne lit pas la fiche « MJ seul » du scénario']
 
 
+# ------------------------------------------------------------------------------------------------ restore-test
+class FakePlatformCommands:
+    """`scripts/platform.sh -p rpgplat-preprod <commande>` : la sauvegarde fige les campagnes, la restauration les remet."""
+
+    def __init__(self, stack, restores=True, files=preprod.BACKUP_FILES):
+        self.stack, self.restores, self.files, self.calls, self.saved = stack, restores, files, [], None
+
+    def __call__(self, args):
+        self.calls.append(args[0] if args[0] != 'restore' else ' '.join(args[:1] + args[2:]))
+        if args[0] == 'backup':
+            for name in self.files:
+                (Path(args[1]) / name).parent.mkdir(parents=True, exist_ok=True)
+                (Path(args[1]) / name).write_bytes(b'age')
+            self.saved = copy.deepcopy(self.stack.campaigns)
+        if args[0] == 'restore' and self.restores:
+            self.stack.campaigns = copy.deepcopy(self.saved)
+        return 0
+
+
+def test_restore_test_renames_after_backup_and_finds_the_old_name_after_restore(tmp_path):
+    stack = seeded(tmp_path)
+    commands, lines = FakePlatformCommands(stack), []
+    fails = preprod.restore_test(tmp_path, preprod.Platform(DOMAIN, stack), 'rpgplat-preprod', '/etc/rpg-preprod/age.txt',
+                                 commands, out=lines.append, now=lambda fmt: '02/12/2026' if '/' in fmt else '20261202T1000')
+    assert fails == 0, lines
+    assert commands.calls == ['backup', 'restore --yes --identity /etc/rpg-preprod/age.txt', 'up', 'smoke']
+    assert [call[1:] for call in stack.calls if call[1] == 'PATCH'] == [('PATCH', 'hub', '/api/v1/campaigns/0')]
+    assert lines[-1] == 'test de restauration du 02/12/2026 : PASS (à noter dans le rapport)'
+    assert "PASS  campagne du MJ revenue à son nom d'avant (« Le Phare des Brumes »)" in lines
+
+
+def test_restore_test_fails_when_the_restore_does_not_bring_the_data_back(tmp_path):
+    stack = seeded(tmp_path)
+    lines = []
+    assert preprod.restore_test(tmp_path, preprod.Platform(DOMAIN, stack), 'rpgplat-preprod', 'id',
+                                FakePlatformCommands(stack, restores=False), out=lines.append) == 1
+    assert lines[-1].endswith(': FAIL (à noter dans le rapport)')
+
+
+def test_restore_test_restarts_the_preprod_even_when_the_restore_fails(tmp_path):
+    stack = seeded(tmp_path)
+    commands = FakePlatformCommands(stack)
+    commands_with_failure = lambda args: 1 if args[0] == 'restore' else commands(args)
+    lines = []
+    assert preprod.restore_test(tmp_path, preprod.Platform(DOMAIN, stack), 'rpgplat-preprod', 'id',
+                                commands_with_failure, out=lines.append) > 0
+    assert 'up' in commands.calls and 'FAIL  restauration de la sauvegarde' in lines
+
+
+def test_restore_test_stops_before_changing_anything_when_media_are_missing_from_the_backup(tmp_path):
+    stack = seeded(tmp_path)
+    commands, lines = FakePlatformCommands(stack, files=preprod.BACKUP_FILES[:-1]), []
+    assert preprod.restore_test(tmp_path, preprod.Platform(DOMAIN, stack), 'rpgplat-preprod', 'id', commands,
+                                out=lines.append) == 1
+    assert commands.calls == ['backup'] and not any(call[1] == 'PATCH' for call in stack.calls)
+
+
+def test_restore_test_requires_an_identity(capsys):
+    with pytest.raises(SystemExit):
+        preprod.main(['-p', 'rpgplat-preprod', 'restore-test'], environ={'PLATFORM_DOMAIN': DOMAIN})
+    assert 'restore-test exige --identity' in capsys.readouterr().err
+
+
 # ------------------------------------------------------------------------------------------------ platform.sh
 def copy_platform(tmp_path, env):
     for name in ('compose.yaml', '.env.example'):
@@ -395,7 +468,7 @@ def test_checklist_covers_doc9_and_links_the_report_template():
 def test_report_template_has_every_part_required_by_doc19():
     text = (DOCS / 'modele-rapport-production.md').read_text()
     for part in ('### 2. Changements', '### 4. Résultats de la checklist', '### 5. Coût de la recette Claude API',
-                 '### 6. Risques', '### 8. Retour arrière', 'scripts/platform.sh restore'):
+                 '### 6. Risques', '### 8. Retour arrière', 'scripts/platform.sh rollback'):
         assert part in text, part
 
 

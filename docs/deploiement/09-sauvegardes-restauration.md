@@ -19,14 +19,17 @@ ls -l backups/
 ```
 
 Attendu : un dossier `backups/<projet>-<horodatage>/` (700) avec `db/<base>.dump.age` par base (`hub`, `table`, `codex`,
-`media`, `characters`, `gm_agents`), `volumes/<volume>.tar.age` par volume de données, `SHA256SUMS` et `MANIFEST`, fichiers en
-600. Une sauvegarde échouée est supprimée et la commande sort en erreur.
+`media`, `characters`, `gm_agents`), `volumes/<volume>.tar.age` par volume de données (dont les médias, `media_data`),
+`SHA256SUMS` et `MANIFEST`, fichiers en 600. `MANIFEST` note le projet, l'horodatage et la **version déployée** : une ligne
+`version_<dépôt>=<commit>` par dépôt (celle que lit le [retour arrière](08-retour-arriere.md)). Une sauvegarde échouée est
+supprimée et la commande sort en erreur.
 
 Hors archives, à sauvegarder à part, chiffrés et hors NAS : `.env` / `.env.production`, `compose.override.yaml`, les dossiers
 `.local/hub-identity/` et `secrets-prod/`.
 
 Planification quotidienne (timer systemd utilisateur, rétention 14 jours) : exemple dans [`../deployment.md`](../deployment.md),
-« Planification ». Une sauvegarde automatique juste avant chaque mise en production : [7. Migration](07-migration-production.md), étape 2.
+« Planification ». La sauvegarde juste avant chaque mise en production est automatique : `scripts/platform.sh deploy` la fait
+avant de toucher à quoi que ce soit ([7. Migration](07-migration-production.md), étape 3).
 
 ## Restaurer
 
@@ -41,12 +44,29 @@ puis bases et volumes remplacés ; après `up`, tous les services `Healthy` ; `s
 
 ## Test de restauration régulier
 
-> **À compléter au lot 2** (script et fréquence). Proposition validée : un test régulier **en préprod**.
+Un test **en préprod** (DOC-12), au moins **une fois par semaine** et **avant chaque rapport de mise en production** (case
+« Retour arrière prêt » de la [checklist](06-checklist-production.md)). Il suppose une préprod installée et remplie
+(`preprod seed`) et utilise l'identité age **de la préprod**, jamais celle de la production.
 
-1. En préprod : `scripts/platform.sh -p rpgplat-preprod backup`.
-2. Modifier une donnée de test repérable (ex. renommer une campagne de démo).
-3. `scripts/platform.sh -p rpgplat-preprod restore backups/rpgplat-preprod-<horodatage> --identity <identité>` puis `up`.
-4. Attendu : la donnée est revenue à son état d'avant, `smoke` que des `PASS`. Noter la date du test dans le rapport de
-   [checklist](06-checklist-production.md).
+1. Dans `$PREPROD` :
+   ```bash
+   scripts/platform.sh -p rpgplat-preprod preprod restore-test --identity <identité age de la préprod>
+   ```
+   Le script enchaîne : sauvegarde complète, contrôle qu'elle contient les six bases et les médias, renommage de la
+   campagne « Le Phare des Brumes » du compte `preprod-mj`, restauration de la sauvegarde (`restore --yes`), `up`, puis
+   contrôle que la campagne a retrouvé son nom d'avant et `smoke`.
+2. Attendu, en quelques minutes :
+   ```
+   PASS  sauvegarde rpgplat-preprod-<horodatage>
+   PASS  la sauvegarde contient les bases et les médias
+   PASS  campagne du MJ renommée après la sauvegarde
+   PASS  restauration de la sauvegarde
+   PASS  campagne du MJ revenue à son nom d'avant (« Le Phare des Brumes »)
+   PASS  santé après restauration (smoke)
+   test de restauration du <JJ/MM/AAAA> : PASS (à noter dans le rapport)
+   ```
+   code 0. Une ligne `FAIL` : la sauvegarde ne se restaure pas ; le signaler à Julien, aucune mise en production tant que ce
+   n'est pas réglé.
+3. Noter la date du test dans le rapport de [checklist](06-checklist-production.md).
 
-Une répétition automatisée existe déjà pour l'essai local : `e2e/backup_rehearsal.py`.
+Une répétition automatisée existe aussi pour l'essai local : `e2e/backup_rehearsal.py`.
