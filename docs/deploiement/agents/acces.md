@@ -89,6 +89,9 @@ L'adresse du NAS et le nom du compte ne sont pas secrets : ils figurent dans les
     "$PAPERCLIP_API_BASE/api/agents/me/secrets/claude_api_preprod/value" | jq -r .value \
     | ssh -i "$CLE" rpg-preprod@<NAS> recette-claude <modèle> <plafond>
   ```
+  `recette-claude` transmet son entrée standard à `scripts/platform.sh -p rpgplat-preprod recette-claude <modèle>
+  <plafond>` (sa copie de `/usr/local/lib/rpg-preprod/`), qui recrée gm-agents avec la clé le temps de la recette puis
+  sans elle ([`../../recette-claude-api.md`](../../recette-claude-api.md)).
   Elle n'est écrite ni sur le disque du NAS, ni dans le `.env` de la préprod, ni dans un commentaire. L'agent de préprod,
   qui gère ce `.env`, ne peut donc jamais la lire (AGD-9).
 - Plafonds (CDC « Claude API pour les tests et la préprod ») : **2 $** par lancement en Haiku, **10 $** en Sonnet,

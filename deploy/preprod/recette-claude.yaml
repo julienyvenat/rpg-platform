@@ -1,0 +1,29 @@
+# Recette Claude API de la préprod (CDC « Claude API pour les tests et la préprod », lot 5) : surcharge appliquée par
+# `scripts/platform.sh -p rpgplat-preprod recette-claude <modèle> <plafond>` (scripts/recette-claude.py) au seul
+# rpg-gm-agents, le temps de la recette ; gm-agents est ensuite recréé sans elle. La clé vient du shell de la commande,
+# lue sur l'entrée standard : jamais d'un .env (compose.yaml ne la transmet pas, CA-15, CA-16).
+services:
+  rpg-gm-agents:
+    environment:
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?clé Claude API fournie par la recette seulement}
+      LLM_PROVIDER: ${RECETTE_LLM_PROVIDER:?}
+      MODEL_ROUTER: ${RECETTE_MODEL_ROUTER:?}
+      MODEL_ARBITER: ${RECETTE_MODEL_ARBITER:?}
+      MODEL_NARRATOR: ${RECETTE_MODEL_NARRATOR:?}
+      MODEL_DIRECTOR: ${RECETTE_MODEL_DIRECTOR:?}
+      MODEL_ARCHITECT: ${RECETTE_MODEL_ARCHITECT:?}
+      LLM_PRICES: ${RECETTE_LLM_PRICES:?}
+      LLM_COST_CURRENCY: ${RECETTE_LLM_COST_CURRENCY:?}
+      LLM_COST_RUN: ${RECETTE_LLM_COST_RUN:?}
+      LLM_RUN_BUDGET: ${RECETTE_LLM_RUN_BUDGET:?}
+      LLM_DAILY_BUDGET: ${RECETTE_LLM_DAILY_BUDGET:?}
+      LLM_MONTHLY_BUDGET: ${RECETTE_LLM_MONTHLY_BUDGET:?}
+      MAX_COST_EUR_PER_TURN: ${RECETTE_MAX_COST_EUR_PER_TURN:?}
+      MAX_COST_EUR_PER_SESSION: ${RECETTE_MAX_COST_EUR_PER_SESSION:?}
+      MAX_TOKENS_PER_TURN: ${RECETTE_MAX_TOKENS_PER_TURN:?}
+      MAX_TOKENS_PER_SESSION: ${RECETTE_MAX_TOKENS_PER_SESSION:?}
+      GM_AGENTS_MEMORY_SWEEP_S: ${RECETTE_GM_AGENTS_MEMORY_SWEEP_S:?}
+      # Alertes de budget à 50 % et 80 % (lot 3) : remises à Julien par Paperclip si le .env de la préprod les pose.
+      LLM_ALERT_PAPERCLIP_URL: ${LLM_ALERT_PAPERCLIP_URL:-}
+      LLM_ALERT_PAPERCLIP_KEY: ${LLM_ALERT_PAPERCLIP_KEY:-}
+      LLM_ALERT_PAPERCLIP_ISSUE: ${LLM_ALERT_PAPERCLIP_ISSUE:-}

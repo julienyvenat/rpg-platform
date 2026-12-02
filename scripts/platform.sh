@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Pilote le compose global de la plateforme.
 #   scripts/platform.sh [--local] [-p <projet>] <commande> [args compose...]
-# Commandes : env-init | prepare | build | up | run | down | ps | logs | config | smoke | backup | restore | preprod
+# Commandes : env-init | prepare | build | up | run | down | ps | logs | config | smoke | backup | restore | preprod | recette-claude
 #             | deploy [--yes] <dépôt>=<commit>… | rollback <sauvegarde> [--identity <fichier>] [--yes]
 #   --local : ajoute compose.local.yaml (Traefik de test sur 127.0.0.1:${LOCAL_HTTPS_PORT}, CA locale + bundle système, réseau propre).
 #   -p      : nom de projet compose (défaut rpgplat ; utiliser rpgplat-test pour un essai à côté d'une vraie pile).
@@ -402,5 +402,7 @@ case "$CMD" in
   preprod) exec python3 "$ROOT/scripts/preprod.py" -p "$PROJECT" "$@" ;;
   deploy) cmd_deploy "$@" ;;
   rollback) cmd_rollback "$@" ;;
+  # Recette Claude API (préprod seulement) : recette-claude <haiku|sonnet> <plafond $>, clé sur l'entrée standard.
+  recette-claude) exec python3 "$ROOT/scripts/recette-claude.py" preprod -p "$PROJECT" "$@" ;;
   *) sed -n 2,10p "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac
