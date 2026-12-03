@@ -617,3 +617,22 @@ def test_login_gives_up_when_the_hub_route_never_comes_back():
     with pytest.raises(RuntimeError, match='HTTP 404'):
         preprod.Member(platform, 'mj', 'secret')
     assert len(slept) == 30
+
+
+def test_login_fails_fast_when_the_hub_budget_is_exhausted():
+    """Passage YVE-270 : le hub répondait 429 avec Retry-After 900 ; verify dormait, tenait le verrou de la préprod
+    et survivait à la session de l'agent."""
+    slept = []
+    platform = preprod.Platform(DOMAIN, lambda *a: (429, None, '900'), sleep=slept.append)
+    with pytest.raises(RuntimeError, match='réessayer dans 900 s'):
+        preprod.Member(platform, 'mj', 'secret')
+    assert slept == []
+
+
+def test_login_still_waits_out_the_short_traefik_limit():
+    stack, slept = FakeStack(), []
+    stack.create('mj', 'secret', False)
+    answers = [(429, None, '6')]
+    transport = lambda *a: answers.pop(0) if answers else stack(*a)  # noqa: E731
+    preprod.Member(preprod.Platform(DOMAIN, transport, sleep=slept.append), 'mj', 'secret')
+    assert slept == [7.0]

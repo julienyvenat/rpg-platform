@@ -149,6 +149,9 @@ class Http:
 
 # Juste après un (re)démarrage du hub (restauration, up), Traefik n'a pas encore republié sa route : 404, ou 502 à 504.
 ROUTE_PENDING = (404, 502, 503, 504)
+# Au-delà, la limite atteinte est celle du hub (Retry-After jusqu'à 900 s) : attendre bloquerait la commande, et avec
+# elle le verrou de la préprod, plus longtemps que la session de l'agent qui l'a lancée.
+LOGIN_WAIT_MAX = 60
 
 
 class Member:
@@ -161,6 +164,9 @@ class Member:
             status, body, retry = platform.call(name, 'POST', 'hub', '/api/v1/auth/login',
                                                 {'Origin': platform.origin('hub')},
                                                 {'username': name, 'password': password})
+            if status == 429 and float(retry or 15) > LOGIN_WAIT_MAX:  # budget du hub (30 connexions / 15 min / IP)
+                raise RuntimeError(f'connexion de {name} refusée : limite de connexions du hub atteinte, '
+                                   f'réessayer dans {int(float(retry))} s (HTTP 429)')
             if status == 429 and limited < 5:  # Traefik limite la connexion (10/min, rafale 5)
                 limited += 1
                 platform.sleep(float(retry or 15) + 1)
