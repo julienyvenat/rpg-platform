@@ -99,6 +99,20 @@ docker_run() {  # docker direct, ou via `sg docker` si la session n'a pas (encor
 
 env_value() { python3 "$ROOT/scripts/env-value.py" "$1"; }
 
+# Préprod (`up`) : mêmes entrées et resolver Traefik que la production, lus sur son hub s'il tourne. Une entrée inconnue
+# de Traefik (ex. le défaut `websecure` quand le NAS nomme la sienne `web-secure`) lui fait ignorer les routeurs : 404.
+preprod_traefik_check() {
+  local prod mine name want have bad=""
+  prod="$(docker_run inspect rpgplat-rpg-hub-1 --format '{{index .Config.Labels "traefik.http.routers.rpgplat-rpg-hub.entrypoints"}}|{{index .Config.Labels "traefik.http.routers.rpgplat-rpg-hub.tls.certresolver"}}|{{index .Config.Labels "traefik.http.routers.rpgplat-rpg-hub-http.entrypoints"}}' 2>/dev/null)" || return 0
+  mine="$(env_value TRAEFIK_HTTPS_ENTRYPOINT)"; mine="${mine:-websecure}|$(env_value TRAEFIK_CERTRESOLVER)|"
+  have="$(env_value TRAEFIK_HTTP_ENTRYPOINT)"; mine="$mine${have:-web}"
+  for name in TRAEFIK_HTTPS_ENTRYPOINT TRAEFIK_CERTRESOLVER TRAEFIK_HTTP_ENTRYPOINT; do
+    want="${prod%%|*}"; prod="${prod#*|}"; have="${mine%%|*}"; mine="${mine#*|}"
+    [ "$want" = "$have" ] || bad="$bad $name=$want"
+  done
+  [ -z "$bad" ] || { echo "erreur : préprod '$PROJECT' : Traefik différent de la production (rpgplat-rpg-hub-1) : Traefik ignorerait ses routeurs (404). À corriger dans .env :$bad" >&2; exit 2; }
+}
+
 compose() {
   local files=(-f compose.yaml)
   if [ "$LOCAL" = 1 ]; then
@@ -391,7 +405,7 @@ case "$CMD" in
   env-init) cmd_env_init "$@" ;;
   prepare) cmd_prepare ;;
   build) cmd_prepare; compose build "$@"; if [ "$LOCAL" = 1 ]; then local_certifi_paths; fi ;;
-  up) cmd_prepare; compose build; if [ "$LOCAL" = 1 ]; then local_certifi_paths; fi; compose up -d --wait --wait-timeout "${WAIT_TIMEOUT:-300}" "$@" ;;
+  up) if [ "$LOCAL" != 1 ] && [[ "${PROJECT,,}" == rpgplat-preprod* ]]; then preprod_traefik_check; fi; cmd_prepare; compose build; if [ "$LOCAL" = 1 ]; then local_certifi_paths; fi; compose up -d --wait --wait-timeout "${WAIT_TIMEOUT:-300}" "$@" ;;
   run) compose run "$@" ;;
   down) compose down "$@" ;;
   ps) compose ps "$@" ;;

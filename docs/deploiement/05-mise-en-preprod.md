@@ -49,12 +49,28 @@ s'arrêter et le signaler, ne pas contourner.
    Les mots de passe des bases sont propres à la préprod.
 5. **Compléter `.env`** avec un éditeur, **sans afficher son contenu** et sans jamais y copier une valeur de la
    production ([4. Secrets](04-secrets.md)) :
-   - `TRAEFIK_CERTRESOLVER` : le même nom de resolver que la production ;
+   - Traefik : **les mêmes entrées et le même resolver que la production**, lus sur son hub (aucun secret) :
+     ```bash
+     docker inspect rpgplat-rpg-hub-1 --format '{{index .Config.Labels "traefik.http.routers.rpgplat-rpg-hub.entrypoints"}} {{index .Config.Labels "traefik.http.routers.rpgplat-rpg-hub.tls.certresolver"}} {{index .Config.Labels "traefik.http.routers.rpgplat-rpg-hub-http.entrypoints"}}'
+     ```
+     Attendu (NAS actuel) : `web-secure default web`, à reporter dans `TRAEFIK_HTTPS_ENTRYPOINT`, `TRAEFIK_CERTRESOLVER` et
+     `TRAEFIK_HTTP_ENTRYPOINT`. Le défaut `websecure` n'existe pas sur ce Traefik : il ignorerait les routeurs (404).
+     `up` refuse une préprod dont ces valeurs diffèrent de la production (code 2, valeurs attendues affichées) ;
    - `HUB_TRUSTED_PROXIES` : le sous-réseau de `proxy-rpg` (`docker network inspect proxy-rpg --format '{{(index .IPAM.Config 0).Subnet}}'`) ;
    - `BACKUP_AGE_RECIPIENTS_FILE` : les clés **publiques** de Julien et de la paire age propre à la préprod
      ([agents/acces.md](agents/acces.md#compte-de-préprod-sur-le-nas)) ;
-   - IA : `LLM_PROVIDER`, une clé **de test** du fournisseur choisi, `MODEL_*`, `LLM_PRICES` et des plafonds bas
-     (`MAX_COST_EUR_PER_TURN=0.05`, `MAX_COST_EUR_PER_SESSION=0.50`) ;
+   - IA : `LLM_PROVIDER=openrouter`, une clé **de test** dans `OPENROUTER_API_KEY` et des plafonds bas
+     (`MAX_COST_EUR_PER_TURN=0.05`, `MAX_COST_EUR_PER_SESSION=0.50`). Le compose active le mode gratuit strict
+     (`GM_AGENTS_FREE_ONLY=true`, `rpg-gm-agents/docs/free-text-delivery.md`) : gm-agents ne démarre que si les cinq rôles
+     visent un modèle gratuit à prix nul, sinon il redémarre en boucle (`MODEL_ROUTER is not set`, `free_only_model`…) :
+     ```
+     MODEL_ROUTER=openrouter/free
+     MODEL_ARBITER=openrouter/free
+     MODEL_NARRATOR=openrouter/free
+     MODEL_DIRECTOR=openrouter/free
+     MODEL_ARCHITECT=openrouter/free
+     LLM_PRICES={"openrouter/free":{"input":0,"output":0}}
+     ```
    - **jamais la clé Claude API** (`ANTHROPIC_API_KEY`, préprod seulement, DOC-17) : elle n'est écrite dans aucun `.env` ;
      l'agent de recette la fournit à chaque recette sur l'entrée standard ([agents/acces.md](agents/acces.md#clé-claude-api)) ;
    - laisser `RPG_IMAGE_TAG=preprod` et `PLATFORM_DOMAIN=preprod.jdr.yvenat.eu`.
