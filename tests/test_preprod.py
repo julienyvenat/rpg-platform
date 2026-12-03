@@ -87,6 +87,9 @@ class FakeStack:
             campaign['members'].add(who)
             return 200, {}, None
         if service == 'hub' and parts[3] in ('campaigns', 'games'):
+            if method == 'PATCH' and (set(body) != {'names', 'gm_type', 'expected_version'}
+                                      or body['gm_type'] not in ('human', 'ai')):
+                return 422, None, None  # le hub valide le corps (Update, extra=forbid) avant tout contrôle d'accès
             campaign = self.campaigns[parts[4]]
             if who not in campaign['members']:
                 return 404, None, None

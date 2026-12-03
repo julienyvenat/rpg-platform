@@ -331,7 +331,8 @@ def roles(root, platform, out=print):
                  joueur.api('GET', 'codex', '/api/v1/universes/cote-des-brumes/entities/scenario/phare-des-brumes')[0]
                  in denied)
     report.check('joueur : ne renomme pas la campagne du MJ',
-                 joueur.api('PATCH', 'hub', mj_campaign, {'expected_version': 1, 'names': {'fr': 'x', 'en': 'x'}})[0]
+                 joueur.api('PATCH', 'hub', mj_campaign,  # corps complet : sinon le hub répond 422 sans tester l'accès
+                            {'expected_version': 1, 'names': {'fr': 'x', 'en': 'x'}, 'gm_type': 'human'})[0]
                  in denied)
     report.check('joueur : n’invite personne dans la campagne du MJ',
                  joueur.api('POST', 'hub', mj_campaign + '/invitations')[0] in denied)
