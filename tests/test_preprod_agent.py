@@ -2,7 +2,9 @@
 docs/deploiement/agents/test-de-bon-fonctionnement.md, journal du NAS, Git durci."""
 import importlib.machinery
 import importlib.util
+import getpass
 import io
+import os
 import shutil
 from pathlib import Path
 import subprocess
@@ -26,7 +28,7 @@ def config(tmp_path):
     for repo in agent.REPOS[1:]:
         (preprod / repo / '.git').mkdir(parents=True)
     return {**agent.DEFAULTS, 'PREPROD': str(preprod), 'LIB': str(tmp_path / 'lib'), 'LOG': str(tmp_path / 'log/agents.log'),
-            'LOCK': str(tmp_path / 'agent.lock')}
+            'LOCK': str(tmp_path / 'agent.lock'), 'RENDER_USER': getpass.getuser()}
 
 
 class Runner:
@@ -240,7 +242,7 @@ def test_a_symlink_left_by_the_action_is_reported(config, tmp_path):
 
 
 def test_environment_renders_compose_as_the_unprivileged_account(config):
-    env = agent.environment(config)
+    env = agent.environment({**config, 'RENDER_USER': agent.DEFAULTS['RENDER_USER']})
     assert env['RPG_AGENT_RENDER_USER'] == 'rpg-preprod' and env['RPG_AGENT_PROXY_NETWORK'] == 'proxy-rpg-preprod'
 
 
@@ -297,3 +299,26 @@ def test_refused_when_a_production_container_joins_the_preprod_traefik_network(c
     code, err, run = call(config, 'preprod', 'sante', Members())
     assert code == agent.REFUSED and 'rpgplat-rpg-hub-1' in err
     assert run.calls == []
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason='les droits du fichier ne limitent pas root')
+def test_refused_with_the_fix_when_the_render_account_cannot_read_the_env(config):
+    env_file = Path(config['PREPROD']) / '.env'
+    env_file.chmod(0o600)
+    config = {**config, 'RENDER_USER': 'root'}  # ni propriétaire ni dans le groupe du fichier
+    code, err, run = call(config, 'preprod', 'etat')
+    assert code == agent.REFUSED and run.calls == []
+    assert 'illisible par root' in err and 'chgrp root' in err
+
+
+def test_readable_by_follows_owner_group_and_others(tmp_path):
+    f = tmp_path / 'f'
+    f.write_text('x')
+    me = getpass.getuser()
+    f.chmod(0o400)
+    assert agent.readable_by(f, me)
+    f.chmod(0o040)
+    assert not agent.readable_by(f, me)  # le propriétaire n'a pas le droit, même s'il est du groupe
+    f.chmod(0o004)
+    assert not agent.readable_by(f, me) and (os.geteuid() == 0 or agent.readable_by(f, 'nobody'))
+    assert not agent.readable_by(f, 'compte-inexistant')
