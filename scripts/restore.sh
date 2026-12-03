@@ -9,13 +9,16 @@
 # Postgres), remplacement des bases puis des volumes. Les services restent arrêtés : relancer up puis smoke.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Scripts (cette copie) et dossier de travail : RPG_PLATFORM_ROOT les sépare pour la commande restreinte des agents de
+# déploiement, qui lance sa propre copie des scripts sur $PREPROD (docs/deploiement/agents/acces.md).
+SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "${RPG_PLATFORM_ROOT:-$SCRIPTS/..}" && pwd)"
 PROJECT="${RPG_PROJECT:-rpgplat}"
 if ! docker info >/dev/null 2>&1 && [ -z "${RPG_SG:-}" ]; then
   export RPG_SG=1; exec sg docker -c "$(printf '%q ' "$0" "$@")"
 fi
 die() { echo "erreur : $*" >&2; exit 1; }
-env_value() { python3 "$ROOT/scripts/env-value.py" "$1"; }
+env_value() { python3 "$SCRIPTS/env-value.py" "$1"; }
 
 SRC=""; YES=""; IDENT="${RESTORE_AGE_IDENTITY:-}"
 while [ $# -gt 0 ]; do

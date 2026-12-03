@@ -339,3 +339,35 @@ def test_un_refus_avant_la_partie_ne_laisse_aucune_depense(tmp_path, monkeypatch
     code = rc.main(['local', 'haiku', '2', '--out', str(tmp_path)], stdin=io.StringIO(KEY), root=tmp_path, environ={},
                    now=NOW)
     assert code == 2 and rc.spent(tmp_path, NOW) == (0.0, 0.0)
+
+
+def test_commande_restreinte_configuration_refusee_avant_tout_demarrage(tmp_path, monkeypatch):
+    # Agents de déploiement (lot 1) : en root, la recette applique la liste d'autorisations et sa propre surcharge.
+    monkeypatch.setenv('RPG_AGENT_GUARD', '1')
+    (tmp_path / '.env').write_text('PLATFORM_DOMAIN=preprod.jdr.yvenat.eu\n')
+    calls = []
+
+    def runner(argv, env=None):
+        calls.append((argv, env or {}))
+        return json.dumps({'name': 'rpgplat', 'services': {}}) if 'config' in argv else ''
+    with pytest.raises(rc.Refused, match='liste d'):
+        with rc.claude_gm_agents('rpgplat-preprod', tmp_path, rc.gm_env('claude-haiku-5-5', 2.0, 'r1'), KEY, runner):
+            pytest.fail('la partie ne doit pas démarrer')
+    assert calls and not [argv for argv, _ in calls if 'up' in argv]
+    assert str(rc.SCRIPTS.parent / rc.OVERRIDE) in calls[0][0]
+    assert all(KEY not in ' '.join(argv) for argv, _ in calls)
+
+
+def test_commande_restreinte_configuration_permise(tmp_path, monkeypatch):
+    monkeypatch.setenv('RPG_AGENT_GUARD', '1')
+    (tmp_path / '.env').write_text('PLATFORM_DOMAIN=preprod.jdr.yvenat.eu\n')
+    calls = []
+
+    def runner(argv, env=None):
+        calls.append((argv, env or {}))
+        return json.dumps({'name': 'rpgplat-preprod', 'services': {}}) if 'config' in argv else ''
+    with rc.claude_gm_agents('rpgplat-preprod', tmp_path, rc.gm_env('claude-haiku-5-5', 2.0, 'r1'), KEY, runner):
+        pass
+    up, back = [c for c in calls if 'up' in c[0]]
+    assert str(rc.SCRIPTS.parent / rc.OVERRIDE) in up[0] and up[1]['ANTHROPIC_API_KEY'] == KEY
+    assert 'ANTHROPIC_API_KEY' not in back[1]

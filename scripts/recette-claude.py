@@ -33,8 +33,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
+SCRIPTS = Path(__file__).resolve().parent
+# Dossier de travail : RPG_PLATFORM_ROOT le sépare des scripts pour la commande restreinte des agents de déploiement.
+ROOT = Path(os.environ.get('RPG_PLATFORM_ROOT') or SCRIPTS.parent).resolve()
+sys.path.insert(0, str(SCRIPTS))
 import preprod  # noqa: E402
 
 MODELS = {'haiku': 'claude-haiku-5-5', 'sonnet': 'claude-sonnet-5-5'}
@@ -310,12 +312,36 @@ def claude_gm_agents(project, root, env, key, runner):
     files = ['-f', 'compose.yaml'] + (['-f', 'compose.override.yaml'] if (root / 'compose.override.yaml').exists() else [])
     up = ['up', '-d', '--no-deps', '--no-build', '--force-recreate', '--wait', 'rpg-gm-agents']
     shell = {'RPG_CONTEXT_ROOT': str(root / '.build'), 'COMPOSE_PROJECT_NAME': project}
+    with_key = shell | {'RECETTE_' + k: v for k, v in env.items()} | {'ANTHROPIC_API_KEY': key}
+    # Commande restreinte des agents (RPG_AGENT_GUARD=1, root) : surcharge de cette copie des scripts, jamais celle de
+    # $PREPROD, et les deux configurations passent la liste d'autorisations avant tout démarrage.
+    override = str(SCRIPTS.parent / OVERRIDE) if os.environ.get('RPG_AGENT_GUARD') == '1' else OVERRIDE
+    guard_compose(project, root, [*files, '-f', override], with_key, runner)
+    guard_compose(project, root, files, shell, runner)
     try:  # même si la recréation avec la clé échoue (santé, image), le conteneur la porte déjà : toujours la retirer
-        runner(['docker', 'compose', '-p', project, *files, '-f', OVERRIDE, *up],
-               shell | {'RECETTE_' + k: v for k, v in env.items()} | {'ANTHROPIC_API_KEY': key})
+        runner(['docker', 'compose', '-p', project, *files, '-f', override, *up], with_key)
         yield
     finally:
         runner(['docker', 'compose', '-p', project, *files, *up], shell)
+
+
+def _module(name, path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def guard_compose(project, root, files, env, runner):
+    """Liste d'autorisations (scripts/compose-guard.py) quand la commande restreinte des agents lance la recette."""
+    if os.environ.get('RPG_AGENT_GUARD') != '1':
+        return
+    config = json.loads(runner(['docker', 'compose', '-p', project, *files, 'config', '--format', 'json'], env))
+    domain = _module('env_value', SCRIPTS / 'env-value.py').read_value(Path(root), 'PLATFORM_DOMAIN', {})
+    errors = _module('compose_guard', SCRIPTS / 'compose-guard.py').check(config, root, project, domain)
+    if errors:
+        raise Refused('configuration compose refusée par la liste d\'autorisations : ' + ' ; '.join(errors))
 
 
 def run_preprod(root, project, domain, model_id, cap, label, key, runner):
@@ -350,7 +376,7 @@ class LocalMember:
 
 
 def run_local(model_id, cap, label, key, out):
-    sys.path.insert(0, str(ROOT / 'recette'))
+    sys.path.insert(0, str(SCRIPTS.parent / 'recette'))
     from support.stack import ROOT as REPOS, Stack, missing_reason, python
     reason = missing_reason()
     if reason:

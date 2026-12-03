@@ -9,11 +9,14 @@
 # Sortie : une ligne PASS/FAIL par contrôle ; code de sortie 1 si au moins un FAIL.
 set -uo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Scripts (cette copie) et dossier de travail : RPG_PLATFORM_ROOT les sépare pour la commande restreinte des agents de
+# déploiement, qui lance sa propre copie des scripts sur $PREPROD (docs/deploiement/agents/acces.md).
+SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "${RPG_PLATFORM_ROOT:-$SCRIPTS/..}" && pwd)"
 cd "$ROOT"
 PROJECT="${RPG_PROJECT:-rpgplat}"
 LOCAL="${RPG_LOCAL:-0}"
-env_value() { python3 "$ROOT/scripts/env-value.py" "$1"; }
+env_value() { python3 "$SCRIPTS/env-value.py" "$1"; }
 DOMAIN="${PLATFORM_DOMAIN:-$(env_value PLATFORM_DOMAIN)}"
 PORT="${LOCAL_HTTPS_PORT:-$(env_value LOCAL_HTTPS_PORT)}"; PORT="${PORT:-18443}"
 [ -n "$DOMAIN" ] || { echo "PLATFORM_DOMAIN introuvable (.env)" >&2; exit 2; }
@@ -72,7 +75,7 @@ for s in hub-init codex-migrate; do
     "")
       service="${s%-*}"
       if [ "$service" = hub ]; then app=hub; else app=codex; fi
-      if docker_run exec -i "$(cid "rpg-$app")" python - "$app" < "$ROOT/scripts/check-schema.py" >/dev/null 2>&1; then
+      if docker_run exec -i "$(cid "rpg-$app")" python - "$app" < "$SCRIPTS/check-schema.py" >/dev/null 2>&1; then
         pass "rpg-$s absent : schéma effectif $app validé en lecture seule"
       else
         fail "rpg-$s absent : schéma effectif $app périmé, incomplet ou inaccessible"

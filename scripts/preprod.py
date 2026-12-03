@@ -29,14 +29,16 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
+SCRIPTS = Path(__file__).resolve().parent
+# Dossier de travail : RPG_PLATFORM_ROOT le sépare des scripts pour la commande restreinte des agents de déploiement.
+ROOT = Path(os.environ.get('RPG_PLATFORM_ROOT') or SCRIPTS.parent).resolve()
+sys.path.insert(0, str(SCRIPTS))
 from importlib import import_module  # noqa: E402
 
 read_value = import_module('env-value').read_value
 
 EDITION = 'dnd5e-srd-5.2.1'
-DEMO = ROOT / 'recette/phare-des-brumes.json'
+DEMO = SCRIPTS.parent / 'recette/phare-des-brumes.json'
 ADMIN = 'preprod-admin'
 MJ, HOTE = 'preprod-mj', 'preprod-hote'
 JOUEURS = ['preprod-joueur1', 'preprod-joueur2', 'preprod-joueur3']
@@ -403,7 +405,7 @@ def main(argv=None, environ=None):
             return 0
         if args.command == 'restore-test':
             fails = restore_test(ROOT, platform, args.project, args.identity, lambda command: subprocess.run(
-                [str(ROOT / 'scripts/platform.sh'), '-p', args.project, *command]).returncode)
+                [str(SCRIPTS / 'platform.sh'), '-p', args.project, *command]).returncode)
         elif args.command == 'verify':
             fails = verify(ROOT, platform, lambda role, sql: psql(args.project, role, sql))
         else:
