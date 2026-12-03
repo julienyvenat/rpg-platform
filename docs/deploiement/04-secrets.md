@@ -161,7 +161,9 @@ gm-agents (`hub:membership`, déjà enregistré) et clé maître ci-dessus. Tabl
 Production (FIP-3, aucun fournisseur de la plateforme) : `.env` avec **`LLM_PROVIDER=none`** (gm-agents démarre sans
 aucune clé du serveur) et **`GM_AGENTS_FREE_ONLY=false`** (le mode gratuit exige OpenRouter et refuserait `none`) :
 sans elles, `scripts/platform.sh up`, `run` et `deploy` refusent de démarrer (code 2), et gm-agents refuse lui-même tout
-fournisseur du serveur en production hors préprod (`server_provider_in_production`). Une
+fournisseur du serveur en production hors préprod (`server_provider_in_production`). La pile locale (`--local`) tourne aussi en
+mode production : `env-init --local` y écrit `LLM_PROVIDER=none` ; un `.env` local plus ancien (`LLM_PROVIDER=openrouter`
+avec une clé factice) doit passer à `LLM_PROVIDER=none` avant le prochain redémarrage de gm-agents. Une
 partie sans fournisseur choisi et accepté n'appelle alors aucun modèle. En préprod, une partie sans choix de l'hôte garde
 le fournisseur du serveur (crédit de test), une partie avec un choix n'utilise que la clé du membre.
 `scripts/check-deploiement-doc.py` refuse toute valeur au format d'une clé Fernet dans `docs/`.

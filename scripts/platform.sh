@@ -225,9 +225,9 @@ cmd_env_init() {  # env-init [domaine]
     sed -i "s/^TRAEFIK_NETWORK=.*/TRAEFIK_NETWORK=$PROJECT-proxy/" .env
     # Bootstrap smoke only; real free release tests enable the strict guard.
     sed -i 's/^GM_AGENTS_FREE_ONLY=.*/GM_AGENTS_FREE_ONLY=false/' .env
-    # Essai local : valeurs factices non secrètes pour que gm-agents démarre en mode production (aucun appel LLM n'est émis).
-    sed -i 's/^LLM_PROVIDER=.*/LLM_PROVIDER=openrouter/; s/^OPENROUTER_API_KEY=.*/OPENROUTER_API_KEY=local-test-not-a-key/; s/^MODEL_ROUTER=.*/MODEL_ROUTER=local\/test/; s/^MODEL_ARBITER=.*/MODEL_ARBITER=local\/test/; s/^MODEL_NARRATOR=.*/MODEL_NARRATOR=local\/test/; s/^MODEL_DIRECTOR=.*/MODEL_DIRECTOR=local\/test/; s/^MODEL_ARCHITECT=.*/MODEL_ARCHITECT=local\/test/' .env
-    sed -i "s#^LLM_PRICES=.*#LLM_PRICES={\"local/test\": {\"input\": 0.0, \"output\": 0.0}}#" .env
+    # Essai local : gm-agents démarre en mode production sans aucun fournisseur du serveur (LLM_PROVIDER=none, FIP-3) ;
+    # seule une partie dont l'hôte a choisi la clé d'un membre appelle un modèle.
+    sed -i 's/^LLM_PROVIDER=.*/LLM_PROVIDER=none/' .env
   fi
   [ -n "$domain" ] && sed -i "s/^PLATFORM_DOMAIN=.*/PLATFORM_DOMAIN=$domain/" .env
   local tag=""

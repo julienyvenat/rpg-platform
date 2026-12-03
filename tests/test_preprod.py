@@ -425,6 +425,16 @@ def test_env_init_of_a_preprod_sets_its_image_tag_and_domain(tmp_path):
     assert not docker_called
 
 
+def test_env_init_of_a_local_stack_has_no_server_provider(tmp_path):
+    """Lots 2 et 3 (FIP-3) : la pile locale tourne en mode production ; gm-agents y refuse tout fournisseur du serveur."""
+    root = copy_platform(tmp_path, None)
+    result, _ = run_platform(root, '--local', '-p', 'rpgplat-test', 'env-init')
+    assert result.returncode == 0, result.stderr
+    env = (root / '.env').read_text().splitlines()
+    assert 'LLM_PROVIDER=none' in env and 'GM_AGENTS_FREE_ONLY=false' in env and 'GM_AGENTS_ENV=production' in env
+    assert not any(line.startswith('OPENROUTER_API_KEY=') and line != 'OPENROUTER_API_KEY=' for line in env)
+
+
 def test_env_init_of_a_preprod_refuses_the_production_domain(tmp_path):
     root = copy_platform(tmp_path, None)
     result, _ = run_platform(root, '-p', 'rpgplat-preprod', 'env-init')
