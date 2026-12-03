@@ -296,6 +296,14 @@ def test_5_carol_invitee_enrichit_l_univers_alice_non_invitee_n_ecrit_rien(stack
                         json={"conversation_id": "studio-alice", "provider": "openrouter", "model": "openrouter/auto",
                               "api_key": "sk-or-v1-cle-d-alice", "messages": [{"role": "user", "content": "x"}]})
     assert refused.status_code in (403, 404)
+    # Même en appelant gm-agents directement avec son jeton du codex, l'IA d'alice ne peut rien écrire : le codex refuse.
+    stack.command("gm-agents", op="studio_script", items=[
+        {"tool_calls": [{"tool": "creator_create_entity", "arguments": {"entity": entity("faction", "intrus", "Intrus")}}]},
+        "Impossible."])
+    direct = stack.api("gm-agents", "POST", "/api/v1/studio/assistant", stack.user_token("alice", "codex"), json={
+        "universe_id": U, "conversation_id": "studio-alice", "provider": "openrouter", "model": "openrouter/auto",
+        "api_key": "sk-or-v1-cle-d-alice", "messages": [{"role": "user", "content": "Ajoute une faction."}]}).json()
+    assert direct["writes"] == [{"tool": "creator_create_entity", "ok": False, "error": "not_found"}]
     assert codex(stack, "bob", "GET", "/entities/faction/intrus", expect=None).status_code == 404
 
 
@@ -328,7 +336,7 @@ def test_6_une_carte_est_importee_et_les_lieux_y_sont_places(stack):
 
 
 # ---------------------------------------------------------------- critère 7
-def test_7_un_univers_starfinder_est_cree_en_texte_seul_et_la_table_signale_l_absence_de_regles(stack):
+def test_7_un_univers_starfinder_est_cree_en_texte_seul(stack):
     bob = state["bob"]
     editions = bob.ok("creator_list_rule_editions")
     assert any(e.get("text_only") for e in editions["items"]), editions

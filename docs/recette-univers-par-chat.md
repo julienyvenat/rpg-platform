@@ -4,7 +4,9 @@ CDC « Créer un univers par chat » v1.0 (validé le 27/11/2026), lot 9 : un un
 puis joué. La recette a deux parties :
 
 1. **Automatique** (`recette/test_univers_par_chat.py`). Elle tourne sur la vraie pile. Les Claude sont simulés par des
-   clients MCP de test qui appellent les mêmes outils qu'un vrai Claude (CDC §13). Elle couvre les critères 1 à 7 du §14.
+   clients MCP de test qui appellent les mêmes outils qu'un vrai Claude (CDC §13). Elle couvre les critères 1 à 6 du §14
+   et le 7 en partie : l'univers en texte seul est créé, mais la partie qui doit signaler l'absence de règles ne peut
+   pas démarrer (écart ouvert, voir plus bas).
 2. **Manuelle** (guide ci-dessous). Un vrai Claude, avec le compte d'un membre, crée et enrichit un univers en
    discutant, sans ouvrir de formulaire (critère 1, et « puis avec un vrai Claude » du §13).
 
@@ -47,7 +49,7 @@ table et gm-agents.
 | `test_2` (critère 2) | Le tableau de bord du Studio (REST) et celui du chat (MCP) ont la même empreinte, le même résumé, la même durée, la même complexité, le même niveau et les mêmes manques. |
 | `test_3` (critère 3) | La liste de tâches contient portraits, voix, images de lieux et scènes. « Lancer » les met en file. Les agents `identities` et `prepare` les traitent toutes jusqu'à `ready`. |
 | `test_4` (critère 4) | Bob corrige Maîtresse Ondine à la main. Claude la réécrit : sa version attend en avant / après, la fiche ne change pas. Bob confirme, la nouvelle version s'applique. |
-| `test_5` (critère 5) | Bob invite carol depuis son profil, carol accepte. Son Claude ajoute la guilde des voleurs de la capitale, son PNJ et leurs liens. L'IA du Studio, avec la clé de carol, ajoute un objet ; l'écriture est notée dans la conversation du Studio. Le Claude d'alice, non invitée, ne peut rien écrire, et la route du Studio lui est refusée. |
+| `test_5` (critère 5) | Bob invite carol depuis son profil, carol accepte. Son Claude ajoute la guilde des voleurs de la capitale, son PNJ et leurs liens. L'IA du Studio, avec la clé de carol, ajoute un objet ; l'écriture est notée dans la conversation du Studio. Le Claude d'alice, non invitée, ne peut rien écrire. La route du Studio lui est refusée, et même en appelant gm-agents directement avec son jeton, son IA n'écrit rien (le codex refuse). |
 | `test_6` (critère 6) | Le manque « aucune carte » est signalé. Claude importe une carte PNG (carte du monde, deux lieux placés) et une scène Foundry VTT, dont la note « Tour du Guet » place le lieu du même nom. Il déplace Port-Sel. Les manques de carte disparaissent. |
 | `test_7` (critère 7) | Claude voit l'édition « texte seul » et crée « Les Étoiles mortes » en texte seul, système déclaré « Starfinder ». |
 | `test_7_bis` (critère 7) | **xfail, écart ouvert** : voir ci-dessous. |
