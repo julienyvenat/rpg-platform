@@ -21,7 +21,7 @@
 #     Inversement, un .env de préprod (tag `preprod` ou domaine `preprod.*`) est refusé avec tout autre projet (code 2).
 #   - hors préprod, `up` / `run` / `deploy` sans `--local` refusent de partir (code 2) si ANTHROPIC_API_KEY (clé Claude API de test)
 #     est dans le shell ou le fichier d'environnement (CA-16).
-#   - hors préprod, `up` / `run` sans `--local` refusent aussi de partir (code 2) avec le faux fournisseur réactif de
+#   - hors préprod, `up` / `run` / `deploy` sans `--local` refusent aussi de partir (code 2) avec le faux fournisseur réactif de
 #     gm-agents (LLM_PROVIDER=fake) ou GM_AGENTS_ENV autre que production (CDC Fournisseurs d'IA, FIP-3, lot 6).
 # Rien ne publie, ne pousse ni ne touche aux conteneurs hors du projet nommé.
 set -euo pipefail
