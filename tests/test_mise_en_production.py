@@ -215,6 +215,32 @@ def test_deploy_refuses_a_platform_version_whose_documentation_lags_behind(platf
     assert calls == [] and heads(root)['rpg-platform'] == versions['rpg-platform'][0]
 
 
+def test_rehearsal_shows_on_the_preprod_that_a_lagging_documentation_blocks_the_deployment(platform):
+    """Lot 6 : `preprod doc-en-retard` essaie de déployer un commit jetable (version en place + secret non documenté) ;
+    deploy le refuse (code 3) sans sauvegarde ni mise à jour, et le commit n'est ni extrait ni rattaché à une branche."""
+    root, versions = platform
+    (root / '.env').write_text('PLATFORM_DOMAIN=preprod.jdr.yvenat.eu\nRPG_IMAGE_TAG=preprod\n')
+    branches = git(root, 'for-each-ref', '--format=%(refname) %(objectname)')
+    result, calls = run(root, '-p', 'rpgplat-preprod', 'preprod', 'doc-en-retard')
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert 'PASS  documentation en retard : mise en production refusée (code 3)' in result.stdout
+    assert "PASS  rien n'a été sauvegardé ni mis à jour" in result.stdout
+    assert 'secret absent de docs/deploiement/04-secrets.md : REPETITION_DOC_EN_RETARD_API_KEY' in result.stderr
+    assert calls == [] and heads(root)['rpg-platform'] == versions['rpg-platform'][0]
+    assert git(root, 'for-each-ref', '--format=%(refname) %(objectname)') == branches
+    assert git(root, 'status', '--porcelain', '--untracked-files=no') == ''
+
+
+def test_rehearsal_reports_a_deployment_that_ignores_a_lagging_documentation(platform):
+    root, versions = platform
+    (root / '.env').write_text('PLATFORM_DOMAIN=preprod.jdr.yvenat.eu\nRPG_IMAGE_TAG=preprod\n')
+    (root / 'scripts/check-deploiement-doc.py').write_text('import sys\nsys.exit(0)\n')  # contrôle retiré
+    commit(root, 'contrôle retiré')
+    result, calls = run(root, '-p', 'rpgplat-preprod', 'preprod', 'doc-en-retard')
+    assert result.returncode == 1
+    assert 'FAIL  documentation en retard : mise en production refusée (code 3)' in result.stdout
+
+
 def test_preprod_deploy_keeps_its_project(platform):
     root, versions = platform
     (root / '.env').write_text(f'PLATFORM_DOMAIN=preprod.jdr.yvenat.eu\nRPG_IMAGE_TAG=preprod\n')
@@ -341,3 +367,13 @@ def test_vault_note_points_to_the_documentation_without_copying_it():
         assert f'docs/deploiement/{part.name}' in note
     assert len(note.splitlines()) < 60  # une synthèse, pas une copie
     assert '```' not in note  # aucune commande recopiée : elles vivent dans la documentation
+
+
+def test_rehearsal_procedure_never_targets_the_production_and_covers_the_whole_chain():
+    """Lot 6 : la répétition à blanc ne lance aucune commande sur le projet de production (DOC-20)."""
+    text = (ROOT / 'docs/deploiement/repetition.md').read_text()
+    commands = [line for line in text.splitlines() if 'scripts/platform.sh ' in line and '`scripts/platform.sh`' not in line]
+    assert commands and all('scripts/platform.sh -p rpgplat-preprod ' in line for line in commands)
+    for step in ('restore-test --identity', 'deploy $T', 'preprod roles', 'preprod doc-en-retard', 'rollback "$B"'):
+        assert step in text
+    assert 'repetition.md' in (ROOT / 'docs/deploiement/README.md').read_text()

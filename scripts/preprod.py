@@ -5,6 +5,7 @@
     scripts/platform.sh -p rpgplat-preprod preprod verify   # la préprod ne contient que ces données de test (DOC-15, DOC-16)
     scripts/platform.sh -p rpgplat-preprod preprod roles    # tests de sécurité par rôle de la checklist (DOC-9)
     scripts/platform.sh -p rpgplat-preprod preprod restore-test --identity <fichier>   # test de restauration (DOC-12)
+    scripts/platform.sh -p rpgplat-preprod preprod doc-en-retard   # répétition : doc en retard => deploy refusé (DOC-25)
 
 Refuse de partir (code 2, avant toute action) hors d'un projet `rpgplat-preprod*` dont le domaine commence par
 `preprod.` : ce script n'écrit jamais dans la production. Bibliothèque standard seulement (Python du NAS).
@@ -382,11 +383,41 @@ def restore_test(root, platform, project, identity, run, out=print, now=time.str
     return report.fails
 
 
+def doc_lag_test(root, run, out=print):
+    """Répétition (lot 6, DOC-25) : `deploy` refuse une version de rpg-platform dont la documentation est en retard (code 3),
+    avant toute sauvegarde ou mise à jour. La version essayée est un commit jetable : la version en place plus un secret
+    absent de docs/deploiement/, écrit par la plomberie git (ni extrait, ni rattaché à une branche, ni poussé).
+
+    `run(args)` lance `scripts/platform.sh -p <projet> <args…>` et rend son code de sortie."""
+    report = Report(out)
+    git = lambda *args, **kw: subprocess.run(['git', '-C', str(root), *args], check=True, capture_output=True,  # noqa: E731
+                                             text=True, **kw).stdout.strip()
+    head, backups = git('rev-parse', 'HEAD'), root / 'backups'
+    before = sorted(backups.iterdir()) if backups.is_dir() else []
+    env_example = git('show', 'HEAD:.env.example') + '\nREPETITION_DOC_EN_RETARD_API_KEY=\n'
+    blob = git('hash-object', '-w', '--stdin', input=env_example)
+    index = root / '.git' / 'repetition-index'
+    try:
+        env = {**os.environ, 'GIT_INDEX_FILE': str(index), 'GIT_AUTHOR_NAME': 'repetition', 'GIT_AUTHOR_EMAIL': 'repetition@preprod',
+               'GIT_COMMITTER_NAME': 'repetition', 'GIT_COMMITTER_EMAIL': 'repetition@preprod'}
+        git('read-tree', head, env=env)
+        git('update-index', '--cacheinfo', f'100644,{blob},.env.example', env=env)
+        lagging = git('commit-tree', git('write-tree', env=env), '-p', head, '-m', 'répétition : secret non documenté',
+                      env=env)
+    finally:
+        index.unlink(missing_ok=True)
+    report.check('documentation en retard : mise en production refusée (code 3)',
+                 run(['deploy', '--yes', f'rpg-platform={lagging}']) == 3)
+    after = sorted(backups.iterdir()) if backups.is_dir() else []
+    report.check("rien n'a été sauvegardé ni mis à jour", git('rev-parse', 'HEAD') == head and after == before)
+    return report.fails
+
+
 def main(argv=None, environ=None):
     environ = os.environ if environ is None else environ
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     parser.add_argument('-p', dest='project', default=environ.get('RPG_PROJECT', ''))
-    parser.add_argument('command', choices=['seed', 'verify', 'roles', 'restore-test'])
+    parser.add_argument('command', choices=['seed', 'verify', 'roles', 'restore-test', 'doc-en-retard'])
     parser.add_argument('--identity', default=environ.get('RESTORE_AGE_IDENTITY', ''),
                         help='identité age privée de la préprod (restore-test)')
     args = parser.parse_args(argv)
@@ -398,14 +429,16 @@ def main(argv=None, environ=None):
         print('erreur : ' + str(refused), file=sys.stderr)
         return 2
     platform = Platform(domain, Http())
+    run = lambda command: subprocess.run([str(SCRIPTS / 'platform.sh'), '-p', args.project, *command]).returncode  # noqa: E731
     try:
         if args.command == 'seed':
             seed(ROOT, platform, lambda name, password, admin: create_account(
                 hub_command(args.project, admin), name, password))
             return 0
         if args.command == 'restore-test':
-            fails = restore_test(ROOT, platform, args.project, args.identity, lambda command: subprocess.run(
-                [str(SCRIPTS / 'platform.sh'), '-p', args.project, *command]).returncode)
+            fails = restore_test(ROOT, platform, args.project, args.identity, run)
+        elif args.command == 'doc-en-retard':
+            fails = doc_lag_test(ROOT, run)
         elif args.command == 'verify':
             fails = verify(ROOT, platform, lambda role, sql: psql(args.project, role, sql))
         else:

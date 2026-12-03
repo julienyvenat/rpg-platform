@@ -29,9 +29,12 @@ s'arrêter et le signaler, ne pas contourner.
    du NAS ; le joker de la production ne couvre pas ce second niveau ([3. Prérequis](03-prerequis.md#domaines-et-dns)).
    Attendu : `getent hosts hub.preprod.jdr.yvenat.eu` et `getent hosts table.preprod.jdr.yvenat.eu` renvoient l'adresse
    du NAS.
-2. **Traefik** : rien à créer. La préprod utilise le réseau `proxy-rpg` et le resolver ACME de la production ; Traefik
-   demande les certificats de `*.preprod.jdr.yvenat.eu` au premier appel. Attendu :
-   `docker network inspect proxy-rpg --format '{{range .Containers}}{{.Name}} {{end}}'` contient le conteneur Traefik.
+2. **Traefik** : la préprod utilise le resolver ACME de la production, mais pas son réseau : un conteneur de la préprod
+   joindrait sinon les services de la production en direct. Créer une fois le réseau `proxy-rpg-preprod` et y relier le
+   seul Traefik ([agents/acces.md](agents/acces.md#réseau-traefik-de-la-préprod)) ; Traefik demande les certificats de
+   `*.preprod.jdr.yvenat.eu` au premier appel. Attendu :
+   `docker network inspect proxy-rpg-preprod --format '{{range .Containers}}{{.Name}} {{end}}'` → `traefik` (et, une fois
+   démarrée, les conteneurs `rpgplat-preprod-*`).
 3. **Code** : cloner `rpg-platform` et les sept services dans `$PREPROD`, aux commits à tester :
    ```bash
    git clone git@github.com:julienyvenat/rpg-platform.git $PREPROD && cd $PREPROD
@@ -56,7 +59,9 @@ s'arrêter et le signaler, ne pas contourner.
      Attendu (NAS actuel) : `web-secure default web`, à reporter dans `TRAEFIK_HTTPS_ENTRYPOINT`, `TRAEFIK_CERTRESOLVER` et
      `TRAEFIK_HTTP_ENTRYPOINT`. Le défaut `websecure` n'existe pas sur ce Traefik : il ignorerait les routeurs (404).
      `up` refuse une préprod dont ces valeurs diffèrent de la production (code 2, valeurs attendues affichées) ;
-   - `HUB_TRUSTED_PROXIES` : le sous-réseau de `proxy-rpg` (`docker network inspect proxy-rpg --format '{{(index .IPAM.Config 0).Subnet}}'`) ;
+   - `TRAEFIK_NETWORK=proxy-rpg-preprod` et `HUB_TRUSTED_PROXIES` = son sous-réseau
+     (`docker network inspect proxy-rpg-preprod --format '{{(index .IPAM.Config 0).Subnet}}'`) ; l'installation des accès
+     des agents écrit ces deux valeurs ;
    - `BACKUP_AGE_RECIPIENTS_FILE` : les clés **publiques** de Julien et de la paire age propre à la préprod
      ([agents/acces.md](agents/acces.md#compte-de-préprod-sur-le-nas)) ;
    - IA : `LLM_PROVIDER=openrouter`, une clé **de test** dans `OPENROUTER_API_KEY` et des plafonds bas
@@ -156,8 +161,11 @@ La préprod est prête : passer la [checklist](06-checklist-production.md).
 
 ## Mise à jour de la préprod (chaque nouvelle version)
 
-1. `cd $PREPROD` puis, pour chaque dépôt modifié, `git -C <dépôt> fetch` (et `git fetch` pour `rpg-platform`). Attendu :
-   aucune erreur.
+1. `cd $PREPROD` puis, pour chaque dépôt modifié, récupérer `main` avec la clé SSH de Julien : les origines de `$PREPROD`
+   sont en HTTPS avec le jeton de lecture de `root` ([agents/acces.md](agents/acces.md#compte-de-préprod-sur-le-nas)), un
+   `git fetch` sans argument échoue donc faute d'identifiants :
+   `git -C <dépôt> fetch git@github.com:julienyvenat/<dépôt>.git +refs/heads/main:refs/remotes/origin/main`
+   (`git fetch …` sans `-C` pour `rpg-platform`). Attendu : aucune erreur.
 2. Mise à jour, avec la commande de la production ([7. Migration en production](07-migration-production.md), étape 3) :
    ```bash
    scripts/platform.sh -p rpgplat-preprod deploy --yes <dépôt>=<commit à tester>…
