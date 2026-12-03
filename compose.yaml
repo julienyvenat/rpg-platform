@@ -87,6 +87,8 @@ services:
       # « Claude comme MJ » : adresses de retour admises pour les connecteurs Claude (la boucle locale l'est toujours).
       # La ressource OAuth vaut https://gm-agents.<domaine>/claude/mcp (déduite de HUB_GM_AGENTS_ORIGIN).
       HUB_CLAUDE_REDIRECT_HOSTS: ${HUB_CLAUDE_REDIRECT_HOSTS:-claude.ai,claude.com}
+      # Fournisseurs d'IA (FIP-7) : clé maître Fernet des clés des membres, hors base ; absente = enregistrement désactivé.
+      HUB_PROVIDER_KEY_FILE: /run/provider-key/master.key
     entrypoint: ["python", "-c"]
     command:
       - |
@@ -114,6 +116,13 @@ services:
     tmpfs: *tmp
     volumes:
       - hub_data:/var/hub
+      # Clé maître des fournisseurs d'IA : dossier 700 / master.key 600 appartenant à HUB_UID (créé vide par `prepare`).
+      - type: bind
+        source: ${HUB_PROVIDER_KEY_DIRECTORY:-./.local/provider-key/hub}
+        target: /run/provider-key
+        read_only: true
+        bind:
+          create_host_path: true
     environment: *hub-env
     depends_on:
       rpg-hub-init:
@@ -220,6 +229,13 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      # Même clé maître que le hub (copie appartenant à MEDIA_UID) : déchiffre la clé OpenRouter d'un membre au moment de l'appel.
+      - type: bind
+        source: ${MEDIA_PROVIDER_KEY_DIRECTORY:-./.local/provider-key/media}
+        target: /run/provider-key
+        read_only: true
+        bind:
+          create_host_path: true
     environment:
       MEDIA_DATA_DIR: /var/media
       # SQLite sur le volume : l'image media n'embarque pas de pilote PostgreSQL (extra `integration`).
@@ -232,6 +248,8 @@ services:
       # Secret du client machine `media` (recommandé : media obtient et renouvelle ses jetons lui-même) : fichier `hub.secret`
       # DANS le même dossier que hub.token (MEDIA_HUB_TOKEN_DIRECTORY), mode 600, propriétaire MEDIA_UID. Absent = aucun jeton émis.
       MEDIA_HUB_SECRET_FILE: /run/hub-identity/hub.secret
+      # Modèles personnels : la clé OpenRouter vient du hub (« Mes fournisseurs d'IA »), chiffrée avec cette clé maître.
+      MEDIA_CREDENTIAL_KEY_FILE: /run/provider-key/master.key
       MEDIA_ALLOWED_HOSTS: media.${PLATFORM_DOMAIN},media.${PLATFORM_DOMAIN}:*
       MEDIA_BUDGET_EUR: ${MEDIA_BUDGET_EUR:-0}
       MEDIA_USD_TO_EUR: ${MEDIA_USD_TO_EUR:-}

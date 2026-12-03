@@ -78,6 +78,31 @@ La même commande sert en préprod, depuis `$PREPROD` : `scripts/platform.sh -p 
   ([9. Sauvegardes](09-sauvegardes-restauration.md#restaurer)).
 - Migration SQLite → Postgres de media, characters, gm-agents : non décidée, hors de cette version.
 
+### Clés OpenRouter de media vers le hub
+
+Une seule fois, à la mise en production des fournisseurs d'IA (rpg-hub migration `0010`, rpg-media sans saisie de clé).
+Si media n'avait pas de clé Fernet (`MEDIA_CREDENTIAL_KEY_FILE` jamais posé, option personnelle désactivée), il n'y a rien à
+migrer : seulement l'étape 1. Si `compose.override.yaml` pose `MEDIA_CREDENTIAL_KEY_FILE` vers l'ancienne clé, **retirer
+cette ligne** : sinon media garde l'ancienne clé et ne peut pas lire les clés du hub.
+Les membres qui avaient enregistré une clé OpenRouter dans media la retrouvent dans « Mes fournisseurs d'IA », cochée
+pour leurs images et voix, sans la ressaisir ; un membre qui avait déjà saisi une clé dans le hub la garde telle quelle
+(comptée « kept », pas cochée pour les médias à sa place : il la coche lui-même s'il le souhaite). Aucune clé n'est affichée par ces commandes.
+
+1. Créer la clé maître ([4. Secrets](04-secrets.md#fournisseurs-dia-des-membres-clé-maître)) et garder l'**ancienne** clé
+   Fernet de media à part, dans le dossier monté de media et **propriété** de `MEDIA_UID` (`read_private_file` refuse un
+   fichier d'un autre propriétaire) : `sudo install -o <MEDIA_UID> -g <MEDIA_GID> -m 600 <ancienne clé>
+   .local/provider-key/media/old.key` (sudo : le dossier, 700, appartient à `MEDIA_UID`).
+2. Déployer hub et media (`deploy`, ci-dessus). Media lit désormais la clé maître ; ses anciennes clés restent en base.
+3. Exporter, rechiffrées avec la clé maître :
+   `docker exec rpgplat-rpg-media-1 rpg-media export-provider-keys /var/media/provider-keys.json --old-key-file /run/provider-key/old.key`.
+   Attendu : `Exported: <n>, conflicts …: <m>` (un membre qui avait deux clés différentes est à prévenir : il ressaisit la sienne).
+4. Importer dans le hub :
+   `docker cp rpgplat-rpg-media-1:/var/media/provider-keys.json - | docker exec -i rpgplat-rpg-hub-1 sh -c 'umask 077; tar -xO > /tmp/provider-keys.json && rpg-hub import-provider-keys /tmp/provider-keys.json; rm -f /tmp/provider-keys.json'`.
+   Attendu : `Imported: <n>, kept …, unknown user: 0`.
+5. Vérifier qu'un membre concerné voit `••••` et les 4 derniers caractères de sa clé dans « Mes fournisseurs d'IA », puis
+   effacer : `docker exec rpgplat-rpg-media-1 rpg-media purge-local-keys`, `docker exec rpgplat-rpg-media-1 rm /var/media/provider-keys.json`
+   et l'ancienne clé `old.key`.
+
 ## Détail technique
 
 Ordre et raisons (JWKS, clients machine, bascule de `compose.override.yaml`) : [`../deployment.md`](../deployment.md),
