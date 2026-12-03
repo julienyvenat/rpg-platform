@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Accès des agents de déploiement à la préprod (CDC Agents de déploiement, lot 1) : à lancer par Julien, en root.
 #   sudo bash deploy/preprod/agent/install.sh --preprod <dossier de la préprod> --production <dossier de production> \
-#        --commit <commit de rpg-platform sur main> [--reseau-traefik proxy-rpg]
+#        --commit <commit de rpg-platform sur main> [--reseau-traefik proxy-rpg-preprod]
 #   sudo bash deploy/preprod/agent/install.sh --revoquer        # tout couper : compte verrouillé, sudo et clés retirés
 # Installe (idempotent) : copie des scripts au commit donné dans /usr/local/lib/rpg-preprod (root), commande restreinte
 # /usr/local/sbin/rpg-preprod-agent, compte rpg-preprod (sans mot de passe, hors docker/sudo), une règle sudo vers la
@@ -26,7 +26,7 @@ die() { echo "erreur : $*" >&2; exit 1; }
 step() { echo "== $*"; }
 [ "$(id -u)" = 0 ] || die "à lancer avec sudo"
 
-PREPROD="" PRODUCTION="" COMMIT="" REVOKE=0 PROXY_NETWORK=proxy-rpg
+PREPROD="" PRODUCTION="" COMMIT="" REVOKE=0 PROXY_NETWORK=proxy-rpg-preprod
 while [ $# -gt 0 ]; do
   case "$1" in
     --preprod) PREPROD="${2:?}"; shift 2 ;;
@@ -125,7 +125,21 @@ for d in "$PRODUCTION/.local" "$PRODUCTION/backups"; do
 done
 echo "$PREPROD/.env lisible par $USER_NAME (640) ; secrets de $PRODUCTION illisibles par lui"
 
-step "4 ter. Montages des conteneurs : copies de root hors de la préprod ($BINDS)"
+step "4 ter. Réseau Traefik propre à la préprod ($PROXY_NETWORK)"
+# La préprod ne partage pas le réseau des services de la production : sinon un conteneur de la préprod les joindrait en
+# direct, sans Traefik (limitation de débit, HUB_TRUSTED_PROXIES).
+[ "$PROXY_NETWORK" != proxy-rpg ] || die "proxy-rpg est le réseau de la production : réseau propre à la préprod exigé"
+docker network inspect "$PROXY_NETWORK" >/dev/null 2>&1 \
+  || die "réseau $PROXY_NETWORK absent : docker network create $PROXY_NETWORK, puis l'ajouter aux réseaux du Traefik (docs/deploiement/agents/acces.md#réseau-traefik-de-la-préprod)"
+members="$(docker network inspect "$PROXY_NETWORK" --format '{{range .Containers}}{{.Name}} {{end}}')"
+[[ " $members " == *" traefik "* ]] || die "le conteneur traefik n'est pas relié à $PROXY_NETWORK : l'ajouter à ses réseaux et le recréer"
+for m in $members; do
+  case "$m" in traefik|rpgplat-preprod-*) ;; *) die "$m est relié à $PROXY_NETWORK : seuls traefik et la préprod le sont" ;; esac
+done
+SUBNET="$(docker network inspect "$PROXY_NETWORK" --format '{{(index .IPAM.Config 0).Subnet}}')"
+echo "$PROXY_NETWORK : $SUBNET, membres : $members"
+
+step "4 quater. Montages des conteneurs : copies de root hors de la préprod ($BINDS)"
 # Aucun conteneur ne monte un chemin de \$PREPROD (un commit de main pourrait le remplacer par un lien que Docker suivrait).
 install -d -o root -g root -m 755 "$BINDS" "$BINDS/hub-identity"
 rm -rf "$BINDS/postgres-init.new"; cp -r "$LIB/deploy/postgres/init" "$BINDS/postgres-init.new"
@@ -138,12 +152,13 @@ for svc in media table codex characters; do
     else install -d -m 700 "$BINDS/hub-identity/$svc"; fi
   fi
 done
-python3 -I - "$PREPROD/.env" "$BINDS" <<'PY'
+python3 -I - "$PREPROD/.env" "$BINDS" "$PROXY_NETWORK" "$SUBNET" <<'PY'
 import pathlib, re, sys
 env, binds = pathlib.Path(sys.argv[1]), sys.argv[2]
 want = {'POSTGRES_INIT_DIRECTORY': f'{binds}/postgres-init', 'MEDIA_HUB_TOKEN_DIRECTORY': f'{binds}/hub-identity/media',
         'TABLE_HUB_SECRET_DIRECTORY': f'{binds}/hub-identity/table', 'CODEX_HUB_SECRET_DIRECTORY': f'{binds}/hub-identity/codex',
-        'CHARACTERS_HUB_SECRET_DIRECTORY': f'{binds}/hub-identity/characters'}
+        'CHARACTERS_HUB_SECRET_DIRECTORY': f'{binds}/hub-identity/characters',
+        'TRAEFIK_NETWORK': sys.argv[3], 'HUB_TRUSTED_PROXIES': sys.argv[4]}
 text = env.read_text()
 for key, value in want.items():
     line = f'{key}={value}'
@@ -152,7 +167,8 @@ for key, value in want.items():
         text = text.rstrip('\n') + '\n' + line + '\n'
 env.write_text(text)
 PY
-echo "$BINDS : postgres-init (copie de $LIB), hub-identity/{media,table,codex,characters} ; .env de la préprod mis à jour"
+echo "$BINDS : postgres-init (copie de $LIB), hub-identity/{media,table,codex,characters}"
+echo ".env de la préprod : montages ci-dessus, TRAEFIK_NETWORK=$PROXY_NETWORK, HUB_TRUSTED_PROXIES=$SUBNET"
 
 step "5. Clés SSH des agents (privées dans $KEYS, à copier dans Paperclip Secrets puis à effacer)"
 install -d -o root -g root -m 700 "$KEYS"

@@ -136,14 +136,27 @@ après une modification de la commande, de `platform.sh` ou de la liste d'autori
 
 Le NAS est joignable depuis le conteneur Paperclip en SSH (port 22) à `192.168.0.4` et `172.17.0.1`.
 
+### Réseau Traefik de la préprod
+
+La préprod ne partage pas le réseau `proxy-rpg` des services de la production : un conteneur de la préprod les
+joindrait en direct, sans Traefik (ni limitation de débit, ni `HUB_TRUSTED_PROXIES`). Avant l'installation, Julien crée
+un réseau propre à la préprod et y relie le seul Traefik :
+
+```bash
+docker network create proxy-rpg-preprod
+# /home/julieny/docker/docker-compose.yml : ajouter proxy-rpg-preprod aux réseaux du service traefik
+# et le déclarer (external: true, name: proxy-rpg-preprod), comme proxy-rpg ; puis :
+cd /home/julieny/docker && docker compose up -d traefik
+docker network inspect proxy-rpg-preprod --format '{{range .Containers}}{{.Name}} {{end}}'
+```
+
+Attendu : `traefik`. L'installation refuse `proxy-rpg`, un réseau absent ou relié à autre chose que `traefik` et la
+préprod, puis règle `TRAEFIK_NETWORK` et `HUB_TRUSTED_PROXIES` (sous-réseau de ce réseau) dans le `.env` de la préprod ;
+la commande restreinte refuse aussi `proxy-rpg`. Les conteneurs de la préprod changent de réseau au prochain
+`deployer`.
+
 ### Limites connues
 
-- **Réseau Traefik partagé** : la préprod est sur `proxy-rpg`, comme les services de la production. Un conteneur de la
-  préprod peut donc joindre directement `rpgplat-rpg-*-1` sans passer par Traefik (ni limitation de débit ni en-têtes
-  ajoutés par Traefik ; `HUB_TRUSTED_PROXIES` couvre ce sous-réseau). Correction recommandée (Julien) : un réseau
-  `proxy-rpg-preprod` relié au seul Traefik (`docker network create proxy-rpg-preprod`, puis l'ajouter aux réseaux du
-  Traefik), `TRAEFIK_NETWORK=proxy-rpg-preprod` et `HUB_TRUSTED_PROXIES` de ce réseau dans le `.env` de la préprod, et
-  `--reseau-traefik proxy-rpg-preprod` à l'installation.
 - **Images de la production** : un Dockerfile peut encore composer le nom d'une image de la production par des `ARG` et
   la lire pendant la construction. Ces images ne contiennent que du code, sans secret (les secrets sont dans `.env`).
 - **Construction simultanée** : une construction de la production lancée par Julien **pendant** une construction de

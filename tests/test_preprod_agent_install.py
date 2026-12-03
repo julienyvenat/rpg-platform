@@ -63,3 +63,10 @@ def test_compose_is_rendered_by_an_account_that_cannot_read_production_secrets()
 def test_allowusers_is_never_introduced_where_there_was_none():
     head, tail = TEXT.split('cat > "$SSHD_DROPIN"', 1)
     assert 'before="$(sshd -T' in head and "sshd n'a aucune liste AllowUsers" in head
+
+
+def test_a_traefik_network_of_its_own_is_required():
+    assert 'PROXY_NETWORK=proxy-rpg-preprod' in TEXT
+    assert 'proxy-rpg est le réseau de la production' in TEXT
+    assert 'traefik|rpgplat-preprod-*) ;;' in TEXT  # aucun conteneur de la production sur ce réseau
+    assert "'TRAEFIK_NETWORK': sys.argv[3], 'HUB_TRUSTED_PROXIES': sys.argv[4]" in TEXT

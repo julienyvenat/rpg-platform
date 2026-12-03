@@ -144,7 +144,7 @@ compose() {
     if ! RPG_CONTEXT_ROOT="$ROOT/.build" COMPOSE_PROJECT_NAME="$PROJECT" "${render[@]}" docker compose -p "$PROJECT" \
            "${files[@]}" config --format json > "$dir/compose.json" 2> "$dir/err" \
        || ! python3 -I "$SCRIPTS/compose-guard.py" --root "$ROOT" --project "$PROJECT" --domain "$(env_value PLATFORM_DOMAIN)" \
-           --proxy-network "${RPG_AGENT_PROXY_NETWORK:-proxy-rpg}" --binds-root "${RPG_AGENT_BINDS_ROOT:-/var/lib/rpg-preprod/binds}" \
+           --proxy-network "${RPG_AGENT_PROXY_NETWORK:-proxy-rpg-preprod}" --binds-root "${RPG_AGENT_BINDS_ROOT:-/var/lib/rpg-preprod/binds}" \
            < "$dir/compose.json" >&2; then
       tail -n 5 "$dir/err" >&2; rm -rf "$dir"
       echo "erreur : configuration compose refusée par la liste d'autorisations : rien n'a été démarré" >&2; exit 5

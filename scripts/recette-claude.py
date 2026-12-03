@@ -364,7 +364,7 @@ def guarded_config(project, root, files, env, runner, out):
     text = runner([*prefix, 'docker', 'compose', '-p', project, *files, 'config', '--format', 'json'], render)
     config = json.loads(text)
     domain = _module('env_value', SCRIPTS / 'env-value.py').read_value(Path(root), 'PLATFORM_DOMAIN', {})
-    proxy = os.environ.get('RPG_AGENT_PROXY_NETWORK') or 'proxy-rpg'
+    proxy = os.environ.get('RPG_AGENT_PROXY_NETWORK') or 'proxy-rpg-preprod'
     binds = os.environ.get('RPG_AGENT_BINDS_ROOT') or guard.BINDS_ROOT
     errors = guard.check(config, root, project, domain, proxy, binds)
     if errors:

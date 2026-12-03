@@ -238,7 +238,12 @@ def test_a_symlink_left_by_the_action_is_reported(config, tmp_path):
 
 def test_environment_renders_compose_as_the_unprivileged_account(config):
     env = agent.environment(config)
-    assert env['RPG_AGENT_RENDER_USER'] == 'rpg-preprod' and env['RPG_AGENT_PROXY_NETWORK'] == 'proxy-rpg'
+    assert env['RPG_AGENT_RENDER_USER'] == 'rpg-preprod' and env['RPG_AGENT_PROXY_NETWORK'] == 'proxy-rpg-preprod'
+
+
+def test_refused_on_the_traefik_network_of_production(config):
+    code, err, run = call({**config, 'PROXY_NETWORK': 'proxy-rpg'}, 'preprod', 'sante')
+    assert code == agent.REFUSED and 'proxy-rpg' in err and run.calls == []
 
 
 def test_remettre_refuses_a_manifest_pointing_outside_main(config, hub):

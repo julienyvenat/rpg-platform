@@ -37,7 +37,7 @@ Interdits communs, sans exception (AGD-6 à AGD-10) :
 
 | # | Étape | Page | Qui |
 |---|---|---|---|
-| 1 | Créer le compte de préprod sur le NAS et ses deux clés SSH (`deploy/preprod/agent/install.sh`), puis les jetons GitHub | [Accès et révocation](acces.md#installer) | Julien |
+| 1 | Créer le réseau Traefik de la préprod, puis le compte de préprod sur le NAS et ses deux clés SSH (`deploy/preprod/agent/install.sh`), puis les jetons GitHub | [Réseau](acces.md#réseau-traefik-de-la-préprod), [Installer](acces.md#installer) | Julien |
 | 2 | Enregistrer les secrets dans Paperclip Secrets | [Accès et révocation](acces.md#secrets-paperclip) | Julien |
 | 3 | Soumettre les trois embauches, puis les approuver | [Création dans Paperclip](creation-paperclip.md) | Chief of Staff, puis Julien |
 | 4 | Lier les secrets à chaque agent | [Création dans Paperclip](creation-paperclip.md#lier-les-secrets) | Julien |

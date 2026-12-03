@@ -299,7 +299,7 @@ esac
 ''')
     (bin_dir / 'docker').chmod(0o755)
     env = {**os.environ, 'PATH': f'{bin_dir}:{os.environ["PATH"]}', 'RPG_AGENT_GUARD': '1',
-           'RPG_PLATFORM_ROOT': str(root), 'RPG_AGENT_BINDS_ROOT': str(tmp_path / 'binds')}
+           'RPG_PLATFORM_ROOT': str(root), 'RPG_AGENT_BINDS_ROOT': str(tmp_path / 'binds'), 'RPG_AGENT_PROXY_NETWORK': 'proxy-rpg'}
     done = subprocess.run([str(ROOT / 'scripts/platform.sh'), '-p', PROJECT, 'run', '--rm', '--no-deps', 'rpg-hub', 'true'],
                           env=env, capture_output=True, text=True)
     calls = (tmp_path / 'docker.log').read_text() if (tmp_path / 'docker.log').exists() else ''

@@ -35,7 +35,7 @@ DEFAULTS = {
     'GITHUB_OWNER': 'julienyvenat',
     'LOCK': '/run/rpg-preprod-agent.lock',
     'RENDER_USER': 'rpg-preprod',
-    'PROXY_NETWORK': 'proxy-rpg',
+    'PROXY_NETWORK': 'proxy-rpg-preprod',
     'BINDS_ROOT': '/var/lib/rpg-preprod/binds',
 }
 # Chemins de $PREPROD que root lit, écrit ou monte : jamais des liens symboliques (ils mèneraient hors de la préprod).
@@ -139,6 +139,8 @@ def parse(role, command):
 def check_preprod(config):
     """La cible est bien la préprod : dossier existant, .env de préprod (tag et domaine)."""
     root = Path(config['PREPROD'])
+    if config['PROXY_NETWORK'] == 'proxy-rpg':  # celui de la production : la préprod joindrait ses services en direct
+        raise Refused('réseau Traefik proxy-rpg partagé avec la production : réseau propre à la préprod exigé')
     env_file = root / '.env'
     if not root.is_dir() or not env_file.is_file():
         raise Refused(f'préprod introuvable : {root}')
