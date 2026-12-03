@@ -535,3 +535,54 @@ def test_prepare_does_not_report_a_secret_missing_from_a_directory_the_operator_
         hidden.chmod(0o700)
     assert 'table/hub.secret absent' not in result.stderr
     assert 'codex/hub.secret absent' in result.stderr
+
+
+PROD_LABELS = 'web-secure|default|web'  # entrées et resolver de Traefik lus sur le hub de production (docker inspect)
+
+
+def run_platform_with_production(root, *args, labels=PROD_LABELS):
+    """Faux `docker` : `inspect` répond par les étiquettes Traefik du hub de production (ou échoue si `labels` est None)."""
+    marker = root / 'docker-called'
+    inspect = f"printf '%s\\n' '{labels}'; return 0" if labels is not None else 'return 1'
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith(('RPG_', 'COMPOSE_', 'PLATFORM_', 'TRAEFIK_')) and key != 'ANTHROPIC_API_KEY'}
+    env['BASH_FUNC_docker%%'] = (f'() {{ if [ "$1" = inspect ]; then {inspect}; fi; '
+                                 f'[ "$1" = info ] || touch {marker}; return 0; }}')
+    result = subprocess.run([str(root / 'scripts/platform.sh'), *args], cwd=root, env=env,
+                            capture_output=True, text=True, timeout=120)
+    return result, marker.exists()
+
+
+PREPROD_ENV = 'PLATFORM_DOMAIN=preprod.jdr.yvenat.eu\nRPG_IMAGE_TAG=preprod\n'
+
+
+def test_preprod_up_refuses_traefik_entrypoints_unknown_to_the_production_traefik(tmp_path):
+    """Premier déploiement (YVE-149) : `websecure` (défaut) au lieu de `web-secure` → Traefik ignore les routeurs, 404."""
+    root = copy_platform(tmp_path, PREPROD_ENV + 'TRAEFIK_HTTPS_ENTRYPOINT=websecure\nTRAEFIK_CERTRESOLVER=default\n')
+    result, compose_called = run_platform_with_production(root, '-p', 'rpgplat-preprod', 'up')
+    assert result.returncode == 2, result.stderr
+    assert 'TRAEFIK_HTTPS_ENTRYPOINT=web-secure' in result.stderr
+    assert 'TRAEFIK_HTTP_ENTRYPOINT' not in result.stderr  # `web` par défaut, identique à la production
+    assert not compose_called
+
+
+def test_preprod_up_refuses_a_certresolver_different_from_production(tmp_path):
+    root = copy_platform(tmp_path, PREPROD_ENV + 'TRAEFIK_HTTPS_ENTRYPOINT=web-secure\n')
+    result, compose_called = run_platform_with_production(root, '-p', 'rpgplat-preprod', 'up')
+    assert result.returncode == 2, result.stderr
+    assert 'TRAEFIK_CERTRESOLVER=default' in result.stderr
+    assert not compose_called
+
+
+def test_preprod_up_with_the_production_traefik_settings_goes_on(tmp_path):
+    root = copy_platform(tmp_path, PREPROD_ENV + 'TRAEFIK_HTTPS_ENTRYPOINT=web-secure\nTRAEFIK_CERTRESOLVER=default\n')
+    result, compose_called = run_platform_with_production(root, '-p', 'rpgplat-preprod', 'up')
+    assert 'TRAEFIK_' not in result.stderr, result.stderr
+    assert "rpg-rules n'est pas un dépôt git" in result.stderr  # garde-fou franchi : `prepare` a commencé
+
+
+def test_preprod_up_without_a_running_production_does_not_check_traefik(tmp_path):
+    root = copy_platform(tmp_path, PREPROD_ENV)
+    result, compose_called = run_platform_with_production(root, '-p', 'rpgplat-preprod', 'up', labels=None)
+    assert 'TRAEFIK_' not in result.stderr, result.stderr
+    assert "rpg-rules n'est pas un dépôt git" in result.stderr  # garde-fou franchi : `prepare` a commencé
