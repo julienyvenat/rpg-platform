@@ -166,7 +166,8 @@ Les logs des serveurs et bibliothèques doivent respecter la même règle.
 ### Contexte d'une action et propagation (page santé, lot 0, SA-7)
 
 Pour retrouver tout le chemin d'une action d'un service à l'autre, chaque
-service garde le **contexte de l'action en cours** (variables de contexte
+service (les sept services applicatifs ; rpg-platform n'exécute aucun service,
+seulement l'assemblage) garde le **contexte de l'action en cours** (variables de contexte
 Python) et l'ajoute automatiquement à **chacune** de ses lignes de log, y
 compris les événements de bibliothèque :
 
@@ -193,7 +194,8 @@ Propagation :
   Le `request_id` de chaque commande (UUID imposé par le protocole) devient
   l'identifiant du contexte pendant son traitement ; l'accusé, l'erreur et
   les appels sortants le portent, et le service journalise un événement par
-  commande (type, résultat, durée).
+  commande (type, résultat, durée), sauf les battements `ping` et les aperçus
+  en direct (`zone.preview`), trop fréquents pour valoir une ligne chacun.
 - **Tâches de fond** : une tâche lancée par une action (tour de l'IA MJ,
   génération de média) hérite de son contexte, donc de son `request_id`.
   Une tâche périodique sans action d'origine génère son propre UUID par
@@ -205,7 +207,7 @@ Chaque ligne passe, juste avant l'écriture, par un filtre de motifs qui
 remplace par `[redacted]` : jetons JWT, en-têtes `Bearer`, clés d'API au
 format connu (`sk-…`, `sk-ant-…`, `sk-or-…`, `AIza…`), blocs de clé privée
 PEM, couples `password=`, `secret=`, `token=`, `api_key=` (et `:`),
-identifiants dans une URL (`://utilisateur:motdepasse@`) et paramètres de
+identifiants placés dans une URL (utilisateur et mot de passe avant `@`) et paramètres de
 signature d'URL (`sig`, `signature`, `X-Amz-Signature`). Le filtre est un
 filet de sécurité : la liste blanche de champs et les messages fixes restent
 la protection principale. Les contenus privés (limites des joueurs, secrets
