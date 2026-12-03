@@ -152,7 +152,8 @@ docker network inspect proxy-rpg-preprod --format '{{range .Containers}}{{.Name}
 
 Attendu : `traefik`. L'installation refuse `proxy-rpg`, un réseau absent ou relié à autre chose que `traefik` et la
 préprod, puis règle `TRAEFIK_NETWORK` et `HUB_TRUSTED_PROXIES` (sous-réseau de ce réseau) dans le `.env` de la préprod ;
-la commande restreinte refuse aussi `proxy-rpg`. Les conteneurs de la préprod changent de réseau au prochain
+la commande restreinte refuse aussi `proxy-rpg` et, à chaque appel, un réseau relié à autre chose que `traefik` et la
+préprod. Les conteneurs de la préprod changent de réseau au prochain
 `deployer`.
 
 ### Limites connues
@@ -162,6 +163,10 @@ la commande restreinte refuse aussi `proxy-rpg`. Les conteneurs de la préprod c
 - **Construction simultanée** : une construction de la production lancée par Julien **pendant** une construction de
   la préprod pourrait encore réutiliser son cache BuildKit avant qu'il soit vidé. Ne pas construire la production
   pendant un passage en préprod.
+- **API de Traefik** : la préprod joint Traefik sur son réseau. Avec `api.insecure = true` (cas du NAS au 03/12/2026,
+  `/home/julieny/docker/traefik.toml`, avec `debug = true`), son API en lecture seule et ses pages `pprof` répondent sur
+  le port 8080 de tous ses réseaux : la configuration de routage est lisible (pas de secret, aucune écriture).
+  Recommandé (Julien) : `insecure = false`, `debug = false`, et le tableau de bord par un routeur protégé.
 - **Builder BuildKit** : la purge vise le builder par défaut de root ; un builder dédié à la préprod
   (`docker buildx create --name rpg-preprod`) supprimerait tout partage de cache, à envisager.
 - **Contrôle textuel des sources** : une clé `include` écrite autrement en YAML (échappement, clé complexe) échappe au

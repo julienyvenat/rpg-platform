@@ -163,6 +163,19 @@ def check_paths(root):
         raise Refused('dépôt absent de la préprod : ' + ', '.join(missing))
 
 
+def check_network(config, env, run):
+    """Le réseau Traefik de la préprod ne relie que traefik et la préprod (un conteneur de la production ajouté plus tard
+    serait joignable en direct par le code de main)."""
+    net = config['PROXY_NETWORK']
+    done = run(['docker', 'network', 'inspect', net, '--format', '{{range .Containers}}{{.Name}} {{end}}'], env,
+               capture=True)
+    if done.returncode:
+        raise Refused(f'réseau Traefik {net} introuvable')
+    others = [m for m in done.stdout.split() if m != 'traefik' and not m.startswith(PROJECT + '-')]
+    if others:
+        raise Refused(f'réseau {net} relié à autre chose que traefik et la préprod : ' + ', '.join(others))
+
+
 def repo_dir(root, repo):
     return root if repo == 'rpg-platform' else root / repo
 
@@ -266,6 +279,7 @@ def main(argv=None, environ=None, config=None, run=run_command, stderr=sys.stder
         root = check_preprod(config)
         check_paths(root)
         env = environment(config)
+        check_network(config, env, run)
         if sub != 'etat':  # une seule action à la fois sur la préprod (deux passages la casseraient)
             lock = open(config['LOCK'], 'a')
             try:

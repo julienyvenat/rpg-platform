@@ -34,6 +34,8 @@ class Runner:
         self.calls, self.code = [], code
 
     def __call__(self, argv, env, capture=False, cwd=None):
+        if argv[:3] == ['docker', 'network', 'inspect']:  # réseau Traefik de la préprod : traefik seul
+            return SimpleNamespace(returncode=0, stdout='traefik ', stderr='')
         self.calls.append((argv, env, cwd))
         return SimpleNamespace(returncode=self.code, stdout='', stderr='')
 
@@ -229,7 +231,8 @@ def test_refused_when_root_would_follow_a_symlink_of_the_preprod(config, tmp_pat
 def test_a_symlink_left_by_the_action_is_reported(config, tmp_path):
     class Planting(Runner):
         def __call__(self, argv, env, capture=False, cwd=None):
-            (Path(config['PREPROD']) / 'backups').symlink_to(tmp_path)
+            if argv[0] != 'docker':  # l'action, pas le contrôle du réseau
+                (Path(config['PREPROD']) / 'backups').symlink_to(tmp_path)
             return super().__call__(argv, env, capture, cwd)
     code, err, _ = call(config, 'preprod', 'sauvegarder', Planting())
     assert code == 70 and 'alerte : lien symbolique' in err
@@ -282,3 +285,15 @@ def test_refused_when_a_link_hides_deep_under_local(config, tmp_path):
     (deep / 'historique.jsonl').symlink_to('/etc/profile.d/rpg.sh')
     code, err, run = call(config, 'recette', 'sante')
     assert code == agent.REFUSED and 'historique.jsonl' in err and run.calls == []
+
+
+def test_refused_when_a_production_container_joins_the_preprod_traefik_network(config):
+    class Members(Runner):
+        def __call__(self, argv, env, capture=False, cwd=None):
+            if argv[:3] == ['docker', 'network', 'inspect']:
+                return SimpleNamespace(returncode=0, stdout='traefik rpgplat-preprod-rpg-hub-1 rpgplat-rpg-hub-1 ',
+                                       stderr='')
+            return super().__call__(argv, env, capture, cwd)
+    code, err, run = call(config, 'preprod', 'sante', Members())
+    assert code == agent.REFUSED and 'rpgplat-rpg-hub-1' in err
+    assert run.calls == []
