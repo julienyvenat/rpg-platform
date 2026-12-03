@@ -29,11 +29,14 @@ les sorties se collent telles quelles dans la tâche, puis dans le [rapport](mod
    ```
    Attendu : que des `PASS`, code 0, puis rien d'affiché par `find`. Sinon,
    `sudo chown -R "$(id -u):$(id -g)" <chemins affichés>` et relancer le `find`.
-2. **Identité age de la préprod**, copiée le temps de la répétition dans un fichier 600 :
+2. **Identité age de la préprod**, copiée le temps de la répétition dans un fichier 600. Les destinataires des
+   sauvegardes sont, comme pour `backup.sh`, `BACKUP_AGE_RECIPIENT` et les lignes du fichier `BACKUP_AGE_RECIPIENTS_FILE`
+   (l'une ou l'autre peut être vide) :
    ```bash
    ID="$(mktemp)"; sudo cat /etc/rpg-preprod/age-identity.txt > "$ID"
-   sed 's/#.*//;s/[[:space:]]//g' "$(python3 scripts/env-value.py BACKUP_AGE_RECIPIENTS_FILE)" \
-     | grep -qxF "$(age-keygen -y "$ID")" && echo identite-ok
+   RF="$(python3 scripts/env-value.py BACKUP_AGE_RECIPIENTS_FILE)"
+   { python3 scripts/env-value.py BACKUP_AGE_RECIPIENT; [ -z "$RF" ] || cat "$RF"; } \
+     | sed 's/#.*//;s/[[:space:]]//g;/^$/d' | grep -qxF "$(age-keygen -y "$ID")" && echo identite-ok
    ```
    Attendu : `identite-ok`. Sinon, les sauvegardes de la préprod ne sont pas chiffrées pour cette clé : ajouter sa clé
    publique à `BACKUP_AGE_RECIPIENTS_FILE` ([agents/acces.md](agents/acces.md#installer)).
@@ -43,7 +46,9 @@ les sorties se collent telles quelles dans la tâche, puis dans le [rapport](mod
    versions | tee ~/repetition-avant.txt
    (cd <dossier de production> && versions)
    ```
-   Attendu : deux fois huit lignes `<dépôt> <commit>`.
+   Attendu : une ligne `<dépôt> <commit>` par dépôt extrait. Huit pour la préprod ; neuf pour la production au 03/12/2026,
+   qui a aussi `rpg-kit` extrait (la bibliothèque d'identité, vendorée en roue dans chaque service : sa ligne est
+   informative, `deploy` ne la cible pas).
 4. **Récupérer `main`** de chaque dépôt, par la clé SSH de Julien (les origines de `$PREPROD` sont en HTTPS, avec le jeton
    de lecture de `root` : un `git fetch` sans argument échoue faute d'identifiants) :
    ```bash
@@ -66,7 +71,10 @@ les sorties se collent telles quelles dans la tâche, puis dans le [rapport](mod
    scripts/platform.sh -p rpgplat-preprod preprod restore-test --identity "$ID"
    ```
    Attendu : six lignes `PASS`, puis `test de restauration du <JJ/MM/AAAA> : PASS`, code 0
-   ([9. Sauvegardes](09-sauvegardes-restauration.md#test-de-restauration-régulier)).
+   ([9. Sauvegardes](09-sauvegardes-restauration.md#test-de-restauration-régulier)). Une préprod antérieure à `e8ef43a`
+   n'attend pas toujours que Traefik republie les routes après un redémarrage : `connexion de … refusée (HTTP 404)`
+   (corrigé par rpg-platform#36) est alors transitoire, relancer la commande ; `FAIL santé après restauration` avec des
+   404 (corrigé par #35) aussi, relancer `scripts/platform.sh -p rpgplat-preprod smoke` et le noter dans le rapport.
 
 ## B. Mise en préprod, qui est ici la mise en production à blanc
 
@@ -126,7 +134,11 @@ GitHub, la case 7 est l'étape 6.
     scripts/platform.sh -p rpgplat-preprod rollback "$B" --identity "$ID"
     ```
     Retaper `rpgplat-preprod`. Attendu : une ligne `<dépôt> → <commit>` par dépôt, les services `Healthy`, que des `PASS`,
-    puis `retour arrière terminé en <N> min <N> s`, en moins de 15 minutes (DOC-11), code 0.
+    puis `retour arrière terminé en <N> min <N> s`, en moins de 15 minutes (DOC-11), code 0. Si la version d'avant est
+    antérieure à `2132914` (rpg-platform#35 ; `git merge-base --is-ancestor 2132914 <commit rpg-platform de l'étape 3>`
+    échoue), son `smoke` n'attend pas que Traefik republie les routes : des `FAIL` `/healthz` en 404 juste après le
+    redémarrage, et le code 1, sont alors transitoires. Relancer `scripts/platform.sh -p rpgplat-preprod smoke` : que
+    des `PASS` attendus.
 14. ```bash
     versions | diff ~/repetition-avant.txt - && echo versions-identiques
     scripts/platform.sh -p rpgplat-preprod preprod verify
