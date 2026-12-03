@@ -25,7 +25,7 @@ les sorties se collent telles quelles dans la tâche, puis dans le [rapport](mod
    ```bash
    cd $PREPROD
    scripts/platform.sh -p rpgplat-preprod smoke
-   sudo find . -xdev \( -path ./backups -o -path ./.local/hub-identity \) -prune -o ! -user "$(id -un)" -print | head
+   sudo find . -xdev \( -path './backups/*' -o -path './.local/hub-identity/*' \) -prune -o ! -user "$(id -un)" -print | head
    ```
    Attendu : que des `PASS`, code 0, puis rien d'affiché par `find`. Sinon,
    `sudo chown -R "$(id -u):$(id -g)" <chemins affichés>` et relancer le `find`.
@@ -77,11 +77,11 @@ les sorties se collent telles quelles dans la tâche, puis dans le [rapport](mod
    ```
    Attendu : `config-ok`.
 8. ```bash
-   time scripts/platform.sh -p rpgplat-preprod deploy $T 2>&1 | tee ~/repetition-deploy.log
+   time scripts/platform.sh -p rpgplat-preprod deploy $T 2>&1 | tee ~/repetition-deploy.log; echo "code ${PIPESTATUS[0]}"
    ```
    Retaper `rpgplat-preprod` à la question. Attendu : `point de retour arrière : …/backups/rpgplat-preprod-<horodatage>`,
    une ligne `<dépôt> → <commit>` par cible, les services `Healthy`, que des `PASS`, puis `mise en production terminée`,
-   code 0. Noter la durée (`real`) et le dossier :
+   et `code 0`. Noter la durée (`real`) et le dossier :
    ```bash
    B=$(sed -n 's/^point de retour arrière : //p' ~/repetition-deploy.log); echo "$B"
    ```
