@@ -71,3 +71,8 @@ def test_a_traefik_network_of_its_own_is_required():
     assert 'proxy-rpg est le réseau de la production' in TEXT
     assert 'traefik|rpgplat-preprod-*) ;;' in TEXT  # aucun conteneur de la production sur ce réseau
     assert "'TRAEFIK_NETWORK': sys.argv[3], 'HUB_TRUSTED_PROXIES': sys.argv[4]" in TEXT
+
+
+def test_reinstall_keeps_the_public_keys_once_the_private_ones_are_shredded():
+    assert '[ -f "$KEYS/$role.pub" ] || {' in TEXT
+    assert '[ -f "$KEYS/$role" ] || ssh-keygen' not in TEXT
