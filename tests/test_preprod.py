@@ -595,3 +595,25 @@ def test_preprod_up_without_a_running_production_does_not_check_traefik(tmp_path
     result, compose_called = run_platform_with_production(root, '-p', 'rpgplat-preprod', 'up', labels=None)
     assert 'TRAEFIK_' not in result.stderr, result.stderr
     assert "rpg-rules n'est pas un dépôt git" in result.stderr  # garde-fou franchi : `prepare` a commencé
+
+
+def test_login_waits_a_bounded_time_for_the_hub_route_after_a_restart():
+    """Répétition YVE-151 : restore-test échouait sur « connexion de preprod-mj refusée (HTTP 404) » juste après la
+    restauration, Traefik n'ayant pas encore republié la route du hub."""
+    stack, slept = FakeStack(), []
+    stack.create('mj', 'secret', False)
+    answers = [(404, None, None), (502, None, None)]
+
+    def transport(user, method, url, headers, body):
+        return answers.pop(0) if answers else stack(user, method, url, headers, body)
+
+    member = preprod.Member(preprod.Platform(DOMAIN, transport, sleep=slept.append), 'mj', 'secret')
+    assert member.csrf == 'csrf-mj' and slept == [3, 3]
+
+
+def test_login_gives_up_when_the_hub_route_never_comes_back():
+    slept = []
+    platform = preprod.Platform(DOMAIN, lambda *a: (404, None, None), sleep=slept.append)
+    with pytest.raises(RuntimeError, match='HTTP 404'):
+        preprod.Member(platform, 'mj', 'secret')
+    assert len(slept) == 30

@@ -147,18 +147,28 @@ class Http:
         return status, value, retry
 
 
+# Juste après un (re)démarrage du hub (restauration, up), Traefik n'a pas encore republié sa route : 404, ou 502 à 504.
+ROUTE_PENDING = (404, 502, 503, 504)
+
+
 class Member:
     """Session hub d'un compte de test (cookie + CSRF) et jetons par audience, comme e2e/lib.py."""
 
     def __init__(self, platform, name, password):
         self.platform, self.name, self.tokens = platform, name, {}
-        for _ in range(6):  # Traefik limite la connexion (10/min, rafale 5)
+        limited = routing = 0
+        while True:
             status, body, retry = platform.call(name, 'POST', 'hub', '/api/v1/auth/login',
                                                 {'Origin': platform.origin('hub')},
                                                 {'username': name, 'password': password})
-            if status != 429:
+            if status == 429 and limited < 5:  # Traefik limite la connexion (10/min, rafale 5)
+                limited += 1
+                platform.sleep(float(retry or 15) + 1)
+            elif status in ROUTE_PENDING and routing < 30:  # hub redémarré : Traefik republie sa route avec retard
+                routing += 1
+                platform.sleep(3)
+            else:
                 break
-            platform.sleep(float(retry or 15) + 1)
         if status != 200:
             raise RuntimeError(f'connexion de {name} refusée (HTTP {status})')
         self.csrf, self.sub = body['csrf_token'], body['user']['id']
