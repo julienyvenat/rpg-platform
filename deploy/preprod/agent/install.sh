@@ -175,7 +175,9 @@ echo ".env de la préprod : montages ci-dessus, TRAEFIK_NETWORK=$PROXY_NETWORK, 
 step "5. Clés SSH des agents (privées dans $KEYS, à copier dans Paperclip Secrets puis à effacer)"
 install -d -o root -g root -m 700 "$KEYS"
 for role in preprod recette; do
-  [ -f "$KEYS/$role" ] || ssh-keygen -q -t ed25519 -N '' -C "jdr-agent-$role" -f "$KEYS/$role"
+  # Réinstallation : la clé privée est effacée après son dépôt dans Paperclip ; on garde la publique, sinon les agents
+  # perdraient l'accès. Une nouvelle paire n'est créée qu'à la première installation (ou après effacement des deux).
+  [ -f "$KEYS/$role.pub" ] || { rm -f "$KEYS/$role"; ssh-keygen -q -t ed25519 -N '' -C "jdr-agent-$role" -f "$KEYS/$role"; }
 done
 install -d -o root -g root -m 755 "$HOME_DIR/.ssh"
 {

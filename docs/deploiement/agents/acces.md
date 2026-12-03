@@ -132,7 +132,8 @@ prochaine recréation (le prochain `deployer`). Attendu : neuf étapes `== …`,
 des actions restantes : relancer `sshd` (`sudo systemctl reload ssh`), copier les deux clés privées de
 `/root/rpg-preprod-cles/` dans Paperclip Secrets puis les effacer (`shred -u`), ajouter la clé publique age de la préprod
 à `BACKUP_AGE_RECIPIENTS_FILE`, et la clé d'hôte du NAS à donner aux agents (`known_hosts`). Le script demande le jeton
-GitHub de lecture sans l'afficher. Le relancer est sans risque ; c'est aussi ainsi qu'on met à jour la copie des scripts
+GitHub de lecture sans l'afficher. Le relancer est sans risque (il garde le jeton, l'identité age et les clés publiques
+des agents, même après l'effacement des clés privées) ; c'est aussi ainsi qu'on met à jour la copie des scripts
 après une modification de la commande, de `platform.sh` ou de la liste d'autorisations (nouveau commit relu).
 
 Le NAS est joignable depuis le conteneur Paperclip en SSH (port 22) à `192.168.0.4` et `172.17.0.1`.
