@@ -7,6 +7,9 @@ par ligne, une réponse JSON) :
   {"op": "calls"}  -> {"llm": requêtes au modèle, "http": requêtes HTTP reçues}
   {"op": "prompted", "text": "..."}  -> {"count": requêtes au modèle dont un message contient ce texte}
   {"op": "prompts", "schema": "PlayerRecap"}  -> {"prompts": messages de chaque requête à sortie structurée de ce titre}
+  {"op": "studio_script", "items": [...]}  -> l'IA du MEMBRE dans le Studio (lot 7 de l'univers par chat) répond selon ce
+      script (éléments du FakeProvider : texte, ou {"tool_calls": [{"tool", "arguments"}]}) au lieu d'appeler son fournisseur
+  {"op": "studio_keys"}  -> {"keys": [[fournisseur, clé]] reçus du Studio}, pour vérifier que c'est la clé du membre
 """
 import asyncio
 import json
@@ -17,6 +20,7 @@ import time
 
 import uvicorn
 from rpg_gm_agents.api.app import create_app
+from rpg_gm_agents.llm.fake import FakeProvider
 from rpg_gm_agents.services import build_services
 
 svc = build_services()
@@ -36,6 +40,14 @@ async def thinking(request):
     return await complete(request)
 
 provider.complete = thinking
+studio_keys = []
+
+
+def studio(items):
+    def make(name, key):
+        studio_keys.append([name, key])
+        return FakeProvider(list(items))
+    return make
 
 
 class Counted:
@@ -68,6 +80,11 @@ for line in sys.stdin:
         out = {"prompts": ["\n".join(str(message.content or "") for message in request.messages)
                            for request in provider.requests
                            if (request.response_schema or {}).get("title") == command["schema"]]}
+    elif command["op"] == "studio_script":
+        svc.studio_assistant.provider_factory = studio(command["items"])
+        out = {"ok": True}
+    elif command["op"] == "studio_keys":
+        out = {"keys": studio_keys}
     else:
         out = {"error": "unknown op"}
     print(json.dumps(out), flush=True)

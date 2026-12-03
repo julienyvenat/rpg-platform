@@ -37,6 +37,8 @@ génère des mots de passe aléatoires (mode 600, rien n'est affiché).
 - `MEDIA_UID`/`MEDIA_GID` : propriétaire du dossier de jeton/secret du hub pour media (`MEDIA_HUB_TOKEN_DIRECTORY`) ; `TABLE_*`, `CODEX_*`,
   `CHARACTERS_*` `_UID`/`_GID` (défaut 10001) et `<SERVICE>_HUB_SECRET_DIRECTORY` : dossier du secret hub de table, codex, characters (voir le runbook)
 - `GM_AGENTS_CODEX_PLAYER_VIEW` : vide = fermé ; `projection` seulement après déploiement du codex patché (runbook, section 6)
+- `CODEX_GM_AGENTS_ORIGIN` (fixé dans `compose.yaml` : `https://gm-agents.<domaine>`) : l'onglet « Assistant IA » du Studio
+  relaie à gm-agents le message du créateur et sa clé IA (univers par chat, lot 7 ; aucune clé de la plateforme)
 - gm-agents : `LLM_PROVIDER`, `OPENROUTER_API_KEY`, `MODEL_*`, `LLM_PRICES` (obligatoires en production)
 - `RPG_IMAGE_TAG`, `POSTGRES_IMAGE` (surcharges optionnelles)
 - Variables d'origine des services : `CHARACTERS_UI_ORIGIN`, `CODEX_UI_ORIGIN` et `CODEX_HUB_ORIGIN` sont **actives** (lues par

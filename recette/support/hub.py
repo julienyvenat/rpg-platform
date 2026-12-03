@@ -58,7 +58,8 @@ CLIENTS = {
 }
 MEMBERS = {
     "characters": {"rpg-hub": ["hub:membership", "hub:read"], "rpg-codex": ["codex:read"]},
-    "codex": {"rpg-hub": ["hub:membership"], "rpg-media": ["media:read", "media:prepare"]},
+    # media:generate : cartes générées du codex (univers par chat, lot 6), comme en production (docs/deployment.md).
+    "codex": {"rpg-hub": ["hub:membership"], "rpg-media": ["media:read", "media:prepare", "media:generate"]},
     "media": {"rpg-hub": ["hub:membership"]},
 }
 secrets = {name: issuer.register_service(admin.id, cookies["admin"], name, grants, {}) for name, grants in CLIENTS.items()}
