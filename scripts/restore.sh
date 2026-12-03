@@ -44,7 +44,7 @@ grep -q 'AGE-SECRET-KEY' "$IDENT" || die "$IDENT ne contient pas d'identité age
 
 # --- Noms de fichiers : liste blanche stricte (aucun nom du dossier de sauvegarde n'est jamais interprété par un shell).
 DB_ALLOWED="hub table codex media characters gm_agents"
-VOL_ALLOWED="hub_data media_data characters_data codex_data gm_agents_data table_data"
+VOL_ALLOWED="hub_data rules_data media_data characters_data codex_data gm_agents_data table_data"
 in_list() { case " $2 " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 DBS=(); VOLS=()
 shopt -s nullglob

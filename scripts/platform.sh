@@ -176,7 +176,8 @@ prepare_secret_dir() {
     echo "attention : $dir appartient à l'UID $(stat -c %u "$dir"), pas à ${prefix}_UID ($uid) : $svc ne pourra pas lire son secret ; à corriger : sudo chown $uid:$(env_value "${prefix}_GID" | grep . || echo "$uid") $dir" >&2
   fi
   [ "$(stat -c %a "$dir")" = 700 ] || echo "attention : $dir n'est pas en mode 700 ($(stat -c %a "$dir"))" >&2
-  [ -f "$dir/hub.secret" ] || echo "note : $dir/hub.secret absent : $svc n'obtiendra aucun jeton de service tant que le client machine n'est pas enregistré et son secret placé (docs/deployment.md)" >&2
+  # Dossier rendu au service (700, autre UID) : l'opérateur ne peut plus voir hub.secret, ne pas le dire absent.
+  [ ! -x "$dir" ] || [ -f "$dir/hub.secret" ] || echo "note : $dir/hub.secret absent : $svc n'obtiendra aucun jeton de service tant que le client machine n'est pas enregistré et son secret placé (docs/deployment.md)" >&2
 }
 
 # --local : bundle de confiance = certificats système de l'hôte + CA locale (monté sur certifi de chaque service, voir

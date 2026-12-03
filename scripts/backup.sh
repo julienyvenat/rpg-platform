@@ -66,7 +66,7 @@ for db in $DBS; do
   echo "base $db : $(stat -c %s "$DEST/db/$db.dump.age") octets (chiffré)"
 done
 
-for vol in hub_data media_data characters_data codex_data gm_agents_data table_data; do
+for vol in hub_data rules_data media_data characters_data codex_data gm_agents_data table_data; do
   full="${PROJECT}_${vol}"
   docker volume inspect "$full" >/dev/null 2>&1 || { echo "volume $full absent : ignoré"; continue; }
   # Lecture seule, sans réseau, sans capacité sauf contournement des droits de lecture ; flux tar -> age -> fichier.
