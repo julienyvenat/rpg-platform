@@ -25,6 +25,12 @@ début de chaque passage (`JDR_GITHUB_TOKEN`, lecture seule).
    puis mets le passage en `in_review` avec cette demande comme chemin de revue.
 4. Commente le passage : rapport remis, horodatage UTC.
 
+**Passage à blanc** (`À blanc : oui` dans la description) : c'est un test des agents, rien n'est à mettre en production.
+Le résumé commence par « **À blanc : rien à mettre en production** », suivi du résultat du test (toutes les étapes
+vertes, ou l'étape en échec) ; le rapport ne propose aucune mise en production et la demande de confirmation s'intitule
+« Rapport à blanc : … ». Donne quand même la commande de retour arrière de la préprod, telle que l'agent de préprod l'a
+notée (`remettre <sauvegarde>`), pour montrer qu'elle est prête.
+
 N'invente rien : une information absente du passage est écrite « non fournie ».
 
 ## Interdits
