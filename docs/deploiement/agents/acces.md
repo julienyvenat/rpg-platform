@@ -52,18 +52,23 @@ Paperclip, ou y copier un `.env`. L'accès à Docker vaut un accès administrate
   - lance Git en root avec un environnement durci (aucun crochet `core.hooksPath=/dev/null`, `core.fsmonitor=false`,
     configuration globale ignorée, HTTPS seulement), et tout Python de l'hôte en mode isolé (`python3 -I`) : un fichier
     `json.py` ou `tarfile.py` versionné dans `$PREPROD` n'est jamais importé ;
-  - refuse d'agir, et alerte après une action, si un chemin que root lit, écrit ou monte (`.env`, `.local/…`,
-    `.build`, `backups`, `deploy/postgres/init`, `compose*.yaml`) est un lien symbolique ;
-  - pour **chaque** appel à compose (y compris la recréation de gm-agents par la recette Claude API) : fait rendre la
-    configuration (`docker compose config`) par le compte `rpg-preprod`, qui ne lit aucun secret de la production
+  - refuse d'agir, et alerte après une action, si un chemin que root lit ou écrit (`.env`, `.local/…`, `.build`,
+    `backups`, `deploy/…`, `compose*.yaml`, les dossiers des sept dépôts de services) est un lien symbolique, ou si un
+    dépôt manque ; `platform.sh` refait ce contrôle après **chaque** `git checkout` (code 5) ;
+  - pour **chaque** appel à compose (y compris la recréation de gm-agents par la recette Claude API) : refuse un fichier
+    source qui ferait lire un autre fichier (`include`, `extends`, `env_file`, `label_file`, contrôle textuel) ; fait
+    rendre la configuration (`docker compose config`) par le compte `rpg-preprod`, qui ne lit aucun secret de la production
     (un `include` ou un `env_file` qui y pointerait échoue) ; applique au rendu la **liste d'autorisations**
     `scripts/compose-guard.py` ; puis lance compose sur **ce rendu**, figé dans un fichier de root : aucun fichier de
     `$PREPROD` ne peut changer entre le contrôle et le démarrage. Pour la recette, la clé Claude API n'entre pas dans le
-    rendu : elle n'est lue qu'au lancement. Tout ce qui n'est pas explicitement permis est refusé (code 5), avant tout
-    démarrage. La liste refuse notamment :
-    - tout montage de l'hôte qui n'est pas l'un de `deploy/postgres/init` et `.local/hub-identity/<service>`, résolu
-      sans lien symbolique, **en lecture seule** et sans création par Docker : aucun conteneur ne peut écrire sur l'hôte,
-      donc y poser un lien que Docker suivrait au prochain démarrage ;
+    rendu : elle n'est lue qu'au lancement. Tout `$` du rendu doit être doublé (sinon il serait réinterpolé au
+    lancement). Tout ce qui n'est pas explicitement permis est refusé (code 5), avant tout démarrage. La liste refuse
+    notamment :
+    - tout montage de l'hôte qui n'est pas l'un de `postgres-init` et `hub-identity/<service>` sous
+      `/var/lib/rpg-preprod/binds/` (dossier de root **hors** de `$PREPROD`, rempli par l'installation), sans lien
+      symbolique, **en lecture seule** et sans création par Docker. Aucun chemin de `$PREPROD` n'est monté : ni un
+      conteneur ni un commit de `main` ne peut y poser un lien que Docker suivrait au redémarrage d'un conteneur (un
+      socket reste joignable même monté en lecture seule) ;
     - `env_file`, `secrets`, `configs`, `include` ; un contexte de construction ou un Dockerfile hors de `$PREPROD`
       (liens suivis), dans un `.git` ou un dossier qui en contient un ; `additional_contexts`, `build.secrets`,
       `build.ssh`, `build.network`, un contexte distant ;
@@ -80,6 +85,8 @@ Paperclip, ou y copier un `.env`. L'accès à Docker vaut un accès administrate
 
     Sans ce contrôle, un commit de `main` lancé en root pourrait lire le dossier de production, rejoindre le réseau de
     sa base, réutiliser ses volumes, remplacer ses images ou capter son trafic ;
+  - vide les caches BuildKit (`RUN --mount=type=cache`, partagés avec la production par le même démon Docker) avant et
+    après chaque construction de la préprod : la production ne réutilise jamais ce qu'un Dockerfile de `main` y a écrit ;
   - n'exécute qu'une action à la fois (verrou ; `etat` n'est jamais bloqué) ;
   - écrit chaque appel dans le journal du NAS (voir [Journal](#journal)).
 - Docker sans root (rootless) n'est pas retenu : la préprod doit rejoindre le réseau `proxy-rpg` du Traefik du NAS, qui
@@ -114,7 +121,10 @@ git fetch && sudo bash deploy/preprod/agent/install.sh --preprod <dossier de la 
   --production <dossier de production> --commit <commit de main>
 ```
 
-Attendu : neuf étapes `== …`, l'essai local (`docker ps` refusé, `etat` accepté, deux lignes du journal), puis la liste
+L'installation copie `deploy/postgres/init` du commit installé et les dossiers `.local/hub-identity/*` de la préprod
+(propriétaires conservés) dans `/var/lib/rpg-preprod/binds/`, et règle `POSTGRES_INIT_DIRECTORY`,
+`MEDIA_HUB_TOKEN_DIRECTORY` et `*_HUB_SECRET_DIRECTORY` du `.env` de la préprod vers eux ; les conteneurs les montent à leur
+prochaine recréation (le prochain `deployer`). Attendu : neuf étapes `== …`, l'essai local (`docker ps` refusé, `etat` accepté, deux lignes du journal), puis la liste
 des actions restantes : relancer `sshd` (`sudo systemctl reload ssh`), copier les deux clés privées de
 `/root/rpg-preprod-cles/` dans Paperclip Secrets puis les effacer (`shred -u`), ajouter la clé publique age de la préprod
 à `BACKUP_AGE_RECIPIENTS_FILE`, et la clé d'hôte du NAS à donner aux agents (`known_hosts`). Le script demande le jeton
@@ -133,10 +143,11 @@ Le NAS est joignable depuis le conteneur Paperclip en SSH (port 22) à `192.168.
   `--reseau-traefik proxy-rpg-preprod` à l'installation.
 - **Images de la production** : un Dockerfile peut encore composer le nom d'une image de la production par des `ARG` et
   la lire pendant la construction. Ces images ne contiennent que du code, sans secret (les secrets sont dans `.env`).
-- **Montage après un déploiement refusé** : si un commit de `main` remplace `deploy/postgres/init` par un lien, le
-  déploiement est refusé, mais le conteneur Postgres déjà créé suivrait ce lien à son prochain redémarrage (en lecture
-  seule). L'agent de préprod lance alors `remettre`, qui remet le code de la sauvegarde ; la commande signale le lien
-  (`alerte`).
+- **Construction simultanée** : une construction de la production lancée par Julien **pendant** une construction de
+  la préprod pourrait encore réutiliser son cache BuildKit avant qu'il soit vidé. Ne pas construire la production
+  pendant un passage en préprod.
+- **Fichiers lisibles par tous** : le rendu par `rpg-preprod` lit tout fichier du NAS lisible par tous. Un secret doit
+  donc toujours être en 600 (ou sans lecture pour « autres ») ; l'installation ne vérifie que le dossier de production.
 
 ## Secrets Paperclip
 
