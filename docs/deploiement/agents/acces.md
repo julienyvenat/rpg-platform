@@ -102,7 +102,7 @@ Paperclip, ou y copier un `.env`. L'accès à Docker vaut un accès administrate
 
 | Clé | Rôle passé à la commande | Sous-commandes autorisées |
 |---|---|---|
-| clé préprod | `preprod` | `etat`, `sauvegarder`, `deployer <dépôt>=<commit>…`, `donnees-de-test`, `sante`, `remettre <sauvegarde>` |
+| clé préprod | `preprod` | `etat`, `sauvegarder`, `deployer <dépôt>=<commit>…`, `donnees-de-test`, `sante`, `test-restauration`, `remettre <sauvegarde>` |
 | clé recette | `recette` | `etat`, `sante`, `securite-roles`, `recette-claude <modèle> <plafond>` |
 
 `remettre <sauvegarde>` prend un nom `rpgplat-preprod-AAAAMMJJTHHMMSS` de `$PREPROD/backups/` (aucun chemin) et
@@ -110,6 +110,8 @@ restaure cette sauvegarde **de la préprod**, chiffrée aussi pour la paire age 
 est lisible par `root` seulement (`/etc/rpg-preprod/age-identity.txt`) et n'a rien à voir avec celle de Julien, qui reste
 sur son poste. La clé publique de cette paire figure donc dans `BACKUP_AGE_RECIPIENTS_FILE` du `.env` de `$PREPROD`.
 Avant `remettre`, chaque version du `MANIFEST` de la sauvegarde doit être un commit de `origin/main`.
+`test-restauration` lance `preprod restore-test` avec cette même identité (case 7 de la checklist) : sauvegarde,
+renommage de la campagne du MJ, restauration, nom d'avant revenu, santé.
 `recette-claude <haiku|sonnet> <plafond>` refuse un plafond nul ou supérieur à 2 $ (Haiku) ou 10 $ (Sonnet) ; la clé
 arrive sur l'entrée standard, que la commande transmet telle quelle à la recette sans l'écrire nulle part.
 
@@ -160,6 +162,10 @@ préprod. Les conteneurs de la préprod changent de réseau au prochain
 
 ### Limites connues
 
+- **Connexions au hub** : le hub accepte 30 connexions par adresse IP en 15 minutes (10 par compte). Un passage en
+  consomme environ 27 depuis le NAS (`donnees-de-test`, `sante` deux fois, `test-restauration`, `securite-roles`).
+  Pendant un passage, Julien ne lance ni `preprod verify` ni `preprod roles` ; une connexion refusée pour cette raison
+  échoue tout de suite en donnant le délai à attendre.
 - **Images de la production** : un Dockerfile peut encore composer le nom d'une image de la production par des `ARG` et
   la lire pendant la construction. Ces images ne contiennent que du code, sans secret (les secrets sont dans `.env`).
 - **Construction simultanée** : une construction de la production lancée par Julien **pendant** une construction de
@@ -186,8 +192,11 @@ l'agent ; lien `access.` = lisible à la demande par l'API, jamais dans l'enviro
 | `jdr-deploiement/ssh-preprod` | clé SSH privée « préprod » | Agent de préprod | `env.JDR_PREPROD_SSH_KEY` |
 | `jdr-deploiement/ssh-recette` | clé SSH privée « recette » | Agent de recette | `env.JDR_RECETTE_SSH_KEY` |
 | `jdr-deploiement/claude-api-preprod` | clé Claude API de préprod | Agent de recette | `access.claude_api_preprod` |
-| `jdr-deploiement/github-lecture` | jeton GitHub fin, lecture seule | Agent de préprod, Agent de rapport | `env.JDR_GITHUB_TOKEN` |
+| `jdr-deploiement/github-lecture` | jeton GitHub fin, lecture seule (*Contents*, *Actions*, *Metadata*) des dépôts `rpg-*` | Agent de préprod, Agent de rapport ; Agent de recette | `env.JDR_GITHUB_TOKEN` ; pour la recette `env.JDR_GITHUB_READ_TOKEN` |
 | `jdr-deploiement/github-recette` | jeton GitHub fin, lecture + écriture `rpg-platform` | Agent de recette | `env.JDR_GITHUB_TOKEN` |
+
+Un jeton GitHub fin a les mêmes droits sur tous ses dépôts : celui de la recette, en écriture sur `rpg-platform`, ne peut
+pas lire les autres. La recette lit donc la CI des sept autres dépôts (case 2) avec le jeton de lecture, sous un autre nom.
 
 L'adresse du NAS et le nom du compte ne sont pas secrets : ils figurent dans les consignes.
 

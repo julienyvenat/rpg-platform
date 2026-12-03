@@ -23,6 +23,9 @@ Julien. **Julien seul décide et déclenche la production** (DOC-20).
    `python3 scripts/check-deploiement-doc.py` → `documentation de déploiement à jour`, code 0.
    Et pour chaque tâche livrée depuis la dernière production qui ajoute un service, un secret ou une migration : son
    commit touche `docs/deploiement/` (`git log --oneline <commit de prod>..HEAD -- docs/deploiement/`).
+Les agents de déploiement passent les cases 2, 4 et 7 selon leur consigne ([agents/consignes/recette.md](agents/consignes/recette.md)) :
+CI lue par l'API GitHub, migrations jugées sur l'étape `deployer`, test de restauration lancé par l'agent de préprod.
+
 2. **Tests automatiques** : pour chaque dépôt qui change, la CI GitHub Actions est verte sur le commit déployé
    (`gh run list -R julienyvenat/<dépôt> --commit <sha complet> --json conclusion -q '.[0].conclusion'` → `success`).
    Dépôt sans CI : sa suite complète lancée une fois sur ce commit (`python -m pytest -q`), sans échec nouveau par
