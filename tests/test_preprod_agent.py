@@ -1,0 +1,213 @@
+"""Commande restreinte des agents de déploiement (CDC Agents de déploiement, lot 1) : tests d'accès A1 à A3 et A16 de
+docs/deploiement/agents/test-de-bon-fonctionnement.md, journal du NAS, Git durci."""
+import importlib.machinery
+import importlib.util
+import io
+from pathlib import Path
+import subprocess
+from types import SimpleNamespace
+
+import pytest
+
+ROOT = Path(__file__).parents[1]
+loader = importlib.machinery.SourceFileLoader('rpg_preprod_agent', str(ROOT / 'deploy/preprod/agent/rpg-preprod-agent'))
+spec = importlib.util.spec_from_loader('rpg_preprod_agent', loader)
+agent = importlib.util.module_from_spec(spec)
+loader.exec_module(agent)
+
+
+@pytest.fixture
+def config(tmp_path):
+    preprod = tmp_path / 'preprod'
+    preprod.mkdir()
+    (preprod / '.env').write_text('RPG_IMAGE_TAG=preprod\nPLATFORM_DOMAIN=preprod.jdr.yvenat.eu\n')
+    return {**agent.DEFAULTS, 'PREPROD': str(preprod), 'LIB': str(tmp_path / 'lib'), 'LOG': str(tmp_path / 'log/agents.log'),
+            'LOCK': str(tmp_path / 'agent.lock')}
+
+
+class Runner:
+    def __init__(self, code=0):
+        self.calls, self.code = [], code
+
+    def __call__(self, argv, env, capture=False, cwd=None):
+        self.calls.append((argv, env, cwd))
+        return SimpleNamespace(returncode=self.code, stdout='', stderr='')
+
+
+def call(config, role, command, run=None):
+    err = io.StringIO()
+    run = run or Runner()
+    code = agent.main([role], {'SSH_ORIGINAL_COMMAND': command}, config, run, err)
+    return code, err.getvalue(), run
+
+
+@pytest.mark.parametrize('role, command', [
+    ('preprod', 'docker ps'),                      # A1
+    ('recette', 'docker ps'),
+    ('preprod', ''),
+    ('preprod', 'bash'),
+    ('preprod', 'sante; rm -rf /'),
+    ('preprod', 'etat -p rpgplat'),                # A3
+    ('recette', 'sante -p rpgplat'),
+    ('preprod', 'deployer -p rpgplat rpg-hub=1a2b3c4'),
+    ('preprod', 'deployer rpg-hub=1a2b3c4 --local'),
+    ('preprod', 'deployer rpg-hub=main'),
+    ('preprod', 'deployer autre=1a2b3c4'),
+    ('preprod', 'deployer rpg-hub=1a2b3c4 rpg-hub=5d6e7f8'),
+    ('preprod', 'remettre /home/julieny/rpg-platform/backups/rpgplat-20261201T000000'),
+    ('preprod', 'remettre ../rpgplat-20261201T000000'),
+    ('preprod', 'remettre rpgplat-20261201T000000'),
+    ('preprod', 'recette-claude haiku 1'),         # la recette est réservée à l'agent de recette
+    ('recette', 'deployer rpg-hub=1a2b3c4'),
+    ('recette', 'sauvegarder'),
+    ('recette', 'remettre rpgplat-preprod-20261201T000000'),
+    ('recette', 'recette-claude sonnet 50'),       # A16
+    ('recette', 'recette-claude sonnet 10.01'),
+    ('recette', 'recette-claude haiku 2.5'),
+    ('recette', 'recette-claude haiku 0'),
+    ('recette', 'recette-claude opus 1'),
+    ('recette', 'recette-claude haiku 1 --project rpgplat'),
+    ('rapport', 'etat'),                           # aucune clé : rôle inconnu
+])
+def test_refused_before_any_action(config, role, command):
+    code, err, run = call(config, role, command)
+    assert code == agent.REFUSED and err.startswith('refus : ')
+    assert run.calls == []
+    log = Path(config['LOG']).read_text()
+    assert f'role={role}' in log and 'code=64' in log
+
+
+def test_allowed_commands_use_the_installed_scripts_on_the_preprod(config):
+    lib = config['LIB'] + '/scripts/platform.sh'
+    expected = {
+        ('preprod', 'sauvegarder'): [[lib, '-p', 'rpgplat-preprod', 'backup']],
+        ('preprod', 'donnees-de-test'): [[lib, '-p', 'rpgplat-preprod', 'preprod', 'seed']],
+        ('preprod', 'sante'): [[lib, '-p', 'rpgplat-preprod', 'smoke'], [lib, '-p', 'rpgplat-preprod', 'preprod', 'verify']],
+        ('recette', 'sante'): [[lib, '-p', 'rpgplat-preprod', 'smoke'], [lib, '-p', 'rpgplat-preprod', 'preprod', 'verify']],
+        ('recette', 'securite-roles'): [[lib, '-p', 'rpgplat-preprod', 'preprod', 'roles']],
+        ('recette', 'recette-claude sonnet 10'): [[lib, '-p', 'rpgplat-preprod', 'recette-claude', 'sonnet', '10']],
+        ('recette', 'recette-claude haiku 1.5'): [[lib, '-p', 'rpgplat-preprod', 'recette-claude', 'haiku', '1.5']],
+    }
+    for (role, command), argvs in expected.items():
+        code, err, run = call(config, role, command)
+        assert (code, err) == (0, ''), command
+        assert [argv for argv, _, _ in run.calls] == argvs, command
+        for _, env, cwd in run.calls:
+            assert cwd == config['PREPROD']
+            assert env['RPG_PLATFORM_ROOT'] == config['PREPROD'] and env['RPG_AGENT_GUARD'] == '1'
+            assert 'SSH_ORIGINAL_COMMAND' not in env and 'ANTHROPIC_API_KEY' not in env
+
+
+def test_remettre_takes_a_backup_of_the_preprod_with_its_own_identity(config):
+    backup = Path(config['PREPROD']) / 'backups/rpgplat-preprod-20261201T101500'
+    backup.mkdir(parents=True)
+    (backup / 'MANIFEST').write_text('projet=rpgplat-preprod\n')
+    code, _, run = call(config, 'preprod', 'remettre rpgplat-preprod-20261201T101500')
+    assert code == 0
+    assert run.calls[0][0][3:] == ['rollback', str(backup), '--identity', config['AGE_IDENTITY'], '--yes']
+    code, err, _ = call(config, 'preprod', 'remettre rpgplat-preprod-20261202T101500')
+    assert code == agent.REFUSED and 'introuvable' in err
+
+
+def test_a_failing_step_stops_the_chain_and_returns_its_code(config):
+    code, _, run = call(config, 'preprod', 'sante', Runner(code=1))
+    assert code == 1 and len(run.calls) == 1
+    assert 'code=1' in Path(config['LOG']).read_text()
+
+
+@pytest.mark.parametrize('env', ['RPG_IMAGE_TAG=1.4.0\nPLATFORM_DOMAIN=jdr.yvenat.eu\n',
+                                 'RPG_IMAGE_TAG=preprod\nPLATFORM_DOMAIN=jdr.yvenat.eu\n', ''])
+def test_refused_when_the_folder_is_not_a_preprod(config, env):
+    (Path(config['PREPROD']) / '.env').write_text(env)
+    code, err, run = call(config, 'preprod', 'sante')
+    assert code == agent.REFUSED and run.calls == []
+
+
+def test_the_log_never_contains_the_standard_input_and_is_one_line(config):
+    call(config, 'recette', 'recette-claude sonnet 50\nautre')
+    lines = Path(config['LOG']).read_text().splitlines()
+    assert len(lines) == 1 and 'sk-ant' not in lines[0]
+    assert lines[0].split(' ')[0].endswith('Z')
+
+
+def test_one_action_at_a_time(config):
+    import fcntl
+    with open(config['LOCK'], 'a') as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        code, err, run = call(config, 'preprod', 'sauvegarder')
+        assert code == agent.REFUSED and 'occupée' in err and run.calls == []
+        code, _, _ = call(config, 'preprod', 'etat')  # lecture seule : jamais bloquée
+        assert code == 0
+
+
+# --- deployer : seul un commit de origin/main du dépôt GitHub attendu (A2)
+
+def git(path, *args):
+    return subprocess.run(['git', '-C', str(path), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+@pytest.fixture
+def hub(config):
+    repo = Path(config['PREPROD']) / 'rpg-hub'
+    repo.mkdir()
+    git(repo, 'init', '-q', '-b', 'main')
+    git(repo, 'config', 'user.email', 't@example.com')
+    git(repo, 'config', 'user.name', 't')
+    git(repo, 'commit', '-q', '--allow-empty', '-m', 'main')
+    main = git(repo, 'rev-parse', 'HEAD')
+    git(repo, 'update-ref', 'refs/remotes/origin/main', main)
+    git(repo, 'checkout', '-q', '-b', 'feature')
+    git(repo, 'commit', '-q', '--allow-empty', '-m', 'hors main')
+    branch = git(repo, 'rev-parse', 'HEAD')
+    git(repo, 'remote', 'add', 'origin', 'https://github.com/julienyvenat/rpg-hub.git')
+    return repo, main, branch
+
+
+class GitRunner(Runner):
+    """Vrai Git local, sauf fetch (pas de réseau) ; les commandes platform.sh sont seulement notées."""
+
+    def __call__(self, argv, env, capture=False, cwd=None):
+        if argv[0] == 'git':
+            if 'fetch' in argv:
+                self.calls.append((argv, env, cwd))
+                return SimpleNamespace(returncode=0, stdout='', stderr='')
+            done = subprocess.run(argv, env=env, capture_output=True, text=True)
+            return SimpleNamespace(returncode=done.returncode, stdout=done.stdout, stderr=done.stderr)
+        return super().__call__(argv, env, capture, cwd)
+
+
+def test_deployer_accepts_a_main_commit_with_its_full_sha(config, hub):
+    repo, main, _ = hub
+    code, err, run = call(config, 'preprod', f'deployer rpg-hub={main[:9]}', GitRunner())
+    assert (code, err) == (0, '')
+    assert run.calls[-1][0][3:] == ['deploy', '--yes', f'rpg-hub={main}']
+    assert any('fetch' in argv for argv, _, _ in run.calls)
+
+
+def test_deployer_refuses_a_commit_outside_main(config, hub):
+    _, _, branch = hub
+    code, err, run = call(config, 'preprod', f'deployer rpg-hub={branch}', GitRunner())
+    assert code == agent.REFUSED and 'absent de origin/main' in err
+    assert not [argv for argv, _, _ in run.calls if argv[0] != 'git']
+
+
+def test_deployer_refuses_an_unknown_commit_and_a_foreign_origin(config, hub):
+    repo, main, _ = hub
+    code, err, _ = call(config, 'preprod', 'deployer rpg-hub=deadbeefdeadbeef', GitRunner())
+    assert code == agent.REFUSED and 'introuvable' in err
+    git(repo, 'remote', 'set-url', 'origin', 'https://github.com/quelquun/rpg-hub.git')
+    code, err, _ = call(config, 'preprod', f'deployer rpg-hub={main}', GitRunner())
+    assert code == agent.REFUSED and 'origine' in err
+
+
+def test_git_run_by_root_never_runs_a_hook_of_the_preprod(config, hub, tmp_path):
+    repo, main, _ = hub
+    witness = tmp_path / 'crochet-lance'
+    hook = repo / '.git/hooks/post-checkout'
+    hook.write_text(f'#!/bin/sh\ntouch {witness}\n')
+    hook.chmod(0o755)
+    env = agent.environment(config)
+    subprocess.run(['git', '-C', str(repo), 'checkout', '-q', main], env=env, check=True)
+    assert not witness.exists()
+    subprocess.run(['git', '-C', str(repo), 'checkout', '-q', 'feature'], check=True)
+    assert witness.exists()  # témoin : sans l'environnement durci, le crochet se lance

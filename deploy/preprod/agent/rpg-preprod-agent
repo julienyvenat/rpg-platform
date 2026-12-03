@@ -1,0 +1,247 @@
+#!/usr/bin/python3 -I
+"""Commande restreinte des agents de déploiement (CDC Agents de déploiement, lot 1) : seul point d'entrée des agents sur
+le NAS. Installée en root (755) dans /usr/local/sbin/rpg-preprod-agent ; docs/deploiement/agents/acces.md.
+
+    ~rpg-preprod/.ssh/authorized_keys :
+      command="sudo -n /usr/local/sbin/rpg-preprod-agent preprod",no-pty,no-port-forwarding,… ssh-ed25519 … preprod
+    l'agent : ssh -i <clé> rpg-preprod@<NAS> deployer rpg-hub=<commit>
+
+Le rôle vient de la clé (authorized_keys), la sous-commande de SSH_ORIGINAL_COMMAND. Tout ce qui n'est pas dans la liste
+du rôle est refusé (code 64). Chaque appel est écrit dans le journal du NAS, sans valeur de secret.
+"""
+import datetime
+import fcntl
+import os
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import sys
+
+CONFIG = Path('/etc/rpg-preprod/agent.conf')
+PROJECT = 'rpgplat-preprod'
+REPOS = ['rpg-platform', 'rpg-rules', 'rpg-media', 'rpg-characters', 'rpg-codex', 'rpg-gm-agents', 'rpg-hub', 'rpg-table']
+ROLES = {
+    'preprod': ('etat', 'sauvegarder', 'deployer', 'donnees-de-test', 'sante', 'remettre'),
+    'recette': ('etat', 'sante', 'securite-roles', 'recette-claude'),
+}
+CAPS = {'haiku': 2.0, 'sonnet': 10.0}  # CDC « Claude API pour les tests et la préprod » : plafond par lancement, en $
+DEFAULTS = {
+    'PREPROD': '/srv/rpg-preprod',
+    'LIB': '/usr/local/lib/rpg-preprod',
+    'LOG': '/var/log/rpg-preprod/agents.log',
+    'GIT_CREDENTIALS': '/etc/rpg-preprod/git-credentials',
+    'AGE_IDENTITY': '/etc/rpg-preprod/age-identity.txt',
+    'GITHUB_OWNER': 'julienyvenat',
+    'LOCK': '/run/rpg-preprod-agent.lock',
+}
+REFUSED = 64
+
+
+class Refused(Exception):
+    pass
+
+
+def load_config(path=CONFIG):
+    config = dict(DEFAULTS)
+    if path.exists():
+        for line in path.read_text().splitlines():
+            line = line.strip()
+            if line and not line.startswith('#') and '=' in line:
+                key, value = line.split('=', 1)
+                if key.strip() in DEFAULTS:
+                    config[key.strip()] = value.strip()
+    return config
+
+
+def env_file_value(env_file, key):
+    value = ''
+    for line in env_file.read_text().splitlines():
+        line = line.strip()
+        if line.startswith('export '):
+            line = line[7:].lstrip()
+        if line.startswith('#') or '=' not in line:
+            continue
+        name, raw = line.split('=', 1)
+        if name.strip() == key:
+            raw = raw.strip()
+            quoted = re.fullmatch(r'''(["'])(.*?)\1(?:\s+#.*)?''', raw)
+            value = quoted[2] if quoted else re.split(r'\s+#', raw, maxsplit=1)[0].rstrip()
+    return value
+
+
+def environment(config):
+    """Environnement propre et Git durci : root ne lance ni crochet ni fsmonitor d'un dépôt de la préprod."""
+    git = [('safe.directory', '*'), ('core.hooksPath', '/dev/null'), ('core.fsmonitor', 'false'),
+           ('credential.helper', ''), ('credential.helper', f'store --file={config["GIT_CREDENTIALS"]}'),
+           ('protocol.allow', 'never'), ('protocol.https.allow', 'always')]
+    env = {'PATH': '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', 'HOME': '/root', 'LANG': 'C.UTF-8',
+           'RPG_PLATFORM_ROOT': config['PREPROD'], 'RPG_AGENT_GUARD': '1', 'GIT_TERMINAL_PROMPT': '0',
+           'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null', 'GIT_CONFIG_COUNT': str(len(git))}
+    for i, (key, value) in enumerate(git):
+        env[f'GIT_CONFIG_KEY_{i}'] = key
+        env[f'GIT_CONFIG_VALUE_{i}'] = value
+    return env
+
+
+def parse(role, command):
+    """(sous-commande, arguments) permis pour ce rôle ; Refused sinon. Aucun argument libre ne passe tel quel."""
+    if role not in ROLES:
+        raise Refused(f'rôle inconnu : {role!r}')
+    try:
+        words = shlex.split(command or '')
+    except ValueError:
+        raise Refused('commande illisible')
+    if not words:
+        raise Refused('aucune sous-commande ; permises : ' + ', '.join(ROLES[role]))
+    sub, args = words[0], words[1:]
+    if sub not in ROLES[role]:
+        raise Refused(f'sous-commande {sub!r} non permise au rôle {role} ; permises : ' + ', '.join(ROLES[role]))
+    if sub in ('etat', 'sauvegarder', 'donnees-de-test', 'sante', 'securite-roles'):
+        if args:
+            raise Refused(f'{sub} ne prend aucun argument')
+        return sub, []
+    if sub == 'deployer':
+        if not args:
+            raise Refused('deployer <dépôt>=<commit>… attendu')
+        seen = set()
+        for target in args:
+            m = re.fullmatch(r'(rpg-[a-z-]+)=([0-9a-f]{7,40})', target)
+            if not m or m[1] not in REPOS:
+                raise Refused(f'cible {target!r} invalide : <dépôt>=<commit>, dépôts : ' + ', '.join(REPOS))
+            if m[1] in seen:
+                raise Refused(f'{m[1]} donné deux fois')
+            seen.add(m[1])
+        return sub, args
+    if sub == 'remettre':
+        if len(args) != 1 or not re.fullmatch(rf'{PROJECT}-\d{{8}}T\d{{6}}', args[0]):
+            raise Refused(f'remettre <sauvegarde> attendu, nom de la forme {PROJECT}-AAAAMMJJTHHMMSS')
+        return sub, args
+    if sub == 'recette-claude':
+        if len(args) != 2 or args[0] not in CAPS or not re.fullmatch(r'\d{1,3}(\.\d{1,2})?', args[1]):
+            raise Refused('recette-claude <haiku|sonnet> <plafond en $> attendu')
+        if not 0 < float(args[1]) <= CAPS[args[0]]:
+            raise Refused(f'plafond {args[1]} $ refusé : {CAPS[args[0]]:g} $ au plus en {args[0]}')
+        return sub, args
+    raise Refused(f'sous-commande {sub!r} non permise')
+
+
+def check_preprod(config):
+    """La cible est bien la préprod : dossier existant, .env de préprod (tag et domaine)."""
+    root = Path(config['PREPROD'])
+    env_file = root / '.env'
+    if not root.is_dir() or not env_file.is_file():
+        raise Refused(f'préprod introuvable : {root}')
+    tag, domain = env_file_value(env_file, 'RPG_IMAGE_TAG'), env_file_value(env_file, 'PLATFORM_DOMAIN')
+    if tag != 'preprod' or not domain.startswith('preprod.'):
+        raise Refused(f'{env_file} n\'est pas celui d\'une préprod (RPG_IMAGE_TAG={tag!r}, PLATFORM_DOMAIN={domain!r})')
+    return root
+
+
+def repo_dir(root, repo):
+    return root if repo == 'rpg-platform' else root / repo
+
+
+def resolve_targets(config, env, root, targets, run):
+    """Commit complet de chaque cible, après fetch : refus si l'origine n'est pas GitHub ou si le commit n'est pas dans
+    origin/main."""
+    resolved = []
+    for target in targets:
+        repo, short = target.split('=')
+        path = repo_dir(root, repo)
+        git = ['git', '-C', str(path)]
+        url = run([*git, 'remote', 'get-url', 'origin'], env, capture=True).stdout.strip()
+        expected = f'https://github.com/{config["GITHUB_OWNER"]}/{repo}'
+        if url.removesuffix('.git') != expected:
+            raise Refused(f'{repo} : origine {url!r} au lieu de {expected}.git')
+        if run([*git, 'fetch', '--quiet', 'origin', '+refs/heads/main:refs/remotes/origin/main'], env).returncode:
+            raise Refused(f'{repo} : fetch de origin/main en échec')
+        done = run([*git, 'rev-parse', '-q', '--verify', f'{short}^{{commit}}'], env, capture=True)
+        sha = done.stdout.strip()
+        if done.returncode or not re.fullmatch(r'[0-9a-f]{40}', sha):
+            raise Refused(f'{repo} : commit {short} introuvable')
+        if run([*git, 'merge-base', '--is-ancestor', sha, 'refs/remotes/origin/main'], env).returncode:
+            raise Refused(f'{repo} : commit {sha[:12]} absent de origin/main : seul un commit de main se déploie')
+        resolved.append(f'{repo}={sha}')
+    return resolved
+
+
+def actions(config, sub, args, root, env, run):
+    """Commandes à lancer (liste d'argv), toujours avec la copie installée de platform.sh, projet de la préprod."""
+    platform = [str(Path(config['LIB']) / 'scripts/platform.sh'), '-p', PROJECT]
+    if sub == 'etat':
+        return [[*platform, 'ps']] + [['git', '-C', str(repo_dir(root, r)), 'log', '-1', '--format=' + r + ' %H %cI %s']
+                                       for r in REPOS if repo_dir(root, r).is_dir()]
+    if sub == 'sauvegarder':
+        return [[*platform, 'backup']]
+    if sub == 'deployer':
+        return [[*platform, 'deploy', '--yes', *resolve_targets(config, env, root, args, run)]]
+    if sub == 'donnees-de-test':
+        return [[*platform, 'preprod', 'seed']]
+    if sub == 'sante':
+        return [[*platform, 'smoke'], [*platform, 'preprod', 'verify']]
+    if sub == 'securite-roles':
+        return [[*platform, 'preprod', 'roles']]
+    if sub == 'remettre':
+        backup = root / 'backups' / args[0]
+        if not (backup / 'MANIFEST').is_file():
+            raise Refused(f'sauvegarde introuvable : {args[0]} (dans {root / "backups"})')
+        return [[*platform, 'rollback', str(backup), '--identity', config['AGE_IDENTITY'], '--yes']]
+    if sub == 'recette-claude':
+        return [[*platform, 'recette-claude', *args]]
+    raise Refused(sub)
+
+
+def run_command(argv, env, capture=False, cwd=None):
+    return subprocess.run(argv, env=env, cwd=cwd, text=True, stdin=None if not capture else subprocess.DEVNULL,
+                          capture_output=capture)
+
+
+def log(config, role, command, code, note=''):
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+    who = os.environ.get('SUDO_USER') or os.environ.get('USER') or '?'
+    client = (os.environ.get('SSH_CLIENT') or '').split(' ')[0]
+    printable = lambda text: re.sub(r'[^\x20-\x7e]', '?', text or '')[:300]  # noqa: E731 (une ligne par appel)
+    line = f'{stamp} role={role} user={who} client={client or "-"} code={code} commande={printable(command)!r}'
+    if note:
+        line += f' note={printable(note)!r}'
+    path = Path(config['LOG'])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o640)
+    with os.fdopen(fd, 'a') as out:
+        out.write(line + '\n')
+
+
+def main(argv=None, environ=None, config=None, run=run_command, stderr=sys.stderr):
+    argv = sys.argv[1:] if argv is None else argv
+    environ = os.environ if environ is None else environ
+    config = config or load_config()
+    role = argv[0] if len(argv) == 1 else '?'
+    command = environ.get('SSH_ORIGINAL_COMMAND', '')
+    try:
+        if len(argv) != 1:
+            raise Refused('usage : rpg-preprod-agent <preprod|recette> (commande dans SSH_ORIGINAL_COMMAND)')
+        sub, args = parse(role, command)
+        root = check_preprod(config)
+        env = environment(config)
+        if sub != 'etat':  # une seule action à la fois sur la préprod (deux passages la casseraient)
+            lock = open(config['LOCK'], 'a')
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise Refused('préprod occupée par une autre commande : réessayer quand elle est finie')
+        code = 0
+        for action in actions(config, sub, args, root, env, run):
+            code = run(action, env, cwd=str(root)).returncode
+            if code:
+                break
+    except Refused as exc:
+        print(f'refus : {exc}', file=stderr)
+        log(config, role, command, REFUSED, str(exc))
+        return REFUSED
+    log(config, role, command, code)
+    return code
+
+
+if __name__ == '__main__':
+    sys.exit(main())
