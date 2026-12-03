@@ -238,6 +238,8 @@ def test_the_real_compose_file_passes_the_guard(tmp_path):
     shutil.copytree(ROOT / 'deploy/postgres/init', binds / 'postgres-init')
     for svc in ('table', 'codex', 'characters', 'media'):
         (binds / 'hub-identity' / svc).mkdir(parents=True)
+    for svc in ('hub', 'media'):
+        (binds / 'provider-key' / svc).mkdir(parents=True)
     for repo in ('rpg-hub', 'rpg-rules', 'rpg-media', 'rpg-characters', 'rpg-codex', 'rpg-gm-agents', 'rpg-table'):
         (root / '.build' / repo).mkdir(parents=True)
         (root / '.build' / repo / 'Dockerfile').write_text('FROM scratch\n')
@@ -246,6 +248,7 @@ def test_the_real_compose_file_passes_the_guard(tmp_path):
     env += ''.join(f'{k}={binds}/hub-identity/{v}\n' for k, v in (
         ('MEDIA_HUB_TOKEN_DIRECTORY', 'media'), ('TABLE_HUB_SECRET_DIRECTORY', 'table'),
         ('CODEX_HUB_SECRET_DIRECTORY', 'codex'), ('CHARACTERS_HUB_SECRET_DIRECTORY', 'characters')))
+    env += f'HUB_PROVIDER_KEY_DIRECTORY={binds}/provider-key/hub\nMEDIA_PROVIDER_KEY_DIRECTORY={binds}/provider-key/media\n'
     (root / '.env').write_text(env)
     assert guard.check_sources([root / 'compose.yaml']) == []
     done = subprocess.run(['docker', 'compose', '-p', PROJECT, '-f', 'compose.yaml', 'config', '--format', 'json'],
