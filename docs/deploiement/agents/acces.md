@@ -34,7 +34,9 @@ Paperclip, ou y copier un `.env`. L'accès à Docker vaut un accès administrate
   pas lancer Docker lui-même. Il n'a **aucun terminal** : chacune de ses clés force la commande restreinte, il ne peut
   donc ni lister un dossier, ni lire un fichier du NAS, ni lancer autre chose.
 - `$PREPROD` ([5. Mise en préprod](../05-mise-en-preprod.md)) reste au compte de Julien ; `rpg-preprod` n'y accède
-  qu'à travers la commande restreinte. Le dossier de production n'est joignable par aucun chemin de cette commande.
+  qu'à travers la commande restreinte, et lit son `.env` (640, groupe `rpg-preprod`) pour rendre la configuration
+  compose. Les secrets de la production (`.env*`, `.local/`, `backups/` du dossier de production) doivent rester
+  **illisibles** par `rpg-preprod` : l'installation le vérifie.
 - Une seule règle `sudo` (`/etc/sudoers.d/rpg-preprod-agent`), sans mot de passe, vers la **commande restreinte**
   `/usr/local/sbin/rpg-preprod-agent preprod|recette`, propriété de `root`, en 755. Cette commande :
   - travaille toujours dans `$PREPROD` (lu dans `/etc/rpg-preprod/agent.conf`) avec `-p rpgplat-preprod` ; elle refuse
@@ -48,23 +50,31 @@ Paperclip, ou y copier un `.env`. L'accès à Docker vaut un accès administrate
     code déployé peut changer : `RPG_PLATFORM_ROOT=$PREPROD` sépare le dossier de travail des scripts, et
     `RPG_AGENT_GUARD=1` empêche `deploy` de relancer les scripts de la version déployée ;
   - lance Git en root avec un environnement durci (aucun crochet `core.hooksPath=/dev/null`, `core.fsmonitor=false`,
-    configuration globale ignorée, HTTPS seulement) ;
-  - avant tout `build`, `up`, `run`, `create`, `start` ou `restart` (y compris la recréation de gm-agents par la recette
-    Claude API), lit `docker compose -p rpgplat-preprod config` et applique la **liste d'autorisations**
-    `scripts/compose-guard.py` : tout ce qui n'y est pas explicitement permis est refusé (code 5), avant tout
-    démarrage. Elle refuse notamment :
-    - tout chemin de l'hôte (montage `bind`, `build.context`, Dockerfile, `env_file`, `secrets` et `configs` en
-      `file:`) qui, résolu avec ses liens symboliques (`realpath`, chemin introuvable refusé), n'est pas strictement
-      sous `$PREPROD`, ou qui est la racine de `$PREPROD`, son `.env`, un dossier `.git` ou un dossier qui en contient
-      un ;
-    - `additional_contexts`, `build.secrets`, `build.ssh`, `build.network`, un contexte distant ;
+    configuration globale ignorée, HTTPS seulement), et tout Python de l'hôte en mode isolé (`python3 -I`) : un fichier
+    `json.py` ou `tarfile.py` versionné dans `$PREPROD` n'est jamais importé ;
+  - refuse d'agir, et alerte après une action, si un chemin que root lit, écrit ou monte (`.env`, `.local/…`,
+    `.build`, `backups`, `deploy/postgres/init`, `compose*.yaml`) est un lien symbolique ;
+  - pour **chaque** appel à compose (y compris la recréation de gm-agents par la recette Claude API) : fait rendre la
+    configuration (`docker compose config`) par le compte `rpg-preprod`, qui ne lit aucun secret de la production
+    (un `include` ou un `env_file` qui y pointerait échoue) ; applique au rendu la **liste d'autorisations**
+    `scripts/compose-guard.py` ; puis lance compose sur **ce rendu**, figé dans un fichier de root : aucun fichier de
+    `$PREPROD` ne peut changer entre le contrôle et le démarrage. Pour la recette, la clé Claude API n'entre pas dans le
+    rendu : elle n'est lue qu'au lancement. Tout ce qui n'est pas explicitement permis est refusé (code 5), avant tout
+    démarrage. La liste refuse notamment :
+    - tout montage de l'hôte qui n'est pas l'un de `deploy/postgres/init` et `.local/hub-identity/<service>`, résolu
+      sans lien symbolique, **en lecture seule** et sans création par Docker : aucun conteneur ne peut écrire sur l'hôte,
+      donc y poser un lien que Docker suivrait au prochain démarrage ;
+    - `env_file`, `secrets`, `configs`, `include` ; un contexte de construction ou un Dockerfile hors de `$PREPROD`
+      (liens suivis), dans un `.git` ou un dossier qui en contient un ; `additional_contexts`, `build.secrets`,
+      `build.ssh`, `build.network`, un contexte distant ;
     - un réseau `external` autre que `proxy-rpg`, un réseau ou un volume dont le nom n'est pas celui du projet
       (`rpgplat-preprod_*`), un volume externe ou à options (`driver_opts`) ;
     - toute clé de service hors liste : `privileged`, `cap_add`, `devices`, `pid`, `ipc`, `network_mode`,
       `userns_mode`, `volumes_from`, `ports`, `container_name`, `sysctls`… ; `security_opt` autre que
-      `no-new-privileges` ;
-    - une image construite autre que `rpgplat-<service>:preprod`, une image `rpgplat-*` de la production ;
-    - une étiquette Traefik dont le nom n'est pas `rpgplat-preprod-*`, une règle qui ne commence pas par
+      `no-new-privileges` ; tout réglage d'un réseau de service (`aliases`, adresse fixe) ;
+    - une image construite autre que `rpgplat-<service>:preprod`, une image `rpgplat-*` de la production (registre
+      compris) ou désignée par empreinte, et un Dockerfile qui en cite une ;
+    - une étiquette Traefik (casse ignorée, comme Traefik) dont le nom n'est pas `rpgplat-preprod-*`, une règle qui ne commence pas par
       ``Host(`….preprod.jdr.yvenat.eu`)`` (ou qui l'élargit par `||`), un routage TCP ou UDP, un
       `traefik.docker.network` autre que `proxy-rpg`, une étiquette `com.docker.compose.*`.
 
@@ -88,6 +98,7 @@ Paperclip, ou y copier un `.env`. L'accès à Docker vaut un accès administrate
 restaure cette sauvegarde **de la préprod**, chiffrée aussi pour la paire age propre à la préprod : son identité privée
 est lisible par `root` seulement (`/etc/rpg-preprod/age-identity.txt`) et n'a rien à voir avec celle de Julien, qui reste
 sur son poste. La clé publique de cette paire figure donc dans `BACKUP_AGE_RECIPIENTS_FILE` du `.env` de `$PREPROD`.
+Avant `remettre`, chaque version du `MANIFEST` de la sauvegarde doit être un commit de `origin/main`.
 `recette-claude <haiku|sonnet> <plafond>` refuse un plafond nul ou supérieur à 2 $ (Haiku) ou 10 $ (Sonnet) ; la clé
 arrive sur l'entrée standard, que la commande transmet telle quelle à la recette sans l'écrire nulle part.
 
@@ -99,7 +110,8 @@ rangé dans `/etc/rpg-preprod/git-credentials` (root, 600) : les origines de `$P
 Par Julien, en root, sur le NAS, après relecture et fusion du lot 1, depuis un clone de `rpg-platform` à jour :
 
 ```bash
-git fetch && sudo bash deploy/preprod/agent/install.sh --preprod <dossier de la préprod> --commit <commit de main>
+git fetch && sudo bash deploy/preprod/agent/install.sh --preprod <dossier de la préprod> \
+  --production <dossier de production> --commit <commit de main>
 ```
 
 Attendu : neuf étapes `== …`, l'essai local (`docker ps` refusé, `etat` accepté, deux lignes du journal), puis la liste
@@ -110,6 +122,21 @@ GitHub de lecture sans l'afficher. Le relancer est sans risque ; c'est aussi ain
 après une modification de la commande, de `platform.sh` ou de la liste d'autorisations (nouveau commit relu).
 
 Le NAS est joignable depuis le conteneur Paperclip en SSH (port 22) à `192.168.0.4` et `172.17.0.1`.
+
+### Limites connues
+
+- **Réseau Traefik partagé** : la préprod est sur `proxy-rpg`, comme les services de la production. Un conteneur de la
+  préprod peut donc joindre directement `rpgplat-rpg-*-1` sans passer par Traefik (ni limitation de débit ni en-têtes
+  ajoutés par Traefik ; `HUB_TRUSTED_PROXIES` couvre ce sous-réseau). Correction recommandée (Julien) : un réseau
+  `proxy-rpg-preprod` relié au seul Traefik (`docker network create proxy-rpg-preprod`, puis l'ajouter aux réseaux du
+  Traefik), `TRAEFIK_NETWORK=proxy-rpg-preprod` et `HUB_TRUSTED_PROXIES` de ce réseau dans le `.env` de la préprod, et
+  `--reseau-traefik proxy-rpg-preprod` à l'installation.
+- **Images de la production** : un Dockerfile peut encore composer le nom d'une image de la production par des `ARG` et
+  la lire pendant la construction. Ces images ne contiennent que du code, sans secret (les secrets sont dans `.env`).
+- **Montage après un déploiement refusé** : si un commit de `main` remplace `deploy/postgres/init` par un lien, le
+  déploiement est refusé, mais le conteneur Postgres déjà créé suivrait ce lien à son prochain redémarrage (en lecture
+  seule). L'agent de préprod lance alors `remettre`, qui remet le code de la sauvegarde ; la commande signale le lien
+  (`alerte`).
 
 ## Secrets Paperclip
 

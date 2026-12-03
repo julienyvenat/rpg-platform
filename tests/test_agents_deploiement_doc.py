@@ -136,10 +136,14 @@ def test_preprod_procedure_agrees_with_the_agents_access_design():
 def test_restricted_command_allow_lists_host_paths_read_by_compose():
     acces = (AGENTS / 'acces.md').read_text()
     a17 = next(line for line in (AGENTS / 'test-de-bon-fonctionnement.md').read_text().splitlines() if line.startswith('| A17 '))
-    for source in ('`env_file`', '`build.context`', '`additional_contexts`', '`secrets`', '`configs`'):
-        assert source in acces and source.split('.')[0] in a17, source
-    assert "liste d'autorisations" in acces and "tout ce qui n'y est pas explicitement permis est refusé" in acces
-    assert '`realpath`, chemin introuvable refusé' in acces and 'lien symbolique' in a17
+    for source in ('`env_file`', '`additional_contexts`', '`secrets`', '`configs`', '`include`'):
+        assert source in acces, source
+    for source in ('env_file', 'build', 'additional_contexts', 'secrets', 'configs', 'lien symbolique'):
+        assert source in a17, source
+    assert "liste d'autorisations" in acces and "Tout ce qui n'est pas explicitement permis est refusé" in acces
+    # Revue de sécurité : rendu par un compte sans droit, lancé tel quel ; montages fixes en lecture seule ; Python isolé
+    assert 'lance compose sur **ce rendu**' in acces and '**en lecture seule**' in acces and '`python3 -I`' in acces
+    assert '### Limites connues' in acces
     assert 'tests/test_compose_guard.py' in a17 and (ROOT / 'tests/test_compose_guard.py').is_file()
 
 
