@@ -158,7 +158,8 @@ done
 for svc in hub media; do
   if [ ! -d "$BINDS/provider-key/$svc" ]; then
     src="$PREPROD/.local/provider-key/$svc"
-    if [ -d "$src" ] && [ ! -L "$src" ]; then cp -a "$src" "$BINDS/provider-key/$svc"
+    if [ -d "$src" ] && [ ! -L "$src" ] && [ ! -L "$PREPROD/.local" ] && [ ! -L "$PREPROD/.local/provider-key" ]; then
+      cp -a "$src" "$BINDS/provider-key/$svc"
     else install -d -m 700 "$BINDS/provider-key/$svc"; fi
   fi
 done

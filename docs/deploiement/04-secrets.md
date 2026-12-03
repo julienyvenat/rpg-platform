@@ -142,9 +142,9 @@ des agents installés, les deux dossiers sont copiés par root sous `/var/lib/rp
 
 ### Contrôles au démarrage de la production
 
-En production, la plateforme ne fournit aucun fournisseur d'IA (CDC Fournisseurs d'IA, FIP-3). `scripts/platform.sh up`
-/ `run` hors projet `rpgplat-preprod*` et sans `--local` refusent de démarrer (code 2, rien n'est lancé, valeur jamais
-affichée) si le shell ou le fichier d'environnement (`.env`, ou `COMPOSE_ENV_FILES=.env.production`) contient :
+En production, la plateforme ne fournit aucun fournisseur d'IA (CDC Fournisseurs d'IA, FIP-3). `scripts/platform.sh up`,
+`run` et `deploy` hors projet `rpgplat-preprod*` et sans `--local` refusent de démarrer (code 2, rien n'est lancé ni
+sauvegardé, valeur jamais affichée ; `rollback` repasse par `up`) si le shell ou le fichier d'environnement (`.env`, ou `COMPOSE_ENV_FILES=.env.production`) contient :
 
 | Variable | Refusée quand | Pourquoi |
 |---|---|---|
@@ -153,8 +153,8 @@ affichée) si le shell ou le fichier d'environnement (`.env`, ou `COMPOSE_ENV_FI
 | `GM_AGENTS_ENV` | non vide et autre que `production` | `GM_AGENTS_ENV=dev` lèverait le refus du faux fournisseur par gm-agents (`fake_in_production`) |
 
 gm-agents garde ses propres refus (`claude_test_key_in_production` ; `fake_in_production` pour `LLM_PROVIDER=fake` avec
-`GM_AGENTS_ENV=production` ; code 2) pour ce qui
-l'atteindrait autrement (`run -e`, `compose.override.yaml`). Vérifier sans toucher à la production :
+`GM_AGENTS_ENV=production` ; code 2), mais seul le contrôle de `platform.sh` voit `GM_AGENTS_ENV=dev` : ne jamais poser
+ces variables par `run -e` ni dans `compose.override.yaml`. Vérifier sans toucher à la production :
 `python3 -m pytest -q tests/test_preprod.py -k "claude or fake"` dans rpg-platform.
 
 ## codex

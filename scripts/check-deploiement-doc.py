@@ -34,7 +34,7 @@ KEY_PATTERNS = {
     'URL avec mot de passe': r'://[^/\s:@]+:[^@\s<>$/]{6,}@',
     'JWT': r'\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}',
     # Clé maître des fournisseurs d'IA (Fernet : 32 octets en base64 URL, 44 caractères finissant par =).
-    'clé Fernet': r'(?<![A-Za-z0-9_=-])[A-Za-z0-9_-]{43}=(?![A-Za-z0-9_=-])',
+    'clé Fernet': r'(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{43}=(?![A-Za-z0-9_=-])',
 }
 KEY_RE = [(label, re.compile(pattern)) for label, pattern in KEY_PATTERNS.items()]
 # NOM_SECRET=valeur, NOM_SECRET: "valeur" ou "NOM_SECRET": "valeur" (env, YAML, JSON, shell). Valeur de 8 caractères au

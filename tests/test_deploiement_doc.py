@@ -94,6 +94,7 @@ def test_secret_values_in_docs_are_detected(tmp_path):
         'url.md': 'HUB_DATABASE_URL: postgresql+psycopg://hub:' + '7c1e' * 6 + '@rpg-postgres:5432/hub\n',
         # Clé maître des fournisseurs d'IA (Fernet : 32 octets en base64 URL, 44 caractères) collée dans une page.
         'fernet.md': 'master.key : ' + 'Qx7_-' * 8 + 'abc=\n',
+        'fernet-env.md': 'MASTER=' + 'Qx7_-' * 8 + 'abc=\n',
     }
     for name, text in samples.items():
         (docs / name).write_text(text)

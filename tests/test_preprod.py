@@ -538,6 +538,17 @@ def test_production_refuses_to_start_with_the_fake_provider(tmp_path, variable, 
         assert not docker_called
 
 
+@pytest.mark.parametrize('line', ['LLM_PROVIDER=fake\n', 'GM_AGENTS_ENV=dev\n', f'ANTHROPIC_API_KEY={CLE_TEST}\n'])
+def test_production_deploy_refuses_to_start_with_the_fake_provider_or_the_claude_test_key(tmp_path, line):
+    """`deploy` (mise en production) démarre les services sans passer par `up` : il est contrôlé avant toute sauvegarde."""
+    root = copy_platform(tmp_path, PROD_ENV + line)
+    result, docker_called = run_platform(root, 'deploy', '--yes', 'rpg-hub=0123456')
+    assert result.returncode == 2, result.stderr
+    assert line.split('=')[0] in result.stderr and 'production' in result.stderr
+    assert CLE_TEST not in result.stdout + result.stderr
+    assert not docker_called
+
+
 def test_fake_provider_check_reads_the_production_env_file(tmp_path):
     root = copy_platform(tmp_path, PROD_ENV)
     (root / '.env.production').write_text(PROD_ENV + 'LLM_PROVIDER=fake\n')
