@@ -378,3 +378,40 @@ def test_rehearsal_procedure_never_targets_the_production_and_covers_the_whole_c
     for step in ('restore-test --identity', 'deploy $T', 'preprod roles', 'preprod doc-en-retard', 'rollback "$B"'):
         assert step in text
     assert 'repetition.md' in (ROOT / 'docs/deploiement/README.md').read_text()
+
+
+def _rehearsal_step(number):
+    """Bloc bash de l'étape `number` de repetition.md, tel que Julien le copie."""
+    text = (ROOT / 'docs/deploiement/repetition.md').read_text()
+    step = text.split(f'\n{number}. ', 1)[1].split(f'\n{number + 1}. ', 1)[0]
+    return '\n'.join(line[3:] for line in step.split('```bash\n', 1)[1].split('```', 1)[0].splitlines())
+
+
+@pytest.mark.parametrize('env, recipients, expected', [
+    (f'BACKUP_AGE_RECIPIENT={RECIPIENT}\nBACKUP_AGE_RECIPIENTS_FILE=\n', None, 'identite-ok'),  # .env de la préprod au 03/12
+    ('BACKUP_AGE_RECIPIENTS_FILE=recipients.txt\n', f'age1autre\n{RECIPIENT}  # préprod\n', 'identite-ok'),
+    (f'BACKUP_AGE_RECIPIENT=age1autre\n', None, ''),
+])
+def test_rehearsal_identity_check_reads_both_recipient_variables(tmp_path, env, recipients, expected):
+    """Écart B de la répétition du 03/12/2026 : l'étape 2 lit les deux variables de backup.sh."""
+    (tmp_path / 'scripts').mkdir()
+    shutil.copy(ROOT / 'scripts/env-value.py', tmp_path / 'scripts')
+    (tmp_path / '.env').write_text(env)
+    if recipients:
+        (tmp_path / 'recipients.txt').write_text(recipients)
+    fake = tmp_path / 'bin'
+    fake.mkdir()
+    (fake / 'sudo').write_text('#!/bin/sh\necho AGE-SECRET-KEY-FAUSSE\n')
+    (fake / 'age-keygen').write_text(f'#!/bin/sh\necho {RECIPIENT}\n')
+    for f in fake.iterdir():
+        f.chmod(0o755)
+    environ = {k: v for k, v in os.environ.items() if k not in ('BASH_ENV', 'BACKUP_AGE_RECIPIENT', 'BACKUP_AGE_RECIPIENTS_FILE')}
+    environ['PATH'] = f'{fake}:{environ["PATH"]}'
+    out = subprocess.run(['bash', '-c', _rehearsal_step(2)], cwd=tmp_path, env=environ, capture_output=True, text=True)
+    assert out.stdout.strip() == expected, out.stderr
+
+
+def test_rehearsal_expects_the_production_checkouts_as_they_are():
+    """Écart C : la production a aussi rpg-kit extrait ; l'étape 3 ne fige pas le nombre de lignes à huit."""
+    step = (ROOT / 'docs/deploiement/repetition.md').read_text().split('\n3. ', 1)[1].split('\n4. ', 1)[0]
+    assert 'deux fois huit lignes' not in step and 'rpg-kit' in step
