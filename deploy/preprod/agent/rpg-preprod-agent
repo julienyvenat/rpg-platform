@@ -24,7 +24,7 @@ CONFIG = Path('/etc/rpg-preprod/agent.conf')
 PROJECT = 'rpgplat-preprod'
 REPOS = ['rpg-platform', 'rpg-rules', 'rpg-media', 'rpg-characters', 'rpg-codex', 'rpg-gm-agents', 'rpg-hub', 'rpg-table']
 ROLES = {
-    'preprod': ('etat', 'sauvegarder', 'deployer', 'donnees-de-test', 'sante', 'remettre'),
+    'preprod': ('etat', 'sauvegarder', 'deployer', 'donnees-de-test', 'sante', 'test-restauration', 'remettre'),
     'recette': ('etat', 'sante', 'securite-roles', 'recette-claude'),
 }
 CAPS = {'haiku': 2.0, 'sonnet': 10.0}  # CDC « Claude API pour les tests et la préprod » : plafond par lancement, en $
@@ -109,7 +109,7 @@ def parse(role, command):
     sub, args = words[0], words[1:]
     if sub not in ROLES[role]:
         raise Refused(f'sous-commande {sub!r} non permise au rôle {role} ; permises : ' + ', '.join(ROLES[role]))
-    if sub in ('etat', 'sauvegarder', 'donnees-de-test', 'sante', 'securite-roles'):
+    if sub in ('etat', 'sauvegarder', 'donnees-de-test', 'sante', 'test-restauration', 'securite-roles'):
         if args:
             raise Refused(f'{sub} ne prend aucun argument')
         return sub, []
@@ -250,6 +250,8 @@ def actions(config, sub, args, root, env, run):
         return [[*platform, 'smoke'], [*platform, 'preprod', 'verify']]
     if sub == 'securite-roles':
         return [[*platform, 'preprod', 'roles']]
+    if sub == 'test-restauration':  # case 7 de la checklist : l'identité age de la préprod n'est lisible que par root
+        return [[*platform, 'preprod', 'restore-test', '--identity', config['AGE_IDENTITY']]]
     if sub == 'remettre':
         backup = root / 'backups' / args[0]
         if backup.is_symlink() or not (backup / 'MANIFEST').is_file() or (backup / 'MANIFEST').is_symlink():

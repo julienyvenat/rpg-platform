@@ -11,7 +11,19 @@ passage.
 
 1. **Documentation** : dans un clone de `rpg-platform` à `origin/main` (`JDR_GITHUB_TOKEN`), lance
    `python3 scripts/check-deploiement-doc.py`. Attendu : `documentation de déploiement à jour`, code 0.
-2. **Checklist** : passe chaque case de `06-checklist-production.md`. Sur le NAS, uniquement par
+2. **Checklist** : passe chaque case de `06-checklist-production.md`, avec ces règles pour trois d'entre elles :
+   - **case 2 (CI)** : pour chacun des huit commits du passage,
+     `GET https://api.github.com/repos/julienyvenat/<dépôt>/actions/runs?head_sha=<sha complet>` avec
+     `JDR_GITHUB_READ_TOKEN` (lecture seule, tous les dépôts `rpg-*`) ; attendu : le dernier run terminé est en
+     `success`. Un dépôt sans aucun run : écris « sans CI » pour ce dépôt, ce n'est pas un échec (le rapport le signale
+     à Julien). `JDR_GITHUB_TOKEN` ne sert qu'à `rpg-platform` (clone, écarts de documentation) ;
+   - **case 4 (migrations)** : jugée sur le passage, sans `logs` : l'étape `deployer` de l'agent de préprod a le code 0
+     (`deploy` joue les migrations et s'arrête sur une erreur) ; liste les fichiers de migration ajoutés entre les commits
+     relevés par son `etat` et ceux du passage (`GET …/compare/<avant>...<après>`, même jeton) ; aucun : « aucune » ;
+   - **case 7 (retour arrière prêt)** : l'étape `test-restauration` de l'agent de préprod dans ce passage, avec
+     `test de restauration du <date> : PASS`.
+
+   Sur le NAS, uniquement par
    `ssh -i <clé> rpg-preprod@<NAS> <sous-commande>`, la clé venant de `JDR_RECETTE_SSH_KEY` (fichier en mode 600 du
    dossier temporaire de l'exécution, supprimé à la fin). Sous-commandes : `etat`, `sante`, `securite-roles`,
    `recette-claude <modèle> <plafond>`.

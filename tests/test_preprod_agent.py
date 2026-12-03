@@ -70,6 +70,8 @@ def call(config, role, command, run=None):
     ('recette', 'sauvegarder'),
     ('recette', 'remettre rpgplat-preprod-20261201T000000'),
     ('recette', 'recette-claude sonnet 50'),       # A16
+    ('recette', 'test-restauration'),              # réservé à l'agent de préprod
+    ('preprod', 'test-restauration --identity /tmp/autre'),
     ('recette', 'recette-claude sonnet 10.01'),
     ('recette', 'recette-claude haiku 2.5'),
     ('recette', 'recette-claude haiku 0'),
@@ -93,6 +95,8 @@ def test_allowed_commands_use_the_installed_scripts_on_the_preprod(config):
         ('preprod', 'sante'): [[lib, '-p', 'rpgplat-preprod', 'smoke'], [lib, '-p', 'rpgplat-preprod', 'preprod', 'verify']],
         ('recette', 'sante'): [[lib, '-p', 'rpgplat-preprod', 'smoke'], [lib, '-p', 'rpgplat-preprod', 'preprod', 'verify']],
         ('recette', 'securite-roles'): [[lib, '-p', 'rpgplat-preprod', 'preprod', 'roles']],
+        ('preprod', 'test-restauration'): [[lib, '-p', 'rpgplat-preprod', 'preprod', 'restore-test', '--identity',
+                                            config['AGE_IDENTITY']]],
         ('recette', 'recette-claude sonnet 10'): [[lib, '-p', 'rpgplat-preprod', 'recette-claude', 'sonnet', '10']],
         ('recette', 'recette-claude haiku 1.5'): [[lib, '-p', 'rpgplat-preprod', 'recette-claude', 'haiku', '1.5']],
     }
