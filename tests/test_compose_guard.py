@@ -25,6 +25,8 @@ def preprod(tmp_path):
     root = tmp_path / 'preprod'
     for sub in ('deploy/postgres/init', '.local/hub-identity/table', '.build/rpg-hub', 'rpg-hub/.git', 'backups'):
         (root / sub).mkdir(parents=True)
+    for sub in ('postgres-init', 'hub-identity/table'):
+        (tmp_path / 'binds' / sub).mkdir(parents=True)
     (root / '.build/rpg-hub/Dockerfile').write_text('FROM scratch\n')
     (root / 'deploy/app.env').write_text('A=1\n')
     (root / '.env').write_text('RPG_IMAGE_TAG=preprod\n')
@@ -43,7 +45,7 @@ def base(root):
                 'image': 'rpgplat-hub:preprod',
                 'networks': {'db': None, 'proxy': None},
                 'volumes': [{'type': 'volume', 'source': 'hub_data', 'target': '/data'},
-                            {'type': 'bind', 'source': str(root / '.local/hub-identity/table'), 'target': '/run/x',
+                            {'type': 'bind', 'source': str(root.parent / 'binds/hub-identity/table'), 'target': '/run/x',
                              'read_only': True, 'bind': {'create_host_path': False}}],
                 'security_opt': ['no-new-privileges:true'],
                 'cap_drop': ['ALL'],
@@ -60,7 +62,7 @@ def base(root):
                 'image': 'pgvector/pgvector:pg16',
                 'networks': {'db': None},
                 'volumes': [{'type': 'volume', 'source': 'postgres_data', 'target': '/var/lib/postgresql/data'},
-                            {'type': 'bind', 'source': str(root / 'deploy/postgres/init'), 'target': '/init',
+                            {'type': 'bind', 'source': str(root.parent / 'binds/postgres-init'), 'target': '/init',
                              'read_only': True},
                             {'type': 'tmpfs', 'target': '/tmp'}],
             },
@@ -72,7 +74,7 @@ def base(root):
 
 
 def errors(config, root):
-    return guard.check(config, root, PROJECT, DOMAIN)
+    return guard.check(config, root, PROJECT, DOMAIN, binds_root=Path(os.path.realpath(root)).parent / 'binds')
 
 
 def test_the_preprod_configuration_is_allowed(preprod):
@@ -177,6 +179,17 @@ def mutate(root, outside):
         'Dockerfile COPY --from empreinte': lambda c: hub(c)['build'].update(
             dockerfile_inline='FROM scratch\nCOPY --from=sha256:' + 'b' * 64 + ' / /\n'),
         'include': lambda c: c.update(include=[{'path': 'x.yaml'}]),
+        # Re-revue : aucun chemin versionné de la préprod n'est monté, même permis autrefois ; aucun $ non doublé
+        'chemin versionné de la préprod': lambda c: hub(c)['volumes'].append(
+            {'type': 'bind', 'source': str(root / 'deploy/postgres/init'), 'target': '/i', 'read_only': True}),
+        'hub-identity dans la préprod': lambda c: hub(c)['volumes'].append(
+            {'type': 'bind', 'source': str(root / '.local/hub-identity/table'), 'target': '/i', 'read_only': True}),
+        'lien vers un montage permis': lambda c: (Path(root / 'deploy/lien-binds').symlink_to(root.parent / 'binds/postgres-init'),
+            hub(c)['volumes'].append({'type': 'bind', 'source': str(root / 'deploy/lien-binds'), 'target': '/i',
+                                       'read_only': True})),
+        '$ non doublé': lambda c: hub(c).update(environment={'X': '${HOME}'}),
+        '$ non doublé dans une étiquette': lambda c: hub(c)['labels'].update(
+            {'traefik.http.routers.rpgplat-preprod-rpg-hub.rule': 'Host(`hub.' + DOMAIN + '`)${X:+ || PathPrefix(`/`)}'}),
         'clé de projet inconnue': lambda c: c.update(models={'m': {}}),
     }
     return cases
@@ -199,7 +212,7 @@ def test_a_symlinked_preprod_root_is_resolved(preprod, tmp_path):
 
 def test_command_line_exit_codes(preprod, capsys):
     root, outside = preprod
-    args = ['--root', str(root), '--project', PROJECT, '--domain', DOMAIN]
+    args = ['--root', str(root), '--project', PROJECT, '--domain', DOMAIN, '--binds-root', str(root.parent / 'binds')]
     assert guard.main(args, stdin=_io(json.dumps(base(root)))) == 0
     bad = base(root)
     bad['services']['rpg-hub']['privileged'] = True
@@ -221,14 +234,20 @@ def test_the_real_compose_file_passes_the_guard(tmp_path):
     root.mkdir()
     shutil.copy(ROOT / 'compose.yaml', root)
     shutil.copytree(ROOT / 'deploy/postgres', root / 'deploy/postgres')
+    binds = tmp_path / 'binds'
+    shutil.copytree(ROOT / 'deploy/postgres/init', binds / 'postgres-init')
     for svc in ('table', 'codex', 'characters', 'media'):
-        (root / '.local/hub-identity' / svc).mkdir(parents=True)
+        (binds / 'hub-identity' / svc).mkdir(parents=True)
     for repo in ('rpg-hub', 'rpg-rules', 'rpg-media', 'rpg-characters', 'rpg-codex', 'rpg-gm-agents', 'rpg-table'):
         (root / '.build' / repo).mkdir(parents=True)
         (root / '.build' / repo / 'Dockerfile').write_text('FROM scratch\n')
     env = re.sub(r'(?m)^([A-Z][A-Z0-9_]*)=$', r'\1=essai', (ROOT / '.env.example').read_text())
-    env += f'\nRPG_IMAGE_TAG=preprod\nPLATFORM_DOMAIN={DOMAIN}\n'
+    env += f'\nRPG_IMAGE_TAG=preprod\nPLATFORM_DOMAIN={DOMAIN}\nPOSTGRES_INIT_DIRECTORY={binds}/postgres-init\n'
+    env += ''.join(f'{k}={binds}/hub-identity/{v}\n' for k, v in (
+        ('MEDIA_HUB_TOKEN_DIRECTORY', 'media'), ('TABLE_HUB_SECRET_DIRECTORY', 'table'),
+        ('CODEX_HUB_SECRET_DIRECTORY', 'codex'), ('CHARACTERS_HUB_SECRET_DIRECTORY', 'characters')))
     (root / '.env').write_text(env)
+    assert guard.check_sources([root / 'compose.yaml']) == []
     done = subprocess.run(['docker', 'compose', '-p', PROJECT, '-f', 'compose.yaml', 'config', '--format', 'json'],
                           cwd=root, capture_output=True, text=True,
                           env={**os.environ, 'RPG_CONTEXT_ROOT': str(root / '.build'), 'COMPOSE_PROJECT_NAME': PROJECT})
@@ -236,7 +255,15 @@ def test_the_real_compose_file_passes_the_guard(tmp_path):
     assert errors(json.loads(done.stdout), root) == []
 
 
-@pytest.mark.parametrize('allowed', [True, False])
+def test_source_files_that_would_read_another_file_are_refused(tmp_path):
+    for text in ('include:\n  - x.yaml\n', 'services:\n  a:\n    env_file: /home/x/.env\n',
+                 'services: {a: {extends: {file: b.yaml, service: b}}}\n', 'services:\n  a:\n    "label_file": x\n'):
+        path = tmp_path / 'c.yaml'
+        path.write_text(text)
+        assert guard.check_sources([path]), text
+
+
+@pytest.mark.parametrize('allowed', [True, False, 'lien'])
 def test_platform_sh_guards_compose_before_starting_anything(tmp_path, allowed):
     """RPG_AGENT_GUARD=1 (commande restreinte) : `platform.sh run` lit la configuration et s'arrête (code 5) si elle est
     refusée, sans aucun appel compose qui démarre quelque chose."""
@@ -248,14 +275,16 @@ def test_platform_sh_guards_compose_before_starting_anything(tmp_path, allowed):
     shutil.copytree(ROOT / 'scripts', root / 'scripts')
     (root / '.env').write_text(f'RPG_IMAGE_TAG=preprod\nPLATFORM_DOMAIN={DOMAIN}\n')
     (root / 'deploy').mkdir()
+    for sub in ('postgres-init', 'hub-identity/table'):
+        (tmp_path / 'binds' / sub).mkdir(parents=True)
     config = base(root)
-    if not allowed:
+    if allowed is False:
         config['services']['rpg-hub']['volumes'].append({'type': 'bind', 'source': '/', 'target': '/hote'})
     (tmp_path / 'config.json').write_text(json.dumps(config))
     (root / '.build/rpg-hub').mkdir(parents=True, exist_ok=True)
     (root / '.build/rpg-hub/Dockerfile').write_text('FROM scratch\n')
-    (root / '.local/hub-identity/table').mkdir(parents=True)
-    (root / 'deploy/postgres/init').mkdir(parents=True)
+    if allowed == 'lien':  # posé par un commit de main : refus avant tout appel à compose
+        (root / 'backups').symlink_to(tmp_path)
     bin_dir = tmp_path / 'bin'
     bin_dir.mkdir()
     (bin_dir / 'docker').write_text(f'''#!/bin/sh
@@ -267,11 +296,13 @@ esac
 ''')
     (bin_dir / 'docker').chmod(0o755)
     env = {**os.environ, 'PATH': f'{bin_dir}:{os.environ["PATH"]}', 'RPG_AGENT_GUARD': '1',
-           'RPG_PLATFORM_ROOT': str(root)}
+           'RPG_PLATFORM_ROOT': str(root), 'RPG_AGENT_BINDS_ROOT': str(tmp_path / 'binds')}
     done = subprocess.run([str(ROOT / 'scripts/platform.sh'), '-p', PROJECT, 'run', '--rm', '--no-deps', 'rpg-hub', 'true'],
                           env=env, capture_output=True, text=True)
     calls = (tmp_path / 'docker.log').read_text() if (tmp_path / 'docker.log').exists() else ''
-    if allowed:
+    if allowed == 'lien':
+        assert done.returncode == 5 and 'lien symbolique' in done.stderr and calls == ''
+    elif allowed:
         assert done.returncode == 0, done.stderr
         # CE rendu contrôlé est lancé, pas compose.yaml (relu par compose, il pourrait avoir changé entre-temps)
         assert re.search(r'compose -p rpgplat-preprod --project-directory \S+ -f \S+/compose\.json run --rm --no-deps rpg-hub true',

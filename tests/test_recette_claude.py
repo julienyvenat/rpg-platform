@@ -361,6 +361,7 @@ def test_commande_restreinte_configuration_refusee_avant_tout_demarrage(tmp_path
     # Agents de déploiement (lot 1) : en root, la recette contrôle la configuration rendue avant tout démarrage.
     monkeypatch.setenv('RPG_AGENT_GUARD', '1')
     (tmp_path / '.env').write_text('PLATFORM_DOMAIN=preprod.jdr.yvenat.eu\n')
+    (tmp_path / 'compose.yaml').write_text('services: {}\n')
     calls = []
     bad = json.loads(json.dumps(GM))
     bad['services']['rpg-gm-agents']['privileged'] = True
@@ -377,6 +378,7 @@ def test_commande_restreinte_lance_le_rendu_controle_avec_la_cle_au_lancement_se
     monkeypatch.setenv('RPG_AGENT_GUARD', '1')
     monkeypatch.setenv('RPG_AGENT_RENDER_USER', 'rpg-preprod')
     (tmp_path / '.env').write_text('PLATFORM_DOMAIN=preprod.jdr.yvenat.eu\n')
+    (tmp_path / 'compose.yaml').write_text('services: {}\n')
     calls, seen = [], {}
 
     def runner(argv, env=None):

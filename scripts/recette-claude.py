@@ -351,18 +351,23 @@ def guarded_config(project, root, files, env, runner, out):
     render = env | ({'ANTHROPIC_API_KEY': marker} if 'ANTHROPIC_API_KEY' in env else {})
     user = os.environ.get('RPG_AGENT_RENDER_USER')
     prefix = ['runuser', '-u', user, '--', 'env', 'HOME=/nonexistent'] if user else []
+    guard = _module('compose_guard', SCRIPTS / 'compose-guard.py')
+    errors = guard.check_sources([Path(root) / f if not os.path.isabs(f) else Path(f) for f in files if f != '-f'])
+    if errors:
+        raise Refused('fichier compose refusé : ' + ' ; '.join(errors))
     text = runner([*prefix, 'docker', 'compose', '-p', project, *files, 'config', '--format', 'json'], render)
     config = json.loads(text)
-    if 'ANTHROPIC_API_KEY' in env:
+    domain = _module('env_value', SCRIPTS / 'env-value.py').read_value(Path(root), 'PLATFORM_DOMAIN', {})
+    proxy = os.environ.get('RPG_AGENT_PROXY_NETWORK') or 'proxy-rpg'
+    binds = os.environ.get('RPG_AGENT_BINDS_ROOT') or guard.BINDS_ROOT
+    errors = guard.check(config, root, project, domain, proxy, binds)
+    if errors:
+        raise Refused('configuration compose refusée par la liste d\'autorisations : ' + ' ; '.join(errors))
+    if 'ANTHROPIC_API_KEY' in env:  # après le contrôle : seul ce $ non doublé est permis, il sera lu au lancement
         gm = ((config.get('services') or {}).get('rpg-gm-agents') or {}).get('environment') or {}
         if text.count(marker) != 1 or gm.get('ANTHROPIC_API_KEY') != marker:
             raise Refused('clé Claude API attendue seulement dans l\'environnement de rpg-gm-agents')
         gm['ANTHROPIC_API_KEY'] = '${ANTHROPIC_API_KEY}'
-    domain = _module('env_value', SCRIPTS / 'env-value.py').read_value(Path(root), 'PLATFORM_DOMAIN', {})
-    proxy = os.environ.get('RPG_AGENT_PROXY_NETWORK') or 'proxy-rpg'
-    errors = _module('compose_guard', SCRIPTS / 'compose-guard.py').check(config, root, project, domain, proxy)
-    if errors:
-        raise Refused('configuration compose refusée par la liste d\'autorisations : ' + ' ; '.join(errors))
     fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, 'w') as handle:
         json.dump(config, handle)

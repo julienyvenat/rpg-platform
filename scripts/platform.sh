@@ -135,21 +135,41 @@ compose() {
   # entrer), contrôlée par la liste d'autorisations, puis c'est CE rendu, figé dans un fichier de root, que compose lance :
   # aucun fichier de $PREPROD ne peut changer entre le contrôle et le démarrage (docs/deploiement/agents/acces.md).
   if [ "${RPG_AGENT_GUARD:-}" = 1 ]; then
-    local dir rc=0 render=()
+    local dir rc=0 render=() f
+    guard_paths
+    for f in "${files[@]}"; do [ "$f" = -f ] || python3 -I "$SCRIPTS/compose-guard.py" --sources "$f" >&2 \
+      || { echo "erreur : fichier compose refusé ($f) : rien n'a été démarré" >&2; exit 5; }; done
     [ -n "${RPG_AGENT_RENDER_USER:-}" ] && render=(runuser -u "$RPG_AGENT_RENDER_USER" -- env HOME=/nonexistent)
     dir="$(mktemp -d)"
     if ! RPG_CONTEXT_ROOT="$ROOT/.build" COMPOSE_PROJECT_NAME="$PROJECT" "${render[@]}" docker compose -p "$PROJECT" \
            "${files[@]}" config --format json > "$dir/compose.json" 2> "$dir/err" \
        || ! python3 -I "$SCRIPTS/compose-guard.py" --root "$ROOT" --project "$PROJECT" --domain "$(env_value PLATFORM_DOMAIN)" \
-           --proxy-network "${RPG_AGENT_PROXY_NETWORK:-proxy-rpg}" < "$dir/compose.json" >&2; then
+           --proxy-network "${RPG_AGENT_PROXY_NETWORK:-proxy-rpg}" --binds-root "${RPG_AGENT_BINDS_ROOT:-/var/lib/rpg-preprod/binds}" \
+           < "$dir/compose.json" >&2; then
       tail -n 5 "$dir/err" >&2; rm -rf "$dir"
       echo "erreur : configuration compose refusée par la liste d'autorisations : rien n'a été démarré" >&2; exit 5
     fi
+    # Caches BuildKit (RUN --mount=type=cache) partagés avec la production par le même démon : vidés avant et après une
+    # construction de la préprod, pour que la production ne réutilise jamais ce qu'un Dockerfile de main y a écrit.
+    [ "${1:-}" != build ] || docker_run builder prune -f --filter type=exec.cachemount >/dev/null
     docker_run compose -p "$PROJECT" --project-directory "$ROOT" -f "$dir/compose.json" "$@" || rc=$?
+    [ "${1:-}" != build ] || docker_run builder prune -f --filter type=exec.cachemount >/dev/null || rc=$((rc ? rc : 1))
     rm -rf "$dir"
     return "$rc"
   fi
   RPG_CONTEXT_ROOT="$ROOT/.build" COMPOSE_PROJECT_NAME="$PROJECT" docker_run compose -p "$PROJECT" "${files[@]}" "$@"
+}
+
+# Commande restreinte des agents : aucun lien symbolique là où root lit, écrit ou monte, vérifié avant chaque appel à
+# compose et après chaque git checkout (un commit de main peut en versionner un). Code 5, rien n'est fait de plus.
+guard_paths() {
+  [ "${RPG_AGENT_GUARD:-}" = 1 ] || return 0
+  local p
+  for p in .env .local .local/hub-identity .build backups deploy compose.yaml compose.override.yaml $SERVICES_REPOS; do
+    if [ -L "$ROOT/$p" ]; then
+      echo "erreur : lien symbolique $ROOT/$p (posé par le code déployé ?) : arrêt, à examiner par Julien" >&2; exit 5
+    fi
+  done
 }
 
 gen_secret() { python3 -I -c 'import secrets; print(secrets.token_hex(24))'; }
@@ -248,6 +268,7 @@ local_certifi_paths() {
 }
 
 cmd_prepare() {
+  guard_paths
   [ -f .env ] || die ".env absent : lancer scripts/platform.sh env-init"
   local dir token
   dir="$(env_value MEDIA_HUB_TOKEN_DIRECTORY)"; dir="${dir:-./.local/hub-identity/media}"
@@ -343,6 +364,7 @@ cmd_deploy() {  # deploy [--yes] [--apres-sauvegarde <dossier>] <dépôt>=<commi
     rollback_hint
     if [ -n "${TARGET[rpg-platform]:-}" ] && [ "${TARGET[rpg-platform]}" != "$(git -C "$ROOT" rev-parse HEAD)" ]; then
       git -C "$ROOT" checkout -q --detach "${TARGET[rpg-platform]}"
+      guard_paths
       echo "rpg-platform → $(git -C "$ROOT" rev-parse --short HEAD) ; la suite utilise ses scripts"
       RPG_DEPLOY_SUITE=1 exec "$SCRIPTS/platform.sh" "${again[@]}" deploy --apres-sauvegarde "$BACKUP_DEST" "${args[@]}"
     fi
@@ -357,6 +379,7 @@ cmd_deploy() {  # deploy [--yes] [--apres-sauvegarde <dossier>] <dépôt>=<commi
     git -C "$ROOT/$repo" checkout -q --detach "${TARGET[$repo]}"
     echo "$repo → $(git -C "$ROOT/$repo" rev-parse --short HEAD)"
   done
+  guard_paths
   local waitopts=(-d --wait --wait-timeout "${WAIT_TIMEOUT:-300}")
   cmd_prepare
   compose build
@@ -418,6 +441,7 @@ cmd_rollback() {  # rollback <sauvegarde> [--identity <fichier>] [--yes]
     git -C "$(repo_dir "$repo")" checkout -q --detach "${VERSION[$repo]}"
     echo "$repo → $(git -C "$(repo_dir "$repo")" rev-parse --short HEAD)"
   done
+  guard_paths
   # 3. Redémarrage par les scripts de la version restaurée, puis contrôle de santé.
   "$SCRIPTS/platform.sh" "${again[@]}" up
   "$SCRIPTS/platform.sh" "${again[@]}" smoke \

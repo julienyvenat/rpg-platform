@@ -10,8 +10,12 @@ root avec le code de `main` : sans ce contrôle, un compose de `main` pourrait m
 Docker, rejoindre le réseau de la base de production, réutiliser un volume `rpgplat_*`, remplacer une image de la
 production ou capter son trafic par une règle Traefik. Principe : tout ce qui n'est pas explicitement permis est refusé.
 La configuration contrôlée est celle que compose lance ensuite (fichier rendu, voir platform.sh) : aucun fichier ne peut
-changer entre les deux. Les montages de l'hôte sont en lecture seule et pris dans une liste fixe (BINDS) : aucun conteneur
-ne peut y poser un lien symbolique que Docker suivrait au prochain démarrage.
+changer entre les deux. Les montages de l'hôte sont en lecture seule et pris dans une liste fixe (BINDS) sous un dossier de
+root hors de la préprod (--binds-root) : ni un conteneur ni un commit de main ne peut y poser un lien symbolique que Docker
+suivrait au prochain démarrage du conteneur.
+
+    python3 compose-guard.py --sources compose.yaml [compose.override.yaml]
+refuse, avant le rendu, les fichiers source qui feraient lire un autre fichier (include, extends, env_file, label_file).
 """
 import argparse
 import json
@@ -21,9 +25,11 @@ import re
 import sys
 
 PROXY_NETWORK = 'proxy-rpg'
-# Seules sources de montage de l'hôte permises, relatives à $PREPROD, toujours en lecture seule.
-BINDS = {'deploy/postgres/init', '.local/hub-identity/media', '.local/hub-identity/table', '.local/hub-identity/codex',
-         '.local/hub-identity/characters'}
+BINDS_ROOT = '/var/lib/rpg-preprod/binds'
+# Seules sources de montage de l'hôte permises, relatives à BINDS_ROOT (root, hors de $PREPROD), en lecture seule.
+BINDS = {'postgres-init', 'hub-identity/media', 'hub-identity/table', 'hub-identity/codex', 'hub-identity/characters'}
+SOURCE_KEYS = re.compile(r"""(?:^|[\s{,"'])(include|extends|env_file|label_file)["']?\s*:""", re.M)
+UNESCAPED = re.compile(r'\$')
 
 SERVICE_KEYS = {
     'build', 'cap_drop', 'command', 'depends_on', 'entrypoint', 'environment', 'healthcheck', 'image', 'labels',
@@ -62,15 +68,36 @@ def _dockerfile_mentions(text):
     return bad
 
 
-def _bind_source(path, root):
-    """Source de montage permise : exactement un chemin de BINDS sous root, sans aucun lien symbolique sur le chemin."""
+def _bind_source(path, binds_root):
+    """Source de montage permise : exactement un chemin de BINDS sous binds_root, sans aucun lien symbolique."""
     try:
         real = Path(os.path.realpath(path, strict=True))
     except (OSError, ValueError):
         return f'{path} introuvable'
-    if real not in {root / rel for rel in BINDS}:  # résolu : un lien intermédiaire mènerait ailleurs
-        return f'{path} → {real} : seuls {", ".join(sorted(BINDS))} de la préprod peuvent être montés'
+    if Path(path) != real or real not in {binds_root / rel for rel in BINDS}:
+        return f'{path} → {real} : seuls {", ".join(sorted(BINDS))} de {binds_root} peuvent être montés'
     return None
+
+
+def _strings(node):
+    if isinstance(node, str):
+        yield node
+    elif isinstance(node, dict):
+        for key, value in node.items():
+            yield str(key)
+            yield from _strings(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _strings(value)
+
+
+def check_sources(paths):
+    """Fichiers compose source : aucune clé qui ferait lire un autre fichier au rendu (contrôle textuel, prudent)."""
+    errors = []
+    for path in paths:
+        for m in SOURCE_KEYS.finditer(Path(path).read_text(errors='replace')):
+            errors.append(f'{path} : clé {m.group(1)} non permise')
+    return errors
 
 
 def _inside(path, root):
@@ -144,11 +171,19 @@ def _labels(service_name, labels, project, domain, proxy, refuse):
             refuse(f'{service_name} : étiquette Traefik {key} non permise')
 
 
-def check(config, root, project, domain, proxy=PROXY_NETWORK):
+def check(config, root, project, domain, proxy=PROXY_NETWORK, binds_root=BINDS_ROOT):
     """Écarts de `config` (sortie JSON de docker compose config) à la liste d'autorisations ; [] si tout est permis."""
     errors = []
     refuse = errors.append
     root = Path(os.path.realpath(root, strict=True))
+    binds_root = Path(binds_root)
+    if root == binds_root or root in binds_root.parents or binds_root in root.parents:
+        refuse(f'{binds_root} et {root} doivent être séparés')
+    # Le rendu est relu (et réinterpolé) au lancement : tout $ doit y être doublé, sinon il serait remplacé.
+    for text in _strings(config):
+        if UNESCAPED.search(text.replace('$$', '')):
+            refuse(f'$ non échappé dans la configuration rendue : {text[:60]!r}')
+            break
     if not domain.startswith('preprod.'):
         refuse(f'domaine {domain!r} : celui de la préprod commence par preprod.')
     if config.get('name') != project:
@@ -207,7 +242,7 @@ def check(config, root, project, domain, proxy=PROXY_NETWORK):
             if kind not in MOUNT_TYPES:
                 refuse(f'{name} : montage {kind} non permis')
             elif kind == 'bind':
-                why = _bind_source(mount.get('source', ''), root)
+                why = _bind_source(mount.get('source', ''), binds_root)
                 if why:
                     refuse(f'{name} : montage {why}')
                 if not mount.get('read_only'):
@@ -263,17 +298,26 @@ def check(config, root, project, domain, proxy=PROXY_NETWORK):
 
 def main(argv=None, stdin=sys.stdin):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument('--root', required=True)
-    parser.add_argument('--project', required=True)
-    parser.add_argument('--domain', required=True)
+    parser.add_argument('--sources', nargs='+')
+    parser.add_argument('--root')
+    parser.add_argument('--project')
+    parser.add_argument('--domain')
     parser.add_argument('--proxy-network', default=PROXY_NETWORK)
+    parser.add_argument('--binds-root', default=BINDS_ROOT)
     args = parser.parse_args(argv)
+    if args.sources:
+        errors = check_sources(args.sources)
+        for error in errors:
+            print(f'refus : {error}')
+        return 1 if errors else 0
+    if not (args.root and args.project and args.domain):
+        parser.error('--root, --project et --domain sont exigés')
     try:
         config = json.load(stdin)
     except ValueError as exc:
         print(f'refus : configuration compose illisible ({exc})')
         return 1
-    errors = check(config, args.root, args.project, args.domain, args.proxy_network)
+    errors = check(config, args.root, args.project, args.domain, args.proxy_network, args.binds_root)
     for error in errors:
         print(f'refus : {error}')
     return 1 if errors else 0
