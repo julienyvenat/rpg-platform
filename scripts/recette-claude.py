@@ -33,8 +33,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
+SCRIPTS = Path(__file__).resolve().parent
+# Dossier de travail : RPG_PLATFORM_ROOT le sépare des scripts pour la commande restreinte des agents de déploiement.
+ROOT = Path(os.environ.get('RPG_PLATFORM_ROOT') or SCRIPTS.parent).resolve()
+sys.path.insert(0, str(SCRIPTS))
 import preprod  # noqa: E402
 
 MODELS = {'haiku': 'claude-haiku-5-5', 'sonnet': 'claude-sonnet-5-5'}
@@ -109,17 +111,23 @@ def gm_env(model_id, cap, label):
             'GM_AGENTS_MEMORY_SWEEP_S': '10'}
 
 
+def _write(path, text, append=False):
+    """Écriture qui ne suit jamais un lien symbolique (la recette peut tourner en root sur la préprod)."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | (os.O_APPEND if append else os.O_TRUNC)
+    with os.fdopen(os.open(path, flags, 0o600), 'a' if append else 'w', encoding='utf-8') as handle:
+        handle.write(text)
+
+
 def remember(out, entry):
     out.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with open(out / 'historique.jsonl', 'a', encoding='utf-8') as history:
-        history.write(json.dumps(entry, ensure_ascii=False) + '\n')
+    _write(out / 'historique.jsonl', json.dumps(entry, ensure_ascii=False) + '\n', append=True)
 
 
 def forget(out, label):
     path = out / 'historique.jsonl'
     if path.exists():
         kept = [line for line in path.read_text(encoding='utf-8').splitlines() if json.loads(line)['label'] != label]
-        path.write_text(''.join(line + '\n' for line in kept), encoding='utf-8')
+        _write(path, ''.join(line + '\n' for line in kept))
 
 
 def spent(out, now):
@@ -281,8 +289,8 @@ def render(r):
 
 def save(out, r):
     out.mkdir(mode=0o700, parents=True, exist_ok=True)
-    (out / f"{r['label']}.json").write_text(json.dumps(r, ensure_ascii=False, indent=1), encoding='utf-8')
-    (out / f"{r['label']}.md").write_text(render(r), encoding='utf-8')
+    _write(out / f"{r['label']}.json", json.dumps(r, ensure_ascii=False, indent=1))
+    _write(out / f"{r['label']}.md", render(r))
     forget(out, r['label'])  # la ligne provisoire du lancement (coût = plafond) cède la place au coût mesuré
     remember(out, {k: r[k] for k in ('date', 'mode', 'model', 'cap', 'label', 'cost', 'month_left', 'fallbacks', 'quality')})
 
@@ -310,12 +318,66 @@ def claude_gm_agents(project, root, env, key, runner):
     files = ['-f', 'compose.yaml'] + (['-f', 'compose.override.yaml'] if (root / 'compose.override.yaml').exists() else [])
     up = ['up', '-d', '--no-deps', '--no-build', '--force-recreate', '--wait', 'rpg-gm-agents']
     shell = {'RPG_CONTEXT_ROOT': str(root / '.build'), 'COMPOSE_PROJECT_NAME': project}
+    with_key = shell | {'RECETTE_' + k: v for k, v in env.items()} | {'ANTHROPIC_API_KEY': key}
+    if os.environ.get('RPG_AGENT_GUARD') == '1':
+        # Commande restreinte des agents (root) : surcharge de cette copie des scripts, configuration rendue par un compte
+        # sans droit sur la production, contrôlée, puis lancée telle quelle (fichier de root, rien ne change entre les deux).
+        override = str(SCRIPTS.parent / OVERRIDE)
+        work = Path(tempfile.mkdtemp(prefix='recette-compose-'))
+        try:
+            keyed = guarded_config(project, root, [*files, '-f', override], with_key, runner, work / 'avec-cle.json')
+            plain = guarded_config(project, root, files, shell, runner, work / 'sans-cle.json')
+            try:
+                runner(['docker', 'compose', '-p', project, *keyed, *up], with_key)
+                yield
+            finally:
+                runner(['docker', 'compose', '-p', project, *plain, *up], shell)
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+        return
     try:  # même si la recréation avec la clé échoue (santé, image), le conteneur la porte déjà : toujours la retirer
-        runner(['docker', 'compose', '-p', project, *files, '-f', OVERRIDE, *up],
-               shell | {'RECETTE_' + k: v for k, v in env.items()} | {'ANTHROPIC_API_KEY': key})
+        runner(['docker', 'compose', '-p', project, *files, '-f', OVERRIDE, *up], with_key)
         yield
     finally:
         runner(['docker', 'compose', '-p', project, *files, *up], shell)
+
+
+def _module(name, path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def guarded_config(project, root, files, env, runner, out):
+    """Configuration rendue (sans la vraie clé : un repère prend sa place, puis `${ANTHROPIC_API_KEY}`, lu au lancement),
+    contrôlée par scripts/compose-guard.py et écrite dans `out` (600). Rend les options compose qui lancent CE fichier."""
+    marker = 'repere-cle-' + os.urandom(12).hex()
+    render = env | ({'ANTHROPIC_API_KEY': marker} if 'ANTHROPIC_API_KEY' in env else {})
+    user = os.environ.get('RPG_AGENT_RENDER_USER')
+    prefix = ['runuser', '-u', user, '--', 'env', 'HOME=/nonexistent'] if user else []
+    guard = _module('compose_guard', SCRIPTS / 'compose-guard.py')
+    errors = guard.check_sources([Path(root) / f if not os.path.isabs(f) else Path(f) for f in files if f != '-f'])
+    if errors:
+        raise Refused('fichier compose refusé : ' + ' ; '.join(errors))
+    text = runner([*prefix, 'docker', 'compose', '-p', project, *files, 'config', '--format', 'json'], render)
+    config = json.loads(text)
+    domain = _module('env_value', SCRIPTS / 'env-value.py').read_value(Path(root), 'PLATFORM_DOMAIN', {})
+    proxy = os.environ.get('RPG_AGENT_PROXY_NETWORK') or 'proxy-rpg-preprod'
+    binds = os.environ.get('RPG_AGENT_BINDS_ROOT') or guard.BINDS_ROOT
+    errors = guard.check(config, root, project, domain, proxy, binds)
+    if errors:
+        raise Refused('configuration compose refusée par la liste d\'autorisations : ' + ' ; '.join(errors))
+    if 'ANTHROPIC_API_KEY' in env:  # après le contrôle : seul ce $ non doublé est permis, il sera lu au lancement
+        gm = ((config.get('services') or {}).get('rpg-gm-agents') or {}).get('environment') or {}
+        if text.count(marker) != 1 or gm.get('ANTHROPIC_API_KEY') != marker:
+            raise Refused('clé Claude API attendue seulement dans l\'environnement de rpg-gm-agents')
+        gm['ANTHROPIC_API_KEY'] = '${ANTHROPIC_API_KEY}'
+    fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, 'w') as handle:
+        json.dump(config, handle)
+    return ['--project-directory', str(root), '-f', str(out)]
 
 
 def run_preprod(root, project, domain, model_id, cap, label, key, runner):
@@ -350,7 +412,7 @@ class LocalMember:
 
 
 def run_local(model_id, cap, label, key, out):
-    sys.path.insert(0, str(ROOT / 'recette'))
+    sys.path.insert(0, str(SCRIPTS.parent / 'recette'))
     from support.stack import ROOT as REPOS, Stack, missing_reason, python
     reason = missing_reason()
     if reason:

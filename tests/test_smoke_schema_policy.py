@@ -39,7 +39,7 @@ docker_run() {
 def test_missing_history_uses_readonly_check_but_real_failure_stays_failed(
         tmp_path, present, state, result, passes, failures, checks):
     calls = tmp_path / 'calls'
-    env = {**os.environ, 'ROOT': str(ROOT), 'PRESENT': present, 'STATE': state,
+    env = {**os.environ, 'ROOT': str(ROOT), 'SCRIPTS': str(ROOT / 'scripts'), 'PRESENT': present, 'STATE': state,
            'SCHEMA_RESULT': result, 'CALLS': str(calls)}
     completed = subprocess.run(['bash'], input=HARNESS + BRANCH, env=env,
                                capture_output=True, text=True, timeout=10)

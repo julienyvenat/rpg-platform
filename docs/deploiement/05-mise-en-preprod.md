@@ -101,7 +101,10 @@ s'arrêter et le signaler, ne pas contourner.
    reg characters '{"rpg-hub":["hub:membership","hub:read"],"rpg-codex":["codex:read"],"rpg-media":["media:read","media:generate"]}'
    ```
    Attendu : cinq lignes `Service client registered: <service> (secret written to /tmp/<service>.secret, mode 600)`.
-9. **Placer les secrets** sans les afficher (ils sont dans le tmpfs du hub, que `docker cp` ne lit pas) :
+9. **Placer les secrets** sans les afficher (ils sont dans le tmpfs du hub, que `docker cp` ne lit pas). Une fois les
+   accès des agents installés, ces dossiers sont sous `/var/lib/rpg-preprod/binds/hub-identity/` (variables
+   `*_HUB_SECRET_DIRECTORY` et `MEDIA_HUB_TOKEN_DIRECTORY` du `.env`, [agents/acces.md](agents/acces.md#installer)) :
+   remplacer `.local/hub-identity` par ce chemin, avec `sudo` :
    ```bash
    for s in table codex characters; do
      (umask 077; docker exec $HUB cat /tmp/$s.secret > .local/hub-identity/$s/hub.secret)

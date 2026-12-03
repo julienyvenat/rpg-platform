@@ -11,13 +11,16 @@
 # services applicatifs avant, en conservant Postgres démarré pour pg_dump (ne pas utiliser down).
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Scripts (cette copie) et dossier de travail : RPG_PLATFORM_ROOT les sépare pour la commande restreinte des agents de
+# déploiement, qui lance sa propre copie des scripts sur $PREPROD (docs/deploiement/agents/acces.md).
+SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "${RPG_PLATFORM_ROOT:-$SCRIPTS/..}" && pwd)"
 PROJECT="${RPG_PROJECT:-rpgplat}"
 if ! docker info >/dev/null 2>&1 && [ -z "${RPG_SG:-}" ]; then
   export RPG_SG=1; exec sg docker -c "$(printf '%q ' "$0" "$@")"
 fi
 die() { echo "erreur : $*" >&2; exit 1; }
-env_value() { python3 "$ROOT/scripts/env-value.py" "$1"; }
+env_value() { python3 "$SCRIPTS/env-value.py" "$1"; }
 
 AGE="${AGE_BIN:-$(command -v age || true)}"
 [ -z "$AGE" ] && [ -x "$HOME/go/bin/age" ] && AGE="$HOME/go/bin/age"

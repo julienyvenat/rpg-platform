@@ -40,4 +40,4 @@ def read_value(root, key, environ):
 
 
 if __name__ == '__main__':
-    print(read_value(Path(__file__).resolve().parents[1], sys.argv[1], os.environ))
+    print(read_value(Path(os.environ.get('RPG_PLATFORM_ROOT') or Path(__file__).resolve().parents[1]), sys.argv[1], os.environ))

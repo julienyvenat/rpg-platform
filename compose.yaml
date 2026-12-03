@@ -42,7 +42,8 @@ services:
       - /var/run/postgresql:mode=0775,uid=999,gid=999
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./deploy/postgres/init:/docker-entrypoint-initdb.d:ro
+      # Préprod des agents : copie de root hors du dépôt (docs/deploiement/agents/acces.md), jamais un chemin versionné.
+      - ${POSTGRES_INIT_DIRECTORY:-./deploy/postgres/init}:/docker-entrypoint-initdb.d:ro
     networks:
       - db
     healthcheck:

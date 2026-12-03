@@ -1,0 +1,72 @@
+"""Installation des accès des agents (CDC Agents de déploiement, lot 1) : script lancé par Julien en root. Il n'est pas
+exécuté ici (root, sshd) ; ces tests gardent ses invariants de sécurité alignés sur docs/deploiement/agents/acces.md."""
+from pathlib import Path
+import re
+import subprocess
+
+ROOT = Path(__file__).parents[1]
+SCRIPT = ROOT / 'deploy/preprod/agent/install.sh'
+TEXT = SCRIPT.read_text()
+
+
+def test_the_script_parses():
+    subprocess.run(['bash', '-n', str(SCRIPT)], check=True)
+
+
+def test_keys_are_forced_to_the_restricted_command_without_terminal_or_tunnel():
+    assert 'restrict,command="sudo -n %s %s"' in TEXT
+    assert 'for role in preprod recette' in TEXT
+    assert 'chown root:root "$HOME_DIR"' in TEXT and 'chown root:root "$HOME_DIR/.ssh/authorized_keys.new"' in TEXT
+
+
+def test_one_sudo_rule_for_the_two_roles_only():
+    rule = re.search(r'\$USER_NAME ALL=\(root\) NOPASSWD: (.*)', TEXT).group(1)
+    assert rule == '$BIN preprod, $BIN recette'
+    assert 'env_keep += "SSH_ORIGINAL_COMMAND SSH_CLIENT"' in TEXT
+    assert 'visudo -cf' in TEXT
+
+
+def test_account_has_no_password_and_no_docker_or_admin_group():
+    assert 'passwd -l "$USER_NAME"' in TEXT
+    groups = re.search(r'for g in ([a-z ]+); do', TEXT).group(1).split()
+    assert {'docker', 'sudo', 'adm', 'administrators'} <= set(groups)
+
+
+def test_only_a_reviewed_main_commit_is_installed_as_root():
+    assert 'merge-base --is-ancestor "$SHA" origin/main' in TEXT
+    assert 'chown -R root:root "$tmp"' in TEXT and 'chmod -R go-w "$tmp"' in TEXT
+
+
+def test_sshd_change_never_locks_the_operator_out():
+    assert 'sshd -t' in TEXT and 'sshd -T -C user="$OPERATOR"' in TEXT
+    assert 'for u in "$OPERATOR" "$USER_NAME"' in TEXT
+    assert 'systemctl reload' not in TEXT.split('cat <<EOF\n\nInstallation terminée')[0]  # Julien relance lui-même
+
+
+def test_secrets_are_never_printed():
+    assert 'read -r -s -p' in TEXT and 'unset token' in TEXT
+    assert 'cat "$KEYS/$role"' not in TEXT  # seules les clés publiques (.pub) sont lues
+
+
+def test_revocation_matches_the_documentation():
+    acces = (ROOT / 'docs/deploiement/agents/acces.md').read_text()
+    assert 'sudo bash deploy/preprod/agent/install.sh --revoquer' in acces
+    assert 'usermod -L' in TEXT and 'rm -f "$SUDOERS" "$HOME_DIR/.ssh/authorized_keys"' in TEXT
+
+
+def test_compose_is_rendered_by_an_account_that_cannot_read_production_secrets():
+    assert 'RENDER_USER=%s' in TEXT and '--production' in TEXT
+    assert 'chgrp "$USER_NAME" "$f"; chmod 640 "$f"' in TEXT
+    assert 'peut lire $f' in TEXT and 'peut lister $d' in TEXT
+
+
+def test_allowusers_is_never_introduced_where_there_was_none():
+    head, tail = TEXT.split('cat > "$SSHD_DROPIN"', 1)
+    assert 'before="$(sshd -T' in head and "sshd n'a aucune liste AllowUsers" in head
+
+
+def test_a_traefik_network_of_its_own_is_required():
+    assert 'PROXY_NETWORK=proxy-rpg-preprod' in TEXT
+    assert 'proxy-rpg est le réseau de la production' in TEXT
+    assert 'traefik|rpgplat-preprod-*) ;;' in TEXT  # aucun conteneur de la production sur ce réseau
+    assert "'TRAEFIK_NETWORK': sys.argv[3], 'HUB_TRUSTED_PROXIES': sys.argv[4]" in TEXT

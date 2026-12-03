@@ -3,8 +3,9 @@
 Principe : le **strict nécessaire** (AGD-7 à AGD-11). Chaque accès a un seul titulaire, un emplacement et une commande de
 révocation. Aucune valeur de secret dans cette page ni dans Paperclip en clair : seulement des noms.
 
-> **État au 01/12/2026** : cible du lot 1 (compte, commande restreinte, clés, jetons, journal du NAS). Les noms de
-> commandes ci-dessous sont le contrat que le lot 1 met en place ; s'il les change, il corrige cette page.
+> **État au 03/12/2026** : lot 1 livré dans le dépôt : commande restreinte `deploy/preprod/agent/rpg-preprod-agent`,
+> liste d'autorisations `scripts/compose-guard.py`, installation `deploy/preprod/agent/install.sh` (Julien, en root, voir
+> [Installer](#installer)). Les accès n'existent sur le NAS qu'une fois l'installation lancée.
 
 ## Ce que chaque agent peut joindre
 
@@ -28,40 +29,150 @@ Paperclip, ou y copier un `.env`. L'accès à Docker vaut un accès administrate
 
 ## Compte de préprod sur le NAS
 
-- Utilisateur `rpg-preprod`, sans mot de passe (connexion par clé seulement), **hors** des groupes `docker`,
-  `administrators` et `sudo` : il ne peut pas lancer Docker lui-même.
-- Le dossier de la préprod `$PREPROD` ([5. Mise en préprod](../05-mise-en-preprod.md)) lui appartient. Le dossier de
-  production appartient au compte de Julien, en mode 700 : `rpg-preprod` ne peut ni le lister ni lire `.env.production`.
-- Une seule règle `sudo`, sans mot de passe, vers la **commande restreinte** `/usr/local/sbin/rpg-preprod-agent`,
-  propriété de `root`, en 755, non modifiable par `rpg-preprod`. Cette commande :
-  - travaille toujours dans `$PREPROD` avec `-p rpgplat-preprod` ; elle refuse tout autre projet, et refuse si le `.env`
-    de `$PREPROD` contient `RPG_IMAGE_TAG` différent de `preprod` ;
-  - n'accepte que les sous-commandes de la clé utilisée (tableau ci-dessous) ;
-  - ne déploie qu'un commit **contenu dans `origin/main`** du dépôt concerné (sinon refus) ;
+- Utilisateur système `rpg-preprod` (dossier `/var/lib/rpg-preprod`, propriété de `root`), mot de passe verrouillé
+  (connexion par clé seulement), **hors** des groupes `docker`, `sudo`, `adm`, `administrators` et `lxd` : il ne peut
+  pas lancer Docker lui-même. Il n'a **aucun terminal** : chacune de ses clés force la commande restreinte, il ne peut
+  donc ni lister un dossier, ni lire un fichier du NAS, ni lancer autre chose.
+- `$PREPROD` ([5. Mise en préprod](../05-mise-en-preprod.md)) reste au compte de Julien ; `rpg-preprod` n'y accède
+  qu'à travers la commande restreinte, et lit son `.env` (640, groupe `rpg-preprod`) pour rendre la configuration
+  compose. Les secrets de la production (`.env*`, `.local/`, `backups/` du dossier de production) doivent rester
+  **illisibles** par `rpg-preprod` : l'installation le vérifie.
+- Une seule règle `sudo` (`/etc/sudoers.d/rpg-preprod-agent`), sans mot de passe, vers la **commande restreinte**
+  `/usr/local/sbin/rpg-preprod-agent preprod|recette`, propriété de `root`, en 755. Cette commande :
+  - travaille toujours dans `$PREPROD` (lu dans `/etc/rpg-preprod/agent.conf`) avec `-p rpgplat-preprod` ; elle refuse
+    si le `.env` de `$PREPROD` n'est pas celui d'une préprod (`RPG_IMAGE_TAG=preprod`, domaine `preprod.*`) ;
+  - n'accepte que les sous-commandes du rôle de la clé (tableau ci-dessous), avec des arguments vérifiés un à un : aucun
+    `-p`, aucun chemin, aucune option ne passe (code 64, `refus : …`) ;
+  - ne déploie qu'un commit **contenu dans `origin/main`** du dépôt concerné, après `git fetch` depuis
+    `https://github.com/julienyvenat/<dépôt>` (autre origine refusée) ;
   - lance sa **propre copie** de `platform.sh` et des scripts appelés, installée par Julien dans
-    `/usr/local/lib/rpg-preprod/` (propriété de `root`), jamais celle de `$PREPROD`, que le code déployé peut changer ;
-  - avant tout `up` ou `run`, lit `docker compose -p rpgplat-preprod config` et applique une **liste d'autorisations** :
-    tout chemin de l'hôte qui y figure (montage `bind`, `build.context`, `additional_contexts`, `env_file`, `secrets` et
-    `configs` en `file:`) est résolu avec `realpath -e` (liens symboliques suivis, chemin introuvable refusé) et doit se
-    trouver sous `realpath $PREPROD` : un lien versionné qui pointe hors de la préprod est ainsi refusé ; seul le réseau Traefik `proxy-rpg` est accepté en `external` ;
-    le projet et les volumes sont ceux de la préprod ; `docker.sock`, `privileged`, `cap_add`, `devices` et
-    `pid`/`network_mode`/`ipc`/`userns_mode` en `host` sont refusés. Tout autre cas est refusé. Sans ce contrôle, un
-    commit de `main` lancé en `root` pourrait lire le dossier de production (montage, `env_file`, contexte de
-    construction) ;
+    `/usr/local/lib/rpg-preprod/` (propriété de `root`) à un commit relu de `main`, jamais celle de `$PREPROD`, que le
+    code déployé peut changer : `RPG_PLATFORM_ROOT=$PREPROD` sépare le dossier de travail des scripts, et
+    `RPG_AGENT_GUARD=1` empêche `deploy` de relancer les scripts de la version déployée ;
+  - lance Git en root avec un environnement durci (aucun crochet `core.hooksPath=/dev/null`, `core.fsmonitor=false`,
+    configuration globale ignorée, HTTPS seulement), et tout Python de l'hôte en mode isolé (`python3 -I`) : un fichier
+    `json.py` ou `tarfile.py` versionné dans `$PREPROD` n'est jamais importé ;
+  - refuse d'agir, et alerte après une action, si un chemin que root lit ou écrit (`.env`, `.local/…`, `.build`,
+    `backups`, `deploy/…`, `compose*.yaml`, les dossiers des sept dépôts de services) est un lien symbolique, ou si un
+    dépôt manque ; `platform.sh` refait ce contrôle après **chaque** `git checkout` et avant chaque appel à compose
+    (code 5), et refuse aussi **tout lien symbolique versionné** dans les huit dépôts, tout fichier versionné sous
+    `.local`, `.build` ou `backups`, et tout lien présent sous `.local` ou `backups` : root n'écrit jamais à travers un
+    lien (les écritures de la recette et des comptes de test sont de plus ouvertes en `O_NOFOLLOW`) ;
+  - pour **chaque** appel à compose (y compris la recréation de gm-agents par la recette Claude API) : refuse un fichier
+    source qui ferait lire un autre fichier (`include`, `extends`, `env_file`, `label_file`, contrôle textuel) ; fait
+    rendre la configuration (`docker compose config`) par le compte `rpg-preprod`, qui ne lit aucun secret de la production
+    (un `include` ou un `env_file` qui y pointerait échoue) ; applique au rendu la **liste d'autorisations**
+    `scripts/compose-guard.py` ; puis lance compose sur **ce rendu**, figé dans un fichier de root : aucun fichier de
+    `$PREPROD` ne peut changer entre le contrôle et le démarrage. Pour la recette, la clé Claude API n'entre pas dans le
+    rendu : elle n'est lue qu'au lancement. Tout `$` du rendu doit être doublé (sinon il serait réinterpolé au
+    lancement). Tout ce qui n'est pas explicitement permis est refusé (code 5), avant tout démarrage. La liste refuse
+    notamment :
+    - tout montage de l'hôte qui n'est pas l'un de `postgres-init` et `hub-identity/<service>` sous
+      `/var/lib/rpg-preprod/binds/` (dossier de root **hors** de `$PREPROD`, rempli par l'installation), sans lien
+      symbolique, **en lecture seule** et sans création par Docker. Aucun chemin de `$PREPROD` n'est monté : ni un
+      conteneur ni un commit de `main` ne peut y poser un lien que Docker suivrait au redémarrage d'un conteneur (un
+      socket reste joignable même monté en lecture seule) ;
+    - `env_file`, `secrets`, `configs`, `include` ; un contexte de construction ou un Dockerfile hors de `$PREPROD`
+      (liens suivis), dans un `.git` ou un dossier qui en contient un ; `additional_contexts`, `build.secrets`,
+      `build.ssh`, `build.network`, un contexte distant ;
+    - un réseau `external` autre que `proxy-rpg`, un réseau ou un volume dont le nom n'est pas celui du projet
+      (`rpgplat-preprod_*`), un volume externe ou à options (`driver_opts`) ;
+    - toute clé de service hors liste : `privileged`, `cap_add`, `devices`, `pid`, `ipc`, `network_mode`,
+      `userns_mode`, `volumes_from`, `ports`, `container_name`, `sysctls`… ; `security_opt` autre que
+      `no-new-privileges` ; tout réglage d'un réseau de service (`aliases`, adresse fixe) ;
+    - une image construite autre que `rpgplat-<service>:preprod`, une image `rpgplat-*` de la production (registre
+      compris) ou désignée par empreinte, et un Dockerfile qui en cite une ;
+    - une étiquette Traefik (casse ignorée, comme Traefik) dont le nom n'est pas `rpgplat-preprod-*`, une règle qui ne commence pas par
+      ``Host(`….preprod.jdr.yvenat.eu`)`` (ou qui l'élargit par `||`), un routage TCP ou UDP, un
+      `traefik.docker.network` autre que `proxy-rpg`, une étiquette `com.docker.compose.*`.
+
+    Sans ce contrôle, un commit de `main` lancé en root pourrait lire le dossier de production, rejoindre le réseau de
+    sa base, réutiliser ses volumes, remplacer ses images ou capter son trafic ;
+  - vide les caches BuildKit (`RUN --mount=type=cache`, partagés avec la production par le même démon Docker) avant et
+    après chaque construction de la préprod : la production ne réutilise jamais ce qu'un Dockerfile de `main` y a écrit ;
+  - n'exécute qu'une action à la fois (verrou ; `etat` n'est jamais bloqué) ;
   - écrit chaque appel dans le journal du NAS (voir [Journal](#journal)).
-- Si le NAS le permet, un Docker **sans root** (rootless) propre à `rpg-preprod` remplace la règle `sudo` et isole mieux
-  la préprod : le lot 1 choisit et documente ici la solution retenue.
-- Deux clés SSH dans `~rpg-preprod/.ssh/authorized_keys`, chacune limitée par
-  `command="/usr/local/sbin/rpg-preprod-agent <rôle>",no-pty,no-port-forwarding,no-agent-forwarding,no-X11-forwarding` :
+- Docker sans root (rootless) n'est pas retenu : la préprod doit rejoindre le réseau `proxy-rpg` du Traefik du NAS, qui
+  appartient au Docker de root.
+- Deux clés SSH dans `/var/lib/rpg-preprod/.ssh/authorized_keys` (propriété de `root`, non modifiable par le compte),
+  chacune limitée par `restrict,command="sudo -n /usr/local/sbin/rpg-preprod-agent <rôle>"` (ni terminal, ni tunnel,
+  ni redirection) ; `sshd` autorise le compte par `/etc/ssh/sshd_config.d/rpg-preprod.conf` (`AllowUsers rpg-preprod`
+  et `Match User` sans terminal ni redirection) :
 
 | Clé | Rôle passé à la commande | Sous-commandes autorisées |
 |---|---|---|
 | clé préprod | `preprod` | `etat`, `sauvegarder`, `deployer <dépôt>=<commit>…`, `donnees-de-test`, `sante`, `remettre <sauvegarde>` |
 | clé recette | `recette` | `etat`, `sante`, `securite-roles`, `recette-claude <modèle> <plafond>` |
 
-`remettre` restaure une sauvegarde **de la préprod** chiffrée pour la paire age propre à la préprod : son identité privée
-est lisible par `root` seulement (`/etc/rpg-preprod/`) et n'a rien à voir avec celle de Julien, qui reste sur son poste.
-Dans le `.env` de `$PREPROD`, `BACKUP_AGE_RECIPIENT` est donc la clé publique de cette paire.
+`remettre <sauvegarde>` prend un nom `rpgplat-preprod-AAAAMMJJTHHMMSS` de `$PREPROD/backups/` (aucun chemin) et
+restaure cette sauvegarde **de la préprod**, chiffrée aussi pour la paire age propre à la préprod : son identité privée
+est lisible par `root` seulement (`/etc/rpg-preprod/age-identity.txt`) et n'a rien à voir avec celle de Julien, qui reste
+sur son poste. La clé publique de cette paire figure donc dans `BACKUP_AGE_RECIPIENTS_FILE` du `.env` de `$PREPROD`.
+Avant `remettre`, chaque version du `MANIFEST` de la sauvegarde doit être un commit de `origin/main`.
+`recette-claude <haiku|sonnet> <plafond>` refuse un plafond nul ou supérieur à 2 $ (Haiku) ou 10 $ (Sonnet) ; la clé
+arrive sur l'entrée standard, que la commande transmet telle quelle à la recette sans l'écrire nulle part.
+
+La commande accède au dépôt GitHub avec un jeton fin en lecture seule (le même type que `jdr-deploiement/github-lecture`)
+rangé dans `/etc/rpg-preprod/git-credentials` (root, 600) : les origines de `$PREPROD` sont en HTTPS.
+
+## Installer
+
+Par Julien, en root, sur le NAS, après relecture et fusion du lot 1, depuis un clone de `rpg-platform` à jour :
+
+```bash
+git fetch && sudo bash deploy/preprod/agent/install.sh --preprod <dossier de la préprod> \
+  --production <dossier de production> --commit <commit de main>
+```
+
+L'installation copie `deploy/postgres/init` du commit installé et les dossiers `.local/hub-identity/*` de la préprod
+(propriétaires conservés) dans `/var/lib/rpg-preprod/binds/`, et règle `POSTGRES_INIT_DIRECTORY`,
+`MEDIA_HUB_TOKEN_DIRECTORY` et `*_HUB_SECRET_DIRECTORY` du `.env` de la préprod vers eux ; les conteneurs les montent à leur
+prochaine recréation (le prochain `deployer`). Attendu : neuf étapes `== …`, l'essai local (`docker ps` refusé, `etat` accepté, deux lignes du journal), puis la liste
+des actions restantes : relancer `sshd` (`sudo systemctl reload ssh`), copier les deux clés privées de
+`/root/rpg-preprod-cles/` dans Paperclip Secrets puis les effacer (`shred -u`), ajouter la clé publique age de la préprod
+à `BACKUP_AGE_RECIPIENTS_FILE`, et la clé d'hôte du NAS à donner aux agents (`known_hosts`). Le script demande le jeton
+GitHub de lecture sans l'afficher. Le relancer est sans risque ; c'est aussi ainsi qu'on met à jour la copie des scripts
+après une modification de la commande, de `platform.sh` ou de la liste d'autorisations (nouveau commit relu).
+
+Le NAS est joignable depuis le conteneur Paperclip en SSH (port 22) à `192.168.0.4` et `172.17.0.1`.
+
+### Réseau Traefik de la préprod
+
+La préprod ne partage pas le réseau `proxy-rpg` des services de la production : un conteneur de la préprod les
+joindrait en direct, sans Traefik (ni limitation de débit, ni `HUB_TRUSTED_PROXIES`). Avant l'installation, Julien crée
+un réseau propre à la préprod et y relie le seul Traefik :
+
+```bash
+docker network create proxy-rpg-preprod
+# /home/julieny/docker/docker-compose.yml : ajouter proxy-rpg-preprod aux réseaux du service traefik
+# et le déclarer (external: true, name: proxy-rpg-preprod), comme proxy-rpg ; puis :
+cd /home/julieny/docker && docker compose up -d traefik
+docker network inspect proxy-rpg-preprod --format '{{range .Containers}}{{.Name}} {{end}}'
+```
+
+Attendu : `traefik`. L'installation refuse `proxy-rpg`, un réseau absent ou relié à autre chose que `traefik` et la
+préprod, puis règle `TRAEFIK_NETWORK` et `HUB_TRUSTED_PROXIES` (sous-réseau de ce réseau) dans le `.env` de la préprod ;
+la commande restreinte refuse aussi `proxy-rpg` et, à chaque appel, un réseau relié à autre chose que `traefik` et la
+préprod. Les conteneurs de la préprod changent de réseau au prochain
+`deployer`.
+
+### Limites connues
+
+- **Images de la production** : un Dockerfile peut encore composer le nom d'une image de la production par des `ARG` et
+  la lire pendant la construction. Ces images ne contiennent que du code, sans secret (les secrets sont dans `.env`).
+- **Construction simultanée** : une construction de la production lancée par Julien **pendant** une construction de
+  la préprod pourrait encore réutiliser son cache BuildKit avant qu'il soit vidé. Ne pas construire la production
+  pendant un passage en préprod.
+- **API de Traefik** : la préprod joint Traefik sur son réseau. Avec `api.insecure = true` (cas du NAS au 03/12/2026,
+  `/home/julieny/docker/traefik.toml`, avec `debug = true`), son API en lecture seule et ses pages `pprof` répondent sur
+  le port 8080 de tous ses réseaux : la configuration de routage est lisible (pas de secret, aucune écriture).
+  Recommandé (Julien) : `insecure = false`, `debug = false`, et le tableau de bord par un routeur protégé.
+- **Builder BuildKit** : la purge vise le builder par défaut de root ; un builder dédié à la préprod
+  (`docker buildx create --name rpg-preprod`) supprimerait tout partage de cache, à envisager.
+- **Contrôle textuel des sources** : une clé `include` écrite autrement en YAML (échappement, clé complexe) échappe au
+  contrôle textuel ; le rendu par `rpg-preprod` la limite aux fichiers lisibles par tous (point suivant).
+- **Fichiers lisibles par tous** : le rendu par `rpg-preprod` lit tout fichier du NAS lisible par tous. Un secret doit
+  donc toujours être en 600 (ou sans lecture pour « autres ») ; l'installation ne vérifie que le dossier de production.
 
 ## Secrets Paperclip
 
@@ -108,18 +219,20 @@ L'adresse du NAS et le nom du compte ne sont pas secrets : ils figurent dans les
 - `jdr-deploiement/github-recette` : jeton fin d'un **compte GitHub machine distinct** (par exemple
   `jdr-recette-bot`), collaborateur en lecture sur les huit dépôts et en écriture sur `rpg-platform` seulement ; mêmes
   permissions que ci-dessus plus `Contents: write` et `Pull requests: write` sur `rpg-platform`. Pas un jeton du compte de
-  Julien : il agirait en son nom, avec ses exceptions.
-- **Règles de dépôt** (rulesets GitHub) :
-  - sur `main` des huit dépôts : modification seulement par PR, poussée directe et suppression interdites ; seuls Julien
-    et l'identité GitHub des agents de développement peuvent fusionner (liste d'exceptions de « Restrict updates ») ;
-  - sur `rpg-platform`, toutes les branches **sauf** `docs/deploiement-ecart/**` : création, mise à jour et suppression
-    réservées aux mêmes exceptions. Le compte de recette ne peut donc ni fusionner, ni toucher aux branches des agents de
-    développement.
-  Si le plan GitHub ne permet pas ces règles sur un dépôt privé, le lot 1 le signale à Julien avant de continuer.
+  Julien : il agirait en son nom.
+- **Pas de règle de dépôt GitHub** (décision de Julien du 03/12/2026) : les dépôts sont privés sur un compte GitHub
+  gratuit, qui n'offre ni rulesets ni protection de branche (« Upgrade to GitHub Pro or make this repository public »).
+  Conséquence : le jeton de recette **pourrait** techniquement pousser sur `main` ou fusionner une PR de
+  `rpg-platform`. L'interdiction est **formelle** : l'agent de recette ne modifie jamais `main` sans PR, ne fusionne
+  jamais, ne pousse que des branches `docs/deploiement-ecart/…` qui ne touchent que `docs/deploiement/` ; Julien relit et
+  fusionne lui-même. Les jetons de l'agent de préprod et de l'agent de rapport sont en lecture seule : pour eux le refus
+  est technique. Contrôle : une poussée du compte de recette ailleurs que sur `docs/deploiement-ecart/**` se voit dans
+  l'historique GitHub du dépôt (`git log --format='%an %s' origin/main`) ; elle entraîne la révocation de son jeton.
 - L'identité GitHub gérée par Paperclip (celle des agents de développement) **n'est pas** donnée aux trois agents : leurs
   consignes n'utilisent que `JDR_GITHUB_TOKEN`. Le lot 2 vérifie qu'elle est bien désactivée pour eux.
-- Limite connue : GitHub ne restreint pas une branche à un dossier. Le confinement de l'agent de recette à
-  `docs/deploiement/` tient à sa consigne et à la relecture de sa PR, qui ne doit modifier que ce dossier.
+- Limite connue : GitHub ne restreint pas une branche à un dossier, et sans offre payante il ne protège pas `main`. Le
+  confinement de l'agent de recette tient à sa consigne et à la relecture de sa PR, qui ne doit modifier que
+  `docs/deploiement/`.
 
 ## Journal
 
@@ -127,16 +240,17 @@ Deux traces, consultables par Julien (AGD-11) :
 
 1. **Le passage dans Paperclip** : chaque agent y commente chaque étape (commande, résultat attendu, résultat obtenu,
    horodatage UTC). Les exécutions Paperclip gardent en plus la transcription complète de chaque session.
-2. **Le journal du NAS** `/var/log/rpg-preprod/agents.log`, écrit par la commande restreinte (lecture par
-   `rpg-preprod`, écriture par `root`) : horodatage UTC, rôle de la clé, sous-commande, arguments, code de sortie. Jamais
-   de valeur de secret.
+2. **Le journal du NAS** `/var/log/rpg-preprod/agents.log`, écrit par la commande restreinte (écriture par `root`,
+   lecture par le groupe `rpg-preprod`) : une ligne par appel, par exemple
+   `2026-12-03T10:15:02Z role=preprod user=rpg-preprod client=172.18.0.5 code=0 commande='deployer rpg-hub=1a2b3c4'`, et
+   `note='…'` pour un refus (code 64). L'entrée standard (la clé Claude API) n'y figure jamais.
 
 ## Révoquer
 
 | Accès | Révocation | Effet |
 |---|---|---|
-| Clé SSH d'un agent | Supprimer sa ligne de `~rpg-preprod/.ssh/authorized_keys` | Immédiat |
-| Compte de préprod entier | `sudo usermod -L -s /sbin/nologin rpg-preprod`, puis supprimer la règle `sudo` | Immédiat, pour les deux clés |
+| Clé SSH d'un agent | Supprimer sa ligne de `/var/lib/rpg-preprod/.ssh/authorized_keys` (en root) | Immédiat |
+| Compte de préprod entier | `sudo bash deploy/preprod/agent/install.sh --revoquer` (compte verrouillé, règle `sudo` et `authorized_keys` supprimés) | Immédiat, pour les deux clés |
 | Secret Paperclip | Retirer son lien sur l'agent (Paperclip, agent, Secrets), puis supprimer le secret | Dès la prochaine exécution |
 | Clé Claude API | La révoquer dans la console Anthropic, puis supprimer `jdr-deploiement/claude-api-preprod` | Immédiat |
 | Jeton GitHub | Le révoquer dans GitHub (Settings, Developer settings, Fine-grained tokens), puis supprimer le secret Paperclip ; pour la recette, retirer aussi le compte machine des collaborateurs | Immédiat |
@@ -145,7 +259,8 @@ Deux traces, consultables par Julien (AGD-11) :
 **Tout couper en urgence**, dans cet ordre : mettre les trois agents en pause, verrouiller `rpg-preprod`, révoquer la clé
 Claude API et les deux jetons GitHub. Puis lire le journal du NAS et les passages en cours. Aucun de ces accès ne donne la
 production ; le seul chemin indirect, du code de `main` lancé en `root` par la commande restreinte, est fermé par la
-liste d'autorisations appliquée à `docker compose config` ci-dessus, vérifiée par le test A17.
+liste d'autorisations appliquée à `docker compose config` ci-dessus, vérifiée par le test A17
+(`tests/test_compose_guard.py`).
 
 Renouvellement : les jetons GitHub expirent tous les 90 jours ; on en crée un nouveau, on met à jour le secret Paperclip
 (nouvelle version), on révoque l'ancien. Les clés SSH et la clé Claude API se renouvellent de la même façon.

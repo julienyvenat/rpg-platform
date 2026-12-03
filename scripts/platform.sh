@@ -24,7 +24,10 @@
 # Rien ne publie, ne pousse ni ne touche aux conteneurs hors du projet nommé.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Scripts (cette copie) et dossier de travail : RPG_PLATFORM_ROOT les sépare pour la commande restreinte des agents de
+# déploiement, qui lance sa propre copie des scripts sur $PREPROD (docs/deploiement/agents/acces.md).
+SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "${RPG_PLATFORM_ROOT:-$SCRIPTS/..}" && pwd)"
 cd "$ROOT"
 LOCAL=0
 PROJECT="${RPG_PROJECT:-rpgplat}"
@@ -52,8 +55,8 @@ if [ -n "$CMD" ]; then
   # Préprod : les noms d'image ne dépendent pas du projet (rpgplat-<service>:<RPG_IMAGE_TAG>) et Traefik route par domaine.
   if [ "$LOCAL" != 1 ] && [[ "$_p" == rpgplat-preprod* ]] && [ "$CMD" != env-init ]; then
     [ -f .env ] || { echo "erreur : .env absent pour la préprod '$PROJECT' : lancer scripts/platform.sh -p $PROJECT env-init preprod.<domaine>" >&2; exit 2; }
-    _tag="$(python3 "$ROOT/scripts/env-value.py" RPG_IMAGE_TAG)"
-    _domain="$(python3 "$ROOT/scripts/env-value.py" PLATFORM_DOMAIN)"
+    _tag="$(python3 "$SCRIPTS/env-value.py" RPG_IMAGE_TAG)"
+    _domain="$(python3 "$SCRIPTS/env-value.py" PLATFORM_DOMAIN)"
     if [ "$_tag" != preprod ]; then
       echo "erreur : préprod '$PROJECT' : RPG_IMAGE_TAG=preprod obligatoire dans .env (actuel : '${_tag}') : un autre tag remplacerait les images de la production" >&2; exit 2
     fi
@@ -63,8 +66,8 @@ if [ -n "$CMD" ]; then
   fi
   # Sens inverse : le .env d'une préprod avec un autre projet (un `-p` oublié) viserait les conteneurs et volumes de la production.
   if [ "$LOCAL" != 1 ] && [[ "$_p" != rpgplat-preprod* ]] && [ "$CMD" != env-init ] && [ -f .env ]; then
-    _tag="$(python3 "$ROOT/scripts/env-value.py" RPG_IMAGE_TAG)"
-    _domain="$(python3 "$ROOT/scripts/env-value.py" PLATFORM_DOMAIN)"
+    _tag="$(python3 "$SCRIPTS/env-value.py" RPG_IMAGE_TAG)"
+    _domain="$(python3 "$SCRIPTS/env-value.py" PLATFORM_DOMAIN)"
     if [ "$_tag" = preprod ] || [[ "$_domain" == preprod.* ]]; then
       echo "erreur : ce .env est celui d'une préprod (RPG_IMAGE_TAG='${_tag}', PLATFORM_DOMAIN='${_domain}') mais le projet est '$PROJECT' : ajouter -p rpgplat-preprod" >&2; exit 2
     fi
@@ -75,7 +78,7 @@ fi
 # préprod et aux tests (CDC Claude API, CA-16) ; présente dans le shell ou le fichier d'environnement, elle bloque le
 # démarrage (code 2), valeur jamais affichée. gm-agents la refuse aussi lui-même (GM_AGENTS_DEPLOYMENT, compose.yaml).
 if [ "$LOCAL" != 1 ] && [[ "${PROJECT,,}" != rpgplat-preprod* ]] && { [ "$CMD" = up ] || [ "$CMD" = run ]; }; then
-  if [ -n "$(python3 "$ROOT/scripts/env-value.py" ANTHROPIC_API_KEY | tr -d '[:space:]')" ]; then
+  if [ -n "$(python3 "$SCRIPTS/env-value.py" ANTHROPIC_API_KEY | tr -d '[:space:]')" ]; then
     echo "erreur : ANTHROPIC_API_KEY présente (shell ou fichier d'environnement) : la clé Claude API de test est réservée à la préprod, la production refuse de démarrer ; la retirer (docs/deploiement/04-secrets.md)" >&2; exit 2
   fi
 fi
@@ -84,7 +87,7 @@ fi
 # secret (docs/deploiement/04-secrets.md, DOC-25). `restore`, `rollback` (retour arrière) et `backup` ne sont jamais bloqués ;
 # `deploy` contrôle la documentation de la version visée (cmd_deploy).
 if [ "$LOCAL" != 1 ] && { [ "$CMD" = up ] || [ "$CMD" = run ]; }; then
-  if ! python3 "$ROOT/scripts/check-deploiement-doc.py" "$ROOT" >/dev/null; then
+  if ! python3 "$SCRIPTS/check-deploiement-doc.py" "$ROOT" >/dev/null; then
     echo "erreur : documentation de déploiement en retard sur le code : mise en production refusée (voir les écarts ci-dessus, docs/deploiement/README.md)" >&2; exit 3
   fi
 fi
@@ -97,7 +100,7 @@ docker_run() {  # docker direct, ou via `sg docker` si la session n'a pas (encor
   if docker info >/dev/null 2>&1; then docker "$@"; else sg docker -c "$(printf '%q ' docker "$@")"; fi
 }
 
-env_value() { python3 "$ROOT/scripts/env-value.py" "$1"; }
+env_value() { python3 "$SCRIPTS/env-value.py" "$1"; }
 
 # Préprod (`up`) : mêmes entrées et resolver Traefik que la production, lus sur son hub s'il tourne. Une entrée inconnue
 # de Traefik (ex. le défaut `websecure` quand le NAS nomme la sienne `web-secure`) lui fait ignorer les routeurs : 404.
@@ -127,10 +130,61 @@ compose() {
   fi
   # Surcharge opérateur facultative (hors git) : secrets montés, etc. (docs/deployment.md)
   [ -f compose.override.yaml ] && files+=(-f compose.override.yaml)
+  # Commande restreinte des agents (RPG_AGENT_GUARD=1, compose lancé en root avec le code de main) : la configuration est
+  # rendue par un compte sans droit sur la production (RPG_AGENT_RENDER_USER : ni son .env ni ses secrets ne peuvent y
+  # entrer), contrôlée par la liste d'autorisations, puis c'est CE rendu, figé dans un fichier de root, que compose lance :
+  # aucun fichier de $PREPROD ne peut changer entre le contrôle et le démarrage (docs/deploiement/agents/acces.md).
+  if [ "${RPG_AGENT_GUARD:-}" = 1 ]; then
+    local dir rc=0 render=() f
+    guard_paths
+    for f in "${files[@]}"; do [ "$f" = -f ] || python3 -I "$SCRIPTS/compose-guard.py" --sources "$f" >&2 \
+      || { echo "erreur : fichier compose refusé ($f) : rien n'a été démarré" >&2; exit 5; }; done
+    [ -n "${RPG_AGENT_RENDER_USER:-}" ] && render=(runuser -u "$RPG_AGENT_RENDER_USER" -- env HOME=/nonexistent)
+    dir="$(mktemp -d)"
+    if ! RPG_CONTEXT_ROOT="$ROOT/.build" COMPOSE_PROJECT_NAME="$PROJECT" "${render[@]}" docker compose -p "$PROJECT" \
+           "${files[@]}" config --format json > "$dir/compose.json" 2> "$dir/err" \
+       || ! python3 -I "$SCRIPTS/compose-guard.py" --root "$ROOT" --project "$PROJECT" --domain "$(env_value PLATFORM_DOMAIN)" \
+           --proxy-network "${RPG_AGENT_PROXY_NETWORK:-proxy-rpg-preprod}" --binds-root "${RPG_AGENT_BINDS_ROOT:-/var/lib/rpg-preprod/binds}" \
+           < "$dir/compose.json" >&2; then
+      tail -n 5 "$dir/err" >&2; rm -rf "$dir"
+      echo "erreur : configuration compose refusée par la liste d'autorisations : rien n'a été démarré" >&2; exit 5
+    fi
+    # Caches BuildKit (RUN --mount=type=cache) partagés avec la production par le même démon : vidés avant et après une
+    # construction de la préprod, pour que la production ne réutilise jamais ce qu'un Dockerfile de main y a écrit.
+    [ "${1:-}" != build ] || docker_run builder prune -f --filter type=exec.cachemount >/dev/null
+    docker_run compose -p "$PROJECT" --project-directory "$ROOT" -f "$dir/compose.json" "$@" || rc=$?
+    [ "${1:-}" != build ] || docker_run builder prune -f --filter type=exec.cachemount >/dev/null || rc=$((rc ? rc : 1))
+    rm -rf "$dir"
+    return "$rc"
+  fi
   RPG_CONTEXT_ROOT="$ROOT/.build" COMPOSE_PROJECT_NAME="$PROJECT" docker_run compose -p "$PROJECT" "${files[@]}" "$@"
 }
 
-gen_secret() { python3 -c 'import secrets; print(secrets.token_hex(24))'; }
+# Commande restreinte des agents : aucun lien symbolique là où root lit, écrit ou monte, vérifié avant chaque appel à
+# compose et après chaque git checkout (un commit de main peut en versionner un). Code 5, rien n'est fait de plus.
+guard_paths() {
+  [ "${RPG_AGENT_GUARD:-}" = 1 ] || return 0
+  local p
+  for p in .env .local .local/hub-identity .build backups deploy compose.yaml compose.override.yaml $SERVICES_REPOS; do
+    if [ -L "$ROOT/$p" ]; then
+      echo "erreur : lien symbolique $ROOT/$p (posé par le code déployé ?) : arrêt, à examiner par Julien" >&2; exit 5
+    fi
+  done
+  # Aucun lien versionné (root écrit sous .local et backups, et un checkout recrée ce que main versionne), aucun fichier
+  # versionné là où root écrit, aucun lien présent sous .local ni backups.
+  local repo found
+  for repo in "$ROOT" $(for p in $SERVICES_REPOS; do echo "$ROOT/$p"; done); do
+    [ -d "$repo/.git" ] && [ ! -L "$repo/.git" ] || { echo "erreur : $repo n'est pas un dépôt git : arrêt, à examiner par Julien" >&2; exit 5; }
+    found="$(git -C "$repo" ls-files -s | awk '$1 == "120000" {print $4}' | head -n 3)"
+    [ -z "$found" ] || { echo "erreur : lien symbolique versionné dans $repo : $found : arrêt, à examiner par Julien" >&2; exit 5; }
+  done
+  found="$(git -C "$ROOT" ls-files -- .local .build backups | head -n 3)"
+  [ -z "$found" ] || { echo "erreur : fichier versionné là où root écrit : $found : arrêt, à examiner par Julien" >&2; exit 5; }
+  found="$(for p in .local backups; do [ ! -d "$ROOT/$p" ] || find "$ROOT/$p" -type l -print; done | head -n 3)"
+  [ -z "$found" ] || { echo "erreur : lien symbolique sous .local ou backups : $found : arrêt, à examiner par Julien" >&2; exit 5; }
+}
+
+gen_secret() { python3 -I -c 'import secrets; print(secrets.token_hex(24))'; }
 
 cmd_env_init() {  # env-init [domaine]
   [ -e .env ] && die ".env existe déjà : non écrasé (supprimer ou renommer pour régénérer)"
@@ -201,7 +255,7 @@ local_ca_bundle() {
   for f in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/cert.pem; do
     [ -s "$f" ] && { sys="$f"; break; }
   done
-  [ -n "$sys" ] || sys="$(python3 -c 'import certifi; print(certifi.where())' 2>/dev/null || true)"
+  [ -n "$sys" ] || sys="$(python3 -I -c 'import certifi; print(certifi.where())' 2>/dev/null || true)"
   [ -n "$sys" ] && [ -s "$sys" ] || die "aucun bundle de certificats système trouvé (ca-certificates) : nécessaire pour les sorties HTTPS publiques en --local"
   [ -s .local/tls/ca.pem ] || die ".local/tls/ca.pem absent (scripts/local-tls.sh)"
   tmp="$(mktemp .local/tls/ca-bundle.XXXXXX)"
@@ -226,6 +280,7 @@ local_certifi_paths() {
 }
 
 cmd_prepare() {
+  guard_paths
   [ -f .env ] || die ".env absent : lancer scripts/platform.sh env-init"
   local dir token
   dir="$(env_value MEDIA_HUB_TOKEN_DIRECTORY)"; dir="${dir:-./.local/hub-identity/media}"
@@ -237,7 +292,7 @@ cmd_prepare() {
   prepare_secret_dir table TABLE
   prepare_secret_dir codex CODEX
   prepare_secret_dir characters CHARACTERS
-  if [ "$LOCAL" = 1 ]; then "$ROOT/scripts/local-tls.sh" "$(env_value PLATFORM_DOMAIN)"; local_ca_bundle; fi
+  if [ "$LOCAL" = 1 ]; then "$SCRIPTS/local-tls.sh" "$(env_value PLATFORM_DOMAIN)"; local_ca_bundle; fi
   cmd_export_contexts
 }
 
@@ -299,11 +354,13 @@ cmd_deploy() {  # deploy [--yes] [--apres-sauvegarde <dossier>] <dépôt>=<commi
       CHECK="$(mktemp -d)"; trap 'rm -rf "$CHECK"' EXIT
       git -C "$ROOT" archive "${TARGET[rpg-platform]}" | tar -x -C "$CHECK"
     fi
-    python3 "$CHECK/scripts/check-deploiement-doc.py" "$CHECK" >&2 || {
+    # Agents (RPG_AGENT_GUARD) : jamais de script de la version visée en root, le contrôle de cette copie s'applique.
+    CHECKER="$CHECK/scripts/check-deploiement-doc.py"; [ "${RPG_AGENT_GUARD:-}" = 1 ] && CHECKER="$SCRIPTS/check-deploiement-doc.py"
+    python3 "$CHECKER" "$CHECK" >&2 || {
       echo "erreur : documentation de déploiement en retard sur le code : mise en production refusée (docs/deploiement/README.md)" >&2; exit 3; }
     if [ "$CHECK" != "$ROOT" ]; then
-      # La suite tourne avec les scripts de la version visée : ils doivent savoir la reprendre.
-      grep -q -- '--apres-sauvegarde' "$CHECK/scripts/platform.sh" \
+      # La suite tourne avec les scripts de la version visée (agents : ceux de cette copie) : ils doivent savoir la reprendre.
+      [ "${RPG_AGENT_GUARD:-}" = 1 ] || grep -q -- '--apres-sauvegarde' "$CHECK/scripts/platform.sh" \
         || die "la version visée de rpg-platform ne connaît pas 'deploy' : mise à jour manuelle (docs/deploiement/07-migration-production.md)"
       rm -rf "$CHECK"; trap - EXIT
     fi
@@ -312,15 +369,16 @@ cmd_deploy() {  # deploy [--yes] [--apres-sauvegarde <dossier>] <dépôt>=<commi
     # cohérentes de leurs volumes SQLite (Postgres reste démarré pour pg_dump) ; relancés si la sauvegarde échoue.
     BACKUP_DEST="$ROOT/backups/$PROJECT-$(date +%Y%m%dT%H%M%S)"
     compose stop $APPS
-    RPG_PROJECT="$PROJECT" "$ROOT/scripts/backup.sh" "$BACKUP_DEST" || {
+    RPG_PROJECT="$PROJECT" "$SCRIPTS/backup.sh" "$BACKUP_DEST" || {
       compose start $APPS || true
       die "sauvegarde en échec : mise en production annulée, rien n'a été mis à jour (services relancés)"; }
     echo "point de retour arrière : $BACKUP_DEST"
     rollback_hint
     if [ -n "${TARGET[rpg-platform]:-}" ] && [ "${TARGET[rpg-platform]}" != "$(git -C "$ROOT" rev-parse HEAD)" ]; then
       git -C "$ROOT" checkout -q --detach "${TARGET[rpg-platform]}"
+      guard_paths
       echo "rpg-platform → $(git -C "$ROOT" rev-parse --short HEAD) ; la suite utilise ses scripts"
-      RPG_DEPLOY_SUITE=1 exec "$ROOT/scripts/platform.sh" "${again[@]}" deploy --apres-sauvegarde "$BACKUP_DEST" "${args[@]}"
+      RPG_DEPLOY_SUITE=1 exec "$SCRIPTS/platform.sh" "${again[@]}" deploy --apres-sauvegarde "$BACKUP_DEST" "${args[@]}"
     fi
   else
     [ -f "$after/MANIFEST" ] || die "sauvegarde introuvable : $after"
@@ -333,6 +391,7 @@ cmd_deploy() {  # deploy [--yes] [--apres-sauvegarde <dossier>] <dépôt>=<commi
     git -C "$ROOT/$repo" checkout -q --detach "${TARGET[$repo]}"
     echo "$repo → $(git -C "$ROOT/$repo" rev-parse --short HEAD)"
   done
+  guard_paths
   local waitopts=(-d --wait --wait-timeout "${WAIT_TIMEOUT:-300}")
   cmd_prepare
   compose build
@@ -345,7 +404,7 @@ cmd_deploy() {  # deploy [--yes] [--apres-sauvegarde <dossier>] <dépôt>=<commi
   compose up "${waitopts[@]}" --no-deps rpg-table      # migrations au démarrage
   compose up "${waitopts[@]}" --no-deps rpg-gm-agents
   compose up "${waitopts[@]}"                          # le reste (Postgres, nouveau service) ; ne recrée que ce qui a changé
-  if ! RPG_PROJECT="$PROJECT" RPG_LOCAL="$LOCAL" "$ROOT/scripts/smoke-test.sh"; then
+  if ! RPG_PROJECT="$PROJECT" RPG_LOCAL="$LOCAL" "$SCRIPTS/smoke-test.sh"; then
     trap - EXIT
     echo "erreur : vérification de santé en échec après la mise en production. Retour arrière (Julien) :" >&2
     echo "  $SHOWN rollback $BACKUP_DEST --identity <identité age>" >&2
@@ -386,7 +445,7 @@ cmd_rollback() {  # rollback <sauvegarde> [--identity <fichier>] [--yes]
   confirm "Retour arrière (données et code remplacés par $(basename "$src"))"
   start="$(date +%s)"
   # 1. Données : restore.sh vérifie et déchiffre tout avant d'arrêter les services ; ils restent arrêtés.
-  RPG_PROJECT="$PROJECT" "$ROOT/scripts/restore.sh" "$src" --yes "${ident[@]}" \
+  RPG_PROJECT="$PROJECT" "$SCRIPTS/restore.sh" "$src" --yes "${ident[@]}" \
     || die "restauration en échec : code non modifié ; services applicatifs peut-être arrêtés et bases partiellement remplacées : corriger la cause puis relancer la même commande rollback"
   # 2. Code : services d'abord, rpg-platform en dernier (ses scripts relancent ensuite l'ancienne version).
   for repo in $SERVICES_REPOS rpg-platform; do
@@ -394,9 +453,10 @@ cmd_rollback() {  # rollback <sauvegarde> [--identity <fichier>] [--yes]
     git -C "$(repo_dir "$repo")" checkout -q --detach "${VERSION[$repo]}"
     echo "$repo → $(git -C "$(repo_dir "$repo")" rev-parse --short HEAD)"
   done
+  guard_paths
   # 3. Redémarrage par les scripts de la version restaurée, puis contrôle de santé.
-  "$ROOT/scripts/platform.sh" "${again[@]}" up
-  "$ROOT/scripts/platform.sh" "${again[@]}" smoke \
+  "$SCRIPTS/platform.sh" "${again[@]}" up
+  "$SCRIPTS/platform.sh" "${again[@]}" smoke \
     || die "vérification de santé en échec après le retour arrière : données et code sont ceux de $(basename "$src") ; voir les FAIL ci-dessus"
   echo "retour arrière terminé en $(( ($(date +%s) - start) / 60 )) min $(( ($(date +%s) - start) % 60 )) s : données et code de $(basename "$src")"
 }
@@ -411,13 +471,13 @@ case "$CMD" in
   ps) compose ps "$@" ;;
   logs) compose logs "$@" ;;
   config) echo "attention : la sortie de 'config' contient les mots de passe et clés de .env en clair : ne jamais la coller/partager (issue, chat, logs)" >&2; compose config "$@" ;;
-  smoke) RPG_PROJECT="$PROJECT" RPG_LOCAL="$LOCAL" exec "$ROOT/scripts/smoke-test.sh" "$@" ;;
-  backup) RPG_PROJECT="$PROJECT" exec "$ROOT/scripts/backup.sh" "$@" ;;
-  restore) RPG_PROJECT="$PROJECT" exec "$ROOT/scripts/restore.sh" "$@" ;;
-  preprod) exec python3 "$ROOT/scripts/preprod.py" -p "$PROJECT" "$@" ;;
+  smoke) RPG_PROJECT="$PROJECT" RPG_LOCAL="$LOCAL" exec "$SCRIPTS/smoke-test.sh" "$@" ;;
+  backup) RPG_PROJECT="$PROJECT" exec "$SCRIPTS/backup.sh" "$@" ;;
+  restore) RPG_PROJECT="$PROJECT" exec "$SCRIPTS/restore.sh" "$@" ;;
+  preprod) exec python3 "$SCRIPTS/preprod.py" -p "$PROJECT" "$@" ;;
   deploy) cmd_deploy "$@" ;;
   rollback) cmd_rollback "$@" ;;
   # Recette Claude API (préprod seulement) : recette-claude <haiku|sonnet> <plafond $>, clé sur l'entrée standard.
-  recette-claude) exec python3 "$ROOT/scripts/recette-claude.py" preprod -p "$PROJECT" "$@" ;;
+  recette-claude) exec python3 "$SCRIPTS/recette-claude.py" preprod -p "$PROJECT" "$@" ;;
   *) sed -n 2,10p "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

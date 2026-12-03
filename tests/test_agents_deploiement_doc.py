@@ -84,14 +84,15 @@ def test_documented_hire_command_builds_a_valid_request(tmp_path):
     page = (AGENTS / 'creation-paperclip.md').read_text()
     script = re.search(r"<<'PY'\n(.*?)\nPY\n", page, re.S).group(1)
     for name in NAMES:
-        result = subprocess.run(['python3', '-', name, '00000000-0000-0000-0000-000000000001', 'nas.example'],
+        result = subprocess.run(['python3', '-', name, '00000000-0000-0000-0000-000000000001', 'nas.example',
+                                 'ssh-ed25519 AAAAtest'],
                                 input=script, text=True, capture_output=True, cwd=ROOT, check=True)
         payload = json.loads(result.stdout)
         assert payload['name'] == hire(name)['name']
         assert payload['reportsTo'] == '00000000-0000-0000-0000-000000000001'
         instructions = payload['instructionsBundle']['files']['AGENTS.md']
-        assert instructions == consigne(name).replace('<NAS>', 'nas.example')
-        assert '<NAS>' not in instructions
+        assert instructions == consigne(name).replace('<NAS>', 'nas.example').replace('<CLE_HOTE_NAS>', 'ssh-ed25519 AAAAtest')
+        assert '<NAS>' not in instructions and '<CLE_HOTE_NAS>' not in instructions
 
 
 def slug(title):
@@ -135,7 +136,28 @@ def test_preprod_procedure_agrees_with_the_agents_access_design():
 def test_restricted_command_allow_lists_host_paths_read_by_compose():
     acces = (AGENTS / 'acces.md').read_text()
     a17 = next(line for line in (AGENTS / 'test-de-bon-fonctionnement.md').read_text().splitlines() if line.startswith('| A17 '))
-    for source in ('`env_file`', '`build.context`', '`additional_contexts`', '`secrets`', '`configs`'):
-        assert source in acces and source.split('.')[0] in a17, source
-    assert "liste d'autorisations" in acces and 'Tout autre cas est refusé' in acces
-    assert '`realpath -e`' in acces and 'lien symbolique' in a17
+    for source in ('`env_file`', '`additional_contexts`', '`secrets`', '`configs`', '`include`'):
+        assert source in acces, source
+    for source in ('env_file', 'build', 'additional_contexts', 'secrets', 'configs', 'lien symbolique'):
+        assert source in a17, source
+    assert "liste d'autorisations" in acces and "Tout ce qui n'est pas explicitement permis est refusé" in acces
+    # Revue de sécurité : rendu par un compte sans droit, lancé tel quel ; montages fixes en lecture seule ; Python isolé
+    assert 'lance compose sur **ce rendu**' in acces and '**en lecture seule**' in acces and '`python3 -I`' in acces
+    assert '### Limites connues' in acces
+    assert 'tests/test_compose_guard.py' in a17 and (ROOT / 'tests/test_compose_guard.py').is_file()
+
+
+def test_git_write_ban_of_the_recette_agent_is_formal_without_github_rules():
+    # Décision de Julien du 03/12/2026 : compte GitHub gratuit, dépôts privés, aucune règle de dépôt possible.
+    acces = (AGENTS / 'acces.md').read_text()
+    assert 'Pas de règle de dépôt GitHub' in acces and 'décision de Julien du 03/12/2026' in acces
+    assert "l'interdiction est **formelle**" in section(consigne('recette'), 'Interdits')
+    tests = (AGENTS / 'test-de-bon-fonctionnement.md').read_text()
+    assert '| A9 | recette | **non lancé**' in tests and '| A10 | recette | **non lancé**' in tests
+
+
+def test_agents_check_the_nas_host_key():
+    for name in ('preprod', 'recette'):
+        text = consigne(name)
+        assert 'StrictHostKeyChecking=yes' in text and '<CLE_HOTE_NAS>' in text
+        assert 'refus : …' in text
