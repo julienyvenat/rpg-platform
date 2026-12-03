@@ -11,7 +11,7 @@ les données et les clés changent. Chemin de toute mise à jour : **local → p
 | Projet compose | `-p rpgplat-test…` ou `rpgplat-scratch…`, **avec** `--local` | `-p rpgplat-preprod`, sans `--local` | `rpgplat` (défaut) |
 | `RPG_IMAGE_TAG` | `local` | `preprod` (obligatoire : les noms d'image ne dépendent pas du projet) | valeur de `.env.production` |
 | `PLATFORM_DOMAIN` | `jdr.test` | `preprod.jdr.yvenat.eu` | `jdr.yvenat.eu` |
-| Traefik | Traefik de test du projet, `127.0.0.1:18443`, CA jetable | Traefik du NAS, réseau `proxy-rpg` | Traefik du NAS, réseau `proxy-rpg` |
+| Traefik | Traefik de test du projet, `127.0.0.1:18443`, CA jetable | Traefik du NAS, réseau `proxy-rpg-preprod` ([agents/acces.md](agents/acces.md#réseau-traefik-de-la-préprod)) | Traefik du NAS, réseau `proxy-rpg` |
 | Bases et médias | volumes du projet de test, supprimés par `down -v` | volumes `rpgplat-preprod_*` : propres à la préprod | volumes `rpgplat_*` |
 | Données | vides ou recette | données de test et partie de démo « Le Phare des Brumes », **aucun vrai compte ni univers** de joueur | données réelles |
 | Comptes | administrateur de test | comptes de test `preprod-admin`, `preprod-mj`, `preprod-hote`, `preprod-joueur1` à `3` (`preprod seed`) | comptes réels |

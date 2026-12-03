@@ -35,7 +35,9 @@ attendu. Si le résultat obtenu diffère, on s'arrête et on le signale : on ne 
 Les trois **agents de déploiement** (préprod, recette, rapport), leurs interdits, leurs accès et la façon de les recréer de
 zéro sont décrits dans [agents/](agents/README.md).
 
-Le [modèle de rapport de mise en production](modele-rapport-production.md) accompagne la checklist (partie 6).
+Le [modèle de rapport de mise en production](modele-rapport-production.md) accompagne la checklist (partie 6). La
+[répétition complète à blanc](repetition.md) joue toute la chaîne sur la préprod : sauvegarde, mise en production et retour
+arrière, et le refus d'une documentation en retard (`preprod doc-en-retard`).
 
 La note de synthèse du Vault (DOC-2), qui renvoie ici sans recopier : [NOTE-VAULT.md](NOTE-VAULT.md) (texte à déposer dans
 le Vault, « My Work/Projects/JDR 4.0/rpg-platform/ »).

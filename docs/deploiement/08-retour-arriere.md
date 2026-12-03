@@ -57,8 +57,9 @@ Limites :
 
 ## Répétition en préprod
 
-Le retour arrière se répète en préprod, depuis `$PREPROD` et avec l'identité age de la préprod (acceptation du lot 2 ; lot 6
-pour la répétition complète) :
+Le retour arrière se répète en préprod, depuis `$PREPROD` et avec l'identité age de la préprod (acceptation du lot 2). La
+répétition complète de la chaîne (sauvegarde, mise en production et retour arrière à blanc) est décrite dans
+[Répétition complète à blanc](repetition.md) :
 
 1. Noter la version en place : `git rev-parse --short HEAD; for s in rpg-*/; do git -C $s rev-parse --short HEAD; done`.
 2. `scripts/platform.sh -p rpgplat-preprod deploy --yes <dépôt>=<commit plus récent>…`. Attendu :
