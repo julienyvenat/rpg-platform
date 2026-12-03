@@ -29,8 +29,8 @@ Paperclip, ou y copier un `.env`. L'accès à Docker vaut un accès administrate
 
 ## Compte de préprod sur le NAS
 
-- Utilisateur système `rpg-preprod` (dossier `/var/lib/rpg-preprod`, propriété de `root`), mot de passe verrouillé
-  (connexion par clé seulement), **hors** des groupes `docker`, `sudo`, `adm`, `administrators` et `lxd` : il ne peut
+- Utilisateur système `rpg-preprod` (dossier `/var/lib/rpg-preprod`, propriété de `root`), sans mot de passe (`*`,
+  connexion par clé seulement ; pas `passwd -l`, car sshd refuse aussi les clés d'un compte verrouillé), **hors** des groupes `docker`, `sudo`, `adm`, `administrators` et `lxd` : il ne peut
   pas lancer Docker lui-même. Il n'a **aucun terminal** : chacune de ses clés force la commande restreinte, il ne peut
   donc ni lister un dossier, ni lire un fichier du NAS, ni lancer autre chose.
 - `$PREPROD` ([5. Mise en préprod](../05-mise-en-preprod.md)) reste au compte de Julien ; `rpg-preprod` n'y accède

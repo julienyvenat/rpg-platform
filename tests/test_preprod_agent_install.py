@@ -27,7 +27,8 @@ def test_one_sudo_rule_for_the_two_roles_only():
 
 
 def test_account_has_no_password_and_no_docker_or_admin_group():
-    assert 'passwd -l "$USER_NAME"' in TEXT
+    assert 'usermod -s /bin/sh -p \'*\' "$USER_NAME"' in TEXT  # sans mot de passe, sans verrou (sshd refuserait les clés)
+    assert 'passwd -l' not in TEXT
     groups = re.search(r'for g in ([a-z ]+); do', TEXT).group(1).split()
     assert {'docker', 'sudo', 'adm', 'administrators'} <= set(groups)
 
