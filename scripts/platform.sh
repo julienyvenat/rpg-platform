@@ -170,6 +170,18 @@ guard_paths() {
       echo "erreur : lien symbolique $ROOT/$p (posé par le code déployé ?) : arrêt, à examiner par Julien" >&2; exit 5
     fi
   done
+  # Aucun lien versionné (root écrit sous .local et backups, et un checkout recrée ce que main versionne), aucun fichier
+  # versionné là où root écrit, aucun lien présent sous .local ni backups.
+  local repo found
+  for repo in "$ROOT" $(for p in $SERVICES_REPOS; do echo "$ROOT/$p"; done); do
+    [ -d "$repo/.git" ] && [ ! -L "$repo/.git" ] || { echo "erreur : $repo n'est pas un dépôt git : arrêt, à examiner par Julien" >&2; exit 5; }
+    found="$(git -C "$repo" ls-files -s | awk '$1 == "120000" {print $4}' | head -n 3)"
+    [ -z "$found" ] || { echo "erreur : lien symbolique versionné dans $repo : $found : arrêt, à examiner par Julien" >&2; exit 5; }
+  done
+  found="$(git -C "$ROOT" ls-files -- .local .build backups | head -n 3)"
+  [ -z "$found" ] || { echo "erreur : fichier versionné là où root écrit : $found : arrêt, à examiner par Julien" >&2; exit 5; }
+  found="$(for p in .local backups; do [ ! -d "$ROOT/$p" ] || find "$ROOT/$p" -type l -print; done | head -n 3)"
+  [ -z "$found" ] || { echo "erreur : lien symbolique sous .local ou backups : $found : arrêt, à examiner par Julien" >&2; exit 5; }
 }
 
 gen_secret() { python3 -I -c 'import secrets; print(secrets.token_hex(24))'; }

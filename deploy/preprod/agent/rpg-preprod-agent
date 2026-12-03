@@ -151,6 +151,9 @@ def check_preprod(config):
 def check_paths(root):
     """Aucun lien symbolique là où root lit, écrit ou monte (un commit de main ou un conteneur en aurait posé un)."""
     links = [rel for rel in NO_SYMLINK if (root / rel).is_symlink()]
+    for top in ('.local', 'backups'):  # root y écrit : aucun lien, à aucune profondeur
+        for current, dirs, files in os.walk(root / top):
+            links += [str(Path(current, n).relative_to(root)) for n in dirs + files if Path(current, n).is_symlink()]
     if links:
         raise Refused('lien symbolique dans la préprod : ' + ', '.join(links) + ' (à examiner par Julien)')
     missing = [repo for repo in REPOS if not (repo_dir(root, repo) / '.git').is_dir()]

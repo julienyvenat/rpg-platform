@@ -111,17 +111,23 @@ def gm_env(model_id, cap, label):
             'GM_AGENTS_MEMORY_SWEEP_S': '10'}
 
 
+def _write(path, text, append=False):
+    """Écriture qui ne suit jamais un lien symbolique (la recette peut tourner en root sur la préprod)."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | (os.O_APPEND if append else os.O_TRUNC)
+    with os.fdopen(os.open(path, flags, 0o600), 'a' if append else 'w', encoding='utf-8') as handle:
+        handle.write(text)
+
+
 def remember(out, entry):
     out.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with open(out / 'historique.jsonl', 'a', encoding='utf-8') as history:
-        history.write(json.dumps(entry, ensure_ascii=False) + '\n')
+    _write(out / 'historique.jsonl', json.dumps(entry, ensure_ascii=False) + '\n', append=True)
 
 
 def forget(out, label):
     path = out / 'historique.jsonl'
     if path.exists():
         kept = [line for line in path.read_text(encoding='utf-8').splitlines() if json.loads(line)['label'] != label]
-        path.write_text(''.join(line + '\n' for line in kept), encoding='utf-8')
+        _write(path, ''.join(line + '\n' for line in kept))
 
 
 def spent(out, now):
@@ -283,8 +289,8 @@ def render(r):
 
 def save(out, r):
     out.mkdir(mode=0o700, parents=True, exist_ok=True)
-    (out / f"{r['label']}.json").write_text(json.dumps(r, ensure_ascii=False, indent=1), encoding='utf-8')
-    (out / f"{r['label']}.md").write_text(render(r), encoding='utf-8')
+    _write(out / f"{r['label']}.json", json.dumps(r, ensure_ascii=False, indent=1))
+    _write(out / f"{r['label']}.md", render(r))
     forget(out, r['label'])  # la ligne provisoire du lancement (coût = plafond) cède la place au coût mesuré
     remember(out, {k: r[k] for k in ('date', 'mode', 'model', 'cap', 'label', 'cost', 'month_left', 'fallbacks', 'quality')})
 

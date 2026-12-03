@@ -275,6 +275,9 @@ def test_platform_sh_guards_compose_before_starting_anything(tmp_path, allowed):
     shutil.copytree(ROOT / 'scripts', root / 'scripts')
     (root / '.env').write_text(f'RPG_IMAGE_TAG=preprod\nPLATFORM_DOMAIN={DOMAIN}\n')
     (root / 'deploy').mkdir()
+    for repo in ['.'] + ['rpg-rules', 'rpg-media', 'rpg-characters', 'rpg-codex', 'rpg-gm-agents', 'rpg-hub', 'rpg-table']:
+        (root / repo).mkdir(exist_ok=True)
+        subprocess.run(['git', '-C', str(root / repo), 'init', '-q'], check=True)
     for sub in ('postgres-init', 'hub-identity/table'):
         (tmp_path / 'binds' / sub).mkdir(parents=True)
     config = base(root)
@@ -311,3 +314,27 @@ esac
     else:
         assert done.returncode == 5, done.stderr
         assert 'refus : rpg-hub : montage /' in done.stderr and calls == ''
+
+
+@pytest.mark.parametrize('plant', ['lien versionné', 'fichier versionné sous .local', 'lien sous backups'])
+def test_guard_paths_refuses_what_root_would_write_through(tmp_path, plant):
+    """Re-revue : root écrit sous .local et backups ; un lien versionné (recréé par checkout) y mènerait hors de la préprod."""
+    root = tmp_path / 'preprod'
+    shutil.copytree(ROOT / 'scripts', root / 'scripts')
+    (root / '.env').write_text(f'RPG_IMAGE_TAG=preprod\nPLATFORM_DOMAIN={DOMAIN}\n')
+    for repo in ['.'] + ['rpg-rules', 'rpg-media', 'rpg-characters', 'rpg-codex', 'rpg-gm-agents', 'rpg-hub', 'rpg-table']:
+        (root / repo).mkdir(exist_ok=True)
+        subprocess.run(['git', '-C', str(root / repo), 'init', '-q'], check=True)
+    (root / 'backups').mkdir()
+    if plant == 'lien versionné':
+        (root / 'rpg-hub/x').symlink_to('/etc')
+        subprocess.run(['git', '-C', str(root / 'rpg-hub'), 'add', 'x'], check=True)
+    elif plant == 'fichier versionné sous .local':
+        (root / '.local').mkdir()
+        (root / '.local/preprod-comptes.tmp').write_text('x')
+        subprocess.run(['git', '-C', str(root), 'add', '-f', '.local/preprod-comptes.tmp'], check=True)
+    else:
+        (root / 'backups/rpgplat-preprod-20991231T000000').symlink_to(tmp_path)
+    env = {**os.environ, 'RPG_AGENT_GUARD': '1', 'RPG_PLATFORM_ROOT': str(root)}
+    done = subprocess.run([str(ROOT / 'scripts/platform.sh'), '-p', PROJECT, 'ps'], env=env, capture_output=True, text=True)
+    assert done.returncode == 5 and 'à examiner par Julien' in done.stderr, done.stderr

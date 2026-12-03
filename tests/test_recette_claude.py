@@ -396,3 +396,13 @@ def test_commande_restreinte_lance_le_rendu_controle_avec_la_cle_au_lancement_se
     assert '${ANTHROPIC_API_KEY}' in keyed and KEY not in keyed
     assert all(not os.path.exists(path) for path in seen)  # fichiers rendus effacés
     assert all(KEY not in ' '.join(argv) for argv, _ in calls)
+
+
+def test_les_ecritures_de_la_recette_ne_suivent_jamais_un_lien(tmp_path):
+    out = tmp_path / 'recettes'
+    out.mkdir()
+    target = tmp_path / 'cible'
+    (out / 'historique.jsonl').symlink_to(target)
+    with pytest.raises(OSError):
+        rc.remember(out, {'label': 'x'})
+    assert not target.exists()

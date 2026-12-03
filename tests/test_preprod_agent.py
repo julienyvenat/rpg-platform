@@ -269,3 +269,11 @@ def test_refused_when_a_service_repository_is_missing_or_a_symlink(config, tmp_p
 
 def test_environment_passes_the_binds_root(config):
     assert agent.environment(config)['RPG_AGENT_BINDS_ROOT'] == '/var/lib/rpg-preprod/binds'
+
+
+def test_refused_when_a_link_hides_deep_under_local(config, tmp_path):
+    deep = Path(config['PREPROD']) / '.local/recettes-claude'
+    deep.mkdir(parents=True)
+    (deep / 'historique.jsonl').symlink_to('/etc/profile.d/rpg.sh')
+    code, err, run = call(config, 'recette', 'sante')
+    assert code == agent.REFUSED and 'historique.jsonl' in err and run.calls == []

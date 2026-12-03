@@ -54,7 +54,10 @@ Paperclip, ou y copier un `.env`. L'accès à Docker vaut un accès administrate
     `json.py` ou `tarfile.py` versionné dans `$PREPROD` n'est jamais importé ;
   - refuse d'agir, et alerte après une action, si un chemin que root lit ou écrit (`.env`, `.local/…`, `.build`,
     `backups`, `deploy/…`, `compose*.yaml`, les dossiers des sept dépôts de services) est un lien symbolique, ou si un
-    dépôt manque ; `platform.sh` refait ce contrôle après **chaque** `git checkout` (code 5) ;
+    dépôt manque ; `platform.sh` refait ce contrôle après **chaque** `git checkout` et avant chaque appel à compose
+    (code 5), et refuse aussi **tout lien symbolique versionné** dans les huit dépôts, tout fichier versionné sous
+    `.local`, `.build` ou `backups`, et tout lien présent sous `.local` ou `backups` : root n'écrit jamais à travers un
+    lien (les écritures de la recette et des comptes de test sont de plus ouvertes en `O_NOFOLLOW`) ;
   - pour **chaque** appel à compose (y compris la recréation de gm-agents par la recette Claude API) : refuse un fichier
     source qui ferait lire un autre fichier (`include`, `extends`, `env_file`, `label_file`, contrôle textuel) ; fait
     rendre la configuration (`docker compose config`) par le compte `rpg-preprod`, qui ne lit aucun secret de la production
@@ -146,6 +149,10 @@ Le NAS est joignable depuis le conteneur Paperclip en SSH (port 22) à `192.168.
 - **Construction simultanée** : une construction de la production lancée par Julien **pendant** une construction de
   la préprod pourrait encore réutiliser son cache BuildKit avant qu'il soit vidé. Ne pas construire la production
   pendant un passage en préprod.
+- **Builder BuildKit** : la purge vise le builder par défaut de root ; un builder dédié à la préprod
+  (`docker buildx create --name rpg-preprod`) supprimerait tout partage de cache, à envisager.
+- **Contrôle textuel des sources** : une clé `include` écrite autrement en YAML (échappement, clé complexe) échappe au
+  contrôle textuel ; le rendu par `rpg-preprod` la limite aux fichiers lisibles par tous (point suivant).
 - **Fichiers lisibles par tous** : le rendu par `rpg-preprod` lit tout fichier du NAS lisible par tous. Un secret doit
   donc toujours être en 600 (ou sans lecture pour « autres ») ; l'installation ne vérifie que le dossier de production.
 
