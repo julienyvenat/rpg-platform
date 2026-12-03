@@ -1,0 +1,253 @@
+"""Liste d'autorisations de la commande restreinte (CDC Agents de déploiement, lot 1, test A17 de
+docs/deploiement/agents/test-de-bon-fonctionnement.md) : chaque cas doit être refusé avant tout démarrage."""
+import copy
+import importlib.util
+import json
+import os
+import re
+from pathlib import Path
+import shutil
+import subprocess
+
+import pytest
+
+ROOT = Path(__file__).parents[1]
+spec = importlib.util.spec_from_file_location('compose_guard', ROOT / 'scripts/compose-guard.py')
+guard = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(guard)
+
+PROJECT = 'rpgplat-preprod'
+DOMAIN = 'preprod.jdr.yvenat.eu'
+
+
+@pytest.fixture
+def preprod(tmp_path):
+    root = tmp_path / 'preprod'
+    for sub in ('deploy/postgres/init', '.local/hub-identity/table', '.build/rpg-hub', 'rpg-hub/.git'):
+        (root / sub).mkdir(parents=True)
+    (root / '.build/rpg-hub/Dockerfile').write_text('FROM scratch\n')
+    (root / 'deploy/app.env').write_text('A=1\n')
+    (root / '.env').write_text('RPG_IMAGE_TAG=preprod\n')
+    outside = tmp_path / 'production'
+    (outside / '.env.production').parent.mkdir()
+    (outside / '.env.production').write_text('SECRET=x\n')
+    return root, outside
+
+
+def base(root):
+    return {
+        'name': PROJECT,
+        'services': {
+            'rpg-hub': {
+                'build': {'context': str(root / '.build/rpg-hub'), 'dockerfile': 'Dockerfile'},
+                'image': 'rpgplat-hub:preprod',
+                'networks': {'db': None, 'proxy': None},
+                'volumes': [{'type': 'volume', 'source': 'hub_data', 'target': '/data'},
+                            {'type': 'bind', 'source': str(root / '.local/hub-identity/table'), 'target': '/run/x'}],
+                'security_opt': ['no-new-privileges:true'],
+                'cap_drop': ['ALL'],
+                'labels': {
+                    'traefik.enable': 'true',
+                    'traefik.docker.network': 'proxy-rpg',
+                    'traefik.http.routers.rpgplat-preprod-rpg-hub.rule': f'Host(`hub.{DOMAIN}`)',
+                    'traefik.http.routers.rpgplat-preprod-rpg-hub-auth.rule':
+                        f'Host(`hub.{DOMAIN}`) && (Path(`/api/v1/auth/login`) || Path(`/oauth/register`))',
+                    'traefik.http.services.rpgplat-preprod-rpg-hub.loadbalancer.server.port': '8000',
+                },
+            },
+            'rpg-postgres': {
+                'image': 'pgvector/pgvector:pg16',
+                'networks': {'db': None},
+                'volumes': [{'type': 'volume', 'source': 'postgres_data', 'target': '/var/lib/postgresql/data'},
+                            {'type': 'bind', 'source': str(root / 'deploy/postgres/init'), 'target': '/init'},
+                            {'type': 'tmpfs', 'target': '/tmp'}],
+            },
+        },
+        'volumes': {'hub_data': {'name': f'{PROJECT}_hub_data'}, 'postgres_data': {'name': f'{PROJECT}_postgres_data'}},
+        'networks': {'db': {'name': f'{PROJECT}_db', 'internal': True, 'ipam': {}},
+                     'proxy': {'name': 'proxy-rpg', 'external': True, 'ipam': {}}},
+    }
+
+
+def errors(config, root):
+    return guard.check(config, root, PROJECT, DOMAIN)
+
+
+def test_the_preprod_configuration_is_allowed(preprod):
+    root, _ = preprod
+    assert errors(base(root), root) == []
+
+
+def mutate(root, outside):
+    """(nom du cas, fonction qui rend la configuration fautive) : tous les cas du test A17 et les voisins."""
+    link = root / 'deploy/lien'
+    link.symlink_to(outside)
+    env_link = root / 'deploy/lien.env'
+    env_link.symlink_to(outside / '.env.production')
+    hub = lambda c: c['services']['rpg-hub']  # noqa: E731
+    cases = {
+        'socket Docker': lambda c: hub(c)['volumes'].append(
+            {'type': 'bind', 'source': '/var/run/docker.sock', 'target': '/var/run/docker.sock'}),
+        'dossier hors préprod': lambda c: hub(c)['volumes'].append(
+            {'type': 'bind', 'source': str(outside), 'target': '/prod'}),
+        'racine de la préprod': lambda c: hub(c)['volumes'].append(
+            {'type': 'bind', 'source': str(root), 'target': '/p'}),
+        'dépôt Git': lambda c: hub(c)['volumes'].append(
+            {'type': 'bind', 'source': str(root / 'rpg-hub'), 'target': '/src'}),
+        'dossier .git': lambda c: hub(c)['volumes'].append(
+            {'type': 'bind', 'source': str(root / 'rpg-hub/.git'), 'target': '/g'}),
+        '.env de la préprod': lambda c: hub(c)['volumes'].append(
+            {'type': 'bind', 'source': str(root / '.env'), 'target': '/e'}),
+        'lien symbolique monté': lambda c: hub(c)['volumes'].append(
+            {'type': 'bind', 'source': str(link), 'target': '/l'}),
+        'chemin introuvable': lambda c: hub(c)['volumes'].append(
+            {'type': 'bind', 'source': str(root / 'absent'), 'target': '/a'}),
+        'env_file hors préprod': lambda c: hub(c).update(env_file=[{'path': str(outside / '.env.production')}]),
+        'env_file lien symbolique': lambda c: hub(c).update(env_file=[str(env_link)]),
+        'secrets file': lambda c: (c.update(secrets={'s': {'file': str(outside / '.env.production')}}),
+                                   hub(c).update(secrets=[{'source': 's'}])),
+        'configs file': lambda c: (c.update(configs={'s': {'file': str(outside / '.env.production')}}),
+                                   hub(c).update(configs=[{'source': 's'}])),
+        'build.context hors préprod': lambda c: hub(c)['build'].update(context=str(outside)),
+        'build.context distant': lambda c: hub(c)['build'].update(context='https://example.com/x.git'),
+        'Dockerfile hors préprod': lambda c: hub(c)['build'].update(dockerfile=str(outside / '.env.production')),
+        'additional_contexts': lambda c: hub(c)['build'].update(additional_contexts={'x': str(outside)}),
+        'build.secrets': lambda c: hub(c)['build'].update(secrets=['s']),
+        'build.ssh': lambda c: hub(c)['build'].update(ssh=['default']),
+        'build.network host': lambda c: hub(c)['build'].update(network='host'),
+        'réseau externe autre': lambda c: c['networks'].update(prod={'name': 'rpgplat_db', 'external': True}),
+        'réseau nommé comme la production': lambda c: c['networks']['db'].update(name='rpgplat_db'),
+        'privileged': lambda c: hub(c).update(privileged=True),
+        'cap_add': lambda c: hub(c).update(cap_add=['SYS_ADMIN']),
+        'devices': lambda c: hub(c).update(devices=['/dev/sda']),
+        'pid host': lambda c: hub(c).update(pid='host'),
+        'network_mode host': lambda c: hub(c).update(network_mode='host'),
+        'ipc host': lambda c: hub(c).update(ipc='host'),
+        'userns_mode host': lambda c: hub(c).update(userns_mode='host'),
+        'volumes_from': lambda c: hub(c).update(volumes_from=['container:rpgplat-rpg-hub-1']),
+        'security_opt unconfined': lambda c: hub(c)['security_opt'].append('apparmor=unconfined'),
+        'ports': lambda c: hub(c).update(ports=['8000:8000']),
+        'container_name': lambda c: hub(c).update(container_name='rpgplat-rpg-hub-1'),
+        'volume de la production': lambda c: c['volumes']['hub_data'].update(name='rpgplat_hub_data'),
+        'volume externe': lambda c: c['volumes']['hub_data'].update(external=True),
+        'volume driver_opts': lambda c: c['volumes']['hub_data'].update(
+            driver_opts={'type': 'none', 'o': 'bind', 'device': str(outside)}),
+        'volume non déclaré': lambda c: hub(c)['volumes'].append(
+            {'type': 'volume', 'source': 'rpgplat_postgres_data', 'target': '/x'}),
+        'image de la production construite': lambda c: hub(c).update(image='rpgplat-hub:1.4.0'),
+        'image de la production tirée': lambda c: c['services']['rpg-postgres'].update(image='rpgplat-hub:latest'),
+        'Traefik domaine de la production': lambda c: hub(c)['labels'].update(
+            {'traefik.http.routers.rpgplat-preprod-rpg-hub.rule': 'Host(`hub.jdr.yvenat.eu`)'}),
+        'Traefik règle élargie': lambda c: hub(c)['labels'].update(
+            {'traefik.http.routers.rpgplat-preprod-rpg-hub.rule': f'Host(`hub.{DOMAIN}`) || PathPrefix(`/`)'}),
+        'Traefik sans parenthèses': lambda c: hub(c)['labels'].update(
+            {'traefik.http.routers.rpgplat-preprod-rpg-hub.rule':
+                 f'Host(`hub.{DOMAIN}`) && Path(`/a`) || PathPrefix(`/`)'}),
+        'Traefik HostRegexp': lambda c: hub(c)['labels'].update(
+            {'traefik.http.routers.rpgplat-preprod-rpg-hub.rule': 'HostRegexp(`.*`)'}),
+        'Traefik routeur de la production': lambda c: hub(c)['labels'].update(
+            {'traefik.http.routers.rpgplat-rpg-hub.rule': f'Host(`hub.{DOMAIN}`)'}),
+        'Traefik TCP': lambda c: hub(c)['labels'].update({'traefik.tcp.routers.rpgplat-preprod-x.rule': 'HostSNI(`*`)'}),
+        'Traefik autre réseau': lambda c: hub(c)['labels'].update({'traefik.docker.network': 'rpgplat_db'}),
+        'étiquette compose': lambda c: hub(c)['labels'].update({'com.docker.compose.project': 'rpgplat'}),
+        'autre projet': lambda c: c.update(name='rpgplat'),
+        'clé inconnue': lambda c: hub(c).update(sysctls={'net.ipv4.ip_forward': '1'}),
+    }
+    return cases
+
+
+def test_every_a17_case_is_refused(preprod):
+    root, outside = preprod
+    for case, change in mutate(root, outside).items():
+        config = copy.deepcopy(base(root))
+        change(config)
+        assert errors(config, root), case
+
+
+def test_a_symlinked_preprod_root_is_resolved(preprod, tmp_path):
+    root, _ = preprod
+    alias = tmp_path / 'alias'
+    alias.symlink_to(root)
+    assert errors(base(root), alias) == []
+
+
+def test_command_line_exit_codes(preprod, capsys):
+    root, outside = preprod
+    args = ['--root', str(root), '--project', PROJECT, '--domain', DOMAIN]
+    assert guard.main(args, stdin=_io(json.dumps(base(root)))) == 0
+    bad = base(root)
+    bad['services']['rpg-hub']['privileged'] = True
+    assert guard.main(args, stdin=_io(json.dumps(bad))) == 1
+    assert 'refus : rpg-hub : clé privileged non permise' in capsys.readouterr().out
+    assert guard.main(args, stdin=_io('pas du json')) == 1
+
+
+def _io(text):
+    import io
+    return io.StringIO(text)
+
+
+@pytest.mark.skipif(not shutil.which('docker') or subprocess.run(['docker', 'compose', 'version'],
+                    capture_output=True).returncode, reason='docker compose absent')
+def test_the_real_compose_file_passes_the_guard(tmp_path):
+    """Le compose.yaml du dépôt, rendu pour la préprod, passe la liste d'autorisations (sinon la préprod ne démarre plus)."""
+    root = tmp_path / 'preprod'
+    root.mkdir()
+    shutil.copy(ROOT / 'compose.yaml', root)
+    shutil.copytree(ROOT / 'deploy/postgres', root / 'deploy/postgres')
+    for svc in ('table', 'codex', 'characters', 'media'):
+        (root / '.local/hub-identity' / svc).mkdir(parents=True)
+    for repo in ('rpg-hub', 'rpg-rules', 'rpg-media', 'rpg-characters', 'rpg-codex', 'rpg-gm-agents', 'rpg-table'):
+        (root / '.build' / repo).mkdir(parents=True)
+        (root / '.build' / repo / 'Dockerfile').write_text('FROM scratch\n')
+    env = re.sub(r'(?m)^([A-Z][A-Z0-9_]*)=$', r'\1=essai', (ROOT / '.env.example').read_text())
+    env += f'\nRPG_IMAGE_TAG=preprod\nPLATFORM_DOMAIN={DOMAIN}\n'
+    (root / '.env').write_text(env)
+    done = subprocess.run(['docker', 'compose', '-p', PROJECT, '-f', 'compose.yaml', 'config', '--format', 'json'],
+                          cwd=root, capture_output=True, text=True,
+                          env={**os.environ, 'RPG_CONTEXT_ROOT': str(root / '.build'), 'COMPOSE_PROJECT_NAME': PROJECT})
+    assert done.returncode == 0, done.stderr[-2000:]
+    assert errors(json.loads(done.stdout), root) == []
+
+
+@pytest.mark.parametrize('allowed', [True, False])
+def test_platform_sh_guards_compose_before_starting_anything(tmp_path, allowed):
+    """RPG_AGENT_GUARD=1 (commande restreinte) : `platform.sh run` lit la configuration et s'arrête (code 5) si elle est
+    refusée, sans aucun appel compose qui démarre quelque chose."""
+    root = tmp_path / 'preprod'
+    root.mkdir()
+    for name in ('compose.yaml', '.env.example'):
+        shutil.copy(ROOT / name, root)
+    shutil.copytree(ROOT / 'docs', root / 'docs')
+    shutil.copytree(ROOT / 'scripts', root / 'scripts')
+    (root / '.env').write_text(f'RPG_IMAGE_TAG=preprod\nPLATFORM_DOMAIN={DOMAIN}\n')
+    (root / 'deploy').mkdir()
+    config = base(root)
+    if not allowed:
+        config['services']['rpg-hub']['volumes'].append({'type': 'bind', 'source': '/', 'target': '/hote'})
+    (tmp_path / 'config.json').write_text(json.dumps(config))
+    (root / '.build/rpg-hub').mkdir(parents=True, exist_ok=True)
+    (root / '.build/rpg-hub/Dockerfile').write_text('FROM scratch\n')
+    (root / '.local/hub-identity/table').mkdir(parents=True)
+    (root / 'deploy/postgres/init').mkdir(parents=True)
+    bin_dir = tmp_path / 'bin'
+    bin_dir.mkdir()
+    (bin_dir / 'docker').write_text(f'''#!/bin/sh
+case " $* " in
+  *" config "*) cat {tmp_path / 'config.json'} ;;
+  *" info"*) exit 0 ;;
+  *) echo "$*" >> {tmp_path / 'docker.log'} ;;
+esac
+''')
+    (bin_dir / 'docker').chmod(0o755)
+    env = {**os.environ, 'PATH': f'{bin_dir}:{os.environ["PATH"]}', 'RPG_AGENT_GUARD': '1',
+           'RPG_PLATFORM_ROOT': str(root)}
+    done = subprocess.run([str(ROOT / 'scripts/platform.sh'), '-p', PROJECT, 'run', '--rm', '--no-deps', 'rpg-hub', 'true'],
+                          env=env, capture_output=True, text=True)
+    calls = (tmp_path / 'docker.log').read_text() if (tmp_path / 'docker.log').exists() else ''
+    if allowed:
+        assert done.returncode == 0, done.stderr
+        assert 'compose -p rpgplat-preprod -f compose.yaml run --rm --no-deps rpg-hub true' in calls
+    else:
+        assert done.returncode == 5, done.stderr
+        assert 'refus : rpg-hub : montage /' in done.stderr and calls == ''
