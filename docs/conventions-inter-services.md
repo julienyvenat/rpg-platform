@@ -217,6 +217,10 @@ le service) ne laisse aucune sentinelle dans les logs capturés ; un secret
 glissé dans un champ autorisé ressort filtré ; un appel sortant pendant
 une requête porte le même `X-Request-ID` que la requête entrante.
 
+Preuve de bout en bout : `recette/test_sante_journaux.py` (pile réelle) suit
+une action envoyée sur le WebSocket de la table jusqu'aux outils MCP appelés
+par le MJ IA. Surcoût des journaux (CDC : moins de 1 %) : `bench/journaux.py`.
+
 ## Dépôts et workflow
 
 Chaque service est un dépôt Git indépendant sous

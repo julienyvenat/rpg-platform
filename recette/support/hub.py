@@ -20,11 +20,13 @@ from pathlib import Path
 import uvicorn
 from rpg_hub.api.app import create_app
 from rpg_hub.config import Settings
+from rpg_hub.core.observability import configure_logging
 
 data, members, port = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])
 origin = f"http://127.0.0.1:{port}"
 PASSWORD = "A-private-long-password"
 settings = Settings(data, "sqlite:///" + str(data / "hub.sqlite"), origin=origin, development=True)
+configure_logging()  # journaux JSON sur stderr, comme `rpg-hub serve`
 app = create_app(settings)
 accounts, issuer = app.state.accounts, app.state.issuer
 admin = accounts.bootstrap("admin", PASSWORD)
