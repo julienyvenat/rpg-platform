@@ -58,3 +58,4 @@ Tant que l'étape 6 n'est pas passée, aucune vraie mise à jour ne passe par le
 
 Vérification : `python -m pytest -q tests/test_agents_deploiement_doc.py` contrôle que ces pages, les consignes et les
 fichiers d'embauche restent cohérents avec les interdits ci-dessus.
+Test d'accès A8 du 03/12/2026
