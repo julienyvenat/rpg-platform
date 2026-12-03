@@ -85,6 +85,27 @@ for s in hub-init codex-migrate; do
 done
 
 echo "== 2. Routage Traefik par sous-domaine + /healthz"
+# Juste après un (re)démarrage, Traefik suit l'état de santé des conteneurs avec ~10 s de retard : la route répond, puis
+# disparaît quelques secondes (404), puis revient. On laisse passer ce délai depuis le plus récent démarrage, puis on
+# exige alors deux réponses de suite par service (3 s d'écart) ; le tout est borné avant de juger.
+ROUTE_WAIT="${SMOKE_ROUTE_WAIT:-90}" SETTLE="${SMOKE_ROUTE_SETTLE:-20}"
+waited=0 need=1
+newest=0
+for s in $APPS; do
+  started="$(docker_run inspect -f '{{.State.StartedAt}}' "$(cid "rpg-$s")" 2>/dev/null)"
+  t="$(date -d "$started" +%s 2>/dev/null || echo 0)"
+  [ "$t" -gt "$newest" ] && newest="$t"
+done
+young=$((newest + SETTLE - $(date +%s)))
+if [ "$young" -gt 0 ] && [ "$young" -le "$SETTLE" ]; then sleep "$young"; waited=$young need=2; fi
+for s in $APPS; do
+  ok=0
+  while [ "$ok" -lt "$need" ] && [ "$waited" -lt "$ROUTE_WAIT" ]; do
+    case "$(http "$s" GET /healthz 2>/dev/null)" in 404|000|502|503|504) ok=0 ;; *) ok=$((ok + 1)) ;; esac
+    [ "$ok" -lt "$need" ] && { sleep 3; waited=$((waited + 3)); }
+  done
+done
+[ "$waited" -gt 0 ] && echo "NOTE  routes Traefik attendues ${waited} s après le démarrage (limite ${ROUTE_WAIT} s)"
 for s in $APPS; do
   code="$(http "$s" GET /healthz)"
   b="$(body "$s" /healthz 2>/dev/null)"

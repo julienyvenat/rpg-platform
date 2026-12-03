@@ -50,3 +50,11 @@ def test_missing_history_uses_readonly_check_but_real_failure_stays_failed(
     assert len(commands) == checks
     assert all(command.startswith('exec -i running-app python - ') for command in commands)
     assert not any(word in '\n'.join(commands) for word in ('migrate', 'db-upgrade', 'create_app'))
+
+
+def test_smoke_waits_a_bounded_time_for_traefik_routes_before_judging():
+    """Passage YVE-223 : 404 transitoires juste après le redémarrage, Traefik n'ayant pas encore publié les routes."""
+    section = SOURCE.split('== 2. Routage Traefik')[1].split('== 3.')[0]
+    assert 'ROUTE_WAIT="${SMOKE_ROUTE_WAIT:-90}"' in section
+    assert '404|000|502|503|504) ok=0 ;;' in section and '[ "$waited" -lt "$ROUTE_WAIT" ]' in section
+    assert 'SETTLE="${SMOKE_ROUTE_SETTLE:-20}"' in section
