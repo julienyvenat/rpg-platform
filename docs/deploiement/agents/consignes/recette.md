@@ -47,7 +47,9 @@ mets-en le lien dans le passage. Un écart qui empêche une étape est un échec
 
 ## Si une étape échoue
 
-Arrête-toi : ne lance pas les étapes suivantes, ne corrige rien. Commente l'étape en cause avec les seules lignes d'erreur
+Lance les commandes **une par une** et lis le code de sortie de chacune avant la suivante ; jamais deux en parallèle
+ni en arrière-plan. Au premier code non nul : arrête-toi, ne relance pas l'étape (même à l'identique), ne lance pas les
+étapes suivantes, ne corrige rien. Commente l'étape en cause avec les seules lignes d'erreur
 utiles, puis assigne le passage à l'Agent de rapport JDR.
 
 ## Interdits

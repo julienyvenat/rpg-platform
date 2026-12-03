@@ -252,9 +252,10 @@ Deux traces, consultables par Julien (AGD-11) :
 1. **Le passage dans Paperclip** : chaque agent y commente chaque étape (commande, résultat attendu, résultat obtenu,
    horodatage UTC). Les exécutions Paperclip gardent en plus la transcription complète de chaque session.
 2. **Le journal du NAS** `/var/log/rpg-preprod/agents.log`, écrit par la commande restreinte (écriture par `root`,
-   lecture par le groupe `rpg-preprod`) : une ligne par appel, par exemple
+   lecture par le groupe `rpg-preprod`) : une ligne `code=début` au lancement d'une action acceptée, puis une ligne de
+   fin, par exemple
    `2026-12-03T10:15:02Z role=preprod user=rpg-preprod client=172.18.0.5 code=0 commande='deployer rpg-hub=1a2b3c4'`, et
-   `note='…'` pour un refus (code 64). L'entrée standard (la clé Claude API) n'y figure jamais.
+   `note='…'` pour un refus (code 64, une seule ligne). Un début sans fin est une action tuée ou encore en cours. L'entrée standard (la clé Claude API) n'y figure jamais.
 
 ## Révoquer
 
