@@ -76,7 +76,9 @@ step "2. Compte $USER_NAME (clé seulement, hors docker, sudo et administrateurs
 if ! id "$USER_NAME" >/dev/null 2>&1; then
   useradd --system --create-home --home-dir "$HOME_DIR" --shell /bin/sh "$USER_NAME"
 fi
-usermod -s /bin/sh "$USER_NAME"; passwd -l "$USER_NAME" >/dev/null
+# Aucun mot de passe ('*'), mais pas verrouillé ('!') : sshd refuse aussi les clés d'un compte verrouillé
+# (« not allowed because account is locked »). Seule la révocation (--revoquer) le verrouille.
+usermod -s /bin/sh -p '*' "$USER_NAME"
 # Dossier personnel à root : le compte ne peut ni remplacer .ssh ni y ajouter une clé.
 chown root:root "$HOME_DIR"; chmod 755 "$HOME_DIR"
 for g in docker sudo adm administrators wheel lxd; do
