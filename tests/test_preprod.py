@@ -483,7 +483,8 @@ def test_report_template_has_every_part_required_by_doc19():
 
 # ------------------------------------------------------------------------- clé Claude API de test (CDC Claude API, lot 4)
 CLE_TEST = 'sk-ant-SENTINELLE-NE-PAS-AFFICHER'
-PROD_ENV = 'PLATFORM_DOMAIN=jdr.yvenat.eu\nRPG_IMAGE_TAG=latest\n'
+# Production : aucun fournisseur de la plateforme (FIP-3, lots 2 et 3), seules les clés des membres servent.
+PROD_ENV = 'PLATFORM_DOMAIN=jdr.yvenat.eu\nRPG_IMAGE_TAG=latest\nLLM_PROVIDER=none\nGM_AGENTS_FREE_ONLY=false\n'
 PREPROD_ENV = 'PLATFORM_DOMAIN=preprod.jdr.yvenat.eu\nRPG_IMAGE_TAG=preprod\n'
 
 
@@ -556,13 +557,25 @@ def test_fake_provider_check_reads_the_production_env_file(tmp_path):
     assert result.returncode == 2 and 'LLM_PROVIDER' in result.stderr and not docker_called
 
 
-@pytest.mark.parametrize('env', [PROD_ENV + 'LLM_PROVIDER=openrouter\nGM_AGENTS_ENV=production\n',
-                                 PROD_ENV + 'LLM_PROVIDER=\nGM_AGENTS_ENV=\n'])
-def test_production_with_a_real_provider_reaches_docker(tmp_path, env):
+@pytest.mark.parametrize('env', [PROD_ENV + 'GM_AGENTS_ENV=production\n', PROD_ENV + 'GM_AGENTS_ENV=\n'])
+def test_production_with_members_keys_only_reaches_docker(tmp_path, env):
     root = copy_platform(tmp_path, env)
     result, docker_called = run_platform(root, 'run', '--rm', '--no-deps', 'rpg-hub-init')
     assert result.returncode == 0, result.stderr
     assert docker_called
+
+
+@pytest.mark.parametrize('line, variable', [('LLM_PROVIDER=openrouter\n', 'LLM_PROVIDER'), ('LLM_PROVIDER=\n', 'LLM_PROVIDER'),
+                                            ('GM_AGENTS_FREE_ONLY=true\n', 'GM_AGENTS_FREE_ONLY'),
+                                            ('GM_AGENTS_FREE_ONLY=\n', 'GM_AGENTS_FREE_ONLY')])
+def test_production_refuses_a_platform_provider(tmp_path, line, variable):
+    """Lots 2 et 3 (FIP-3) : en production, ni fournisseur du serveur (défaut du compose : openrouter) ni mode gratuit."""
+    root = copy_platform(tmp_path, ''.join(kept for kept in PROD_ENV.splitlines(keepends=True)
+                                           if not kept.startswith(variable + '=')) + line)
+    for command in (['up', '-d'], ['deploy', '--yes', 'rpg-hub=0123456']):
+        result, docker_called = run_platform(root, *command)
+        assert result.returncode == 2 and variable in result.stderr and 'production' in result.stderr, result.stderr
+        assert not docker_called
 
 
 def test_compose_keeps_gm_agents_in_production_with_a_real_provider_by_default():

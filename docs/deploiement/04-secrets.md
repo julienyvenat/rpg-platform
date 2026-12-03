@@ -159,7 +159,9 @@ gm-agents (`hub:membership`, déjà enregistré) et clé maître ci-dessus. Tabl
 [`rpg-gm-agents/docs/member-providers.md`](https://github.com/julienyvenat/rpg-gm-agents/blob/main/docs/member-providers.md).
 
 Production (FIP-3, aucun fournisseur de la plateforme) : `.env` avec **`LLM_PROVIDER=none`** (gm-agents démarre sans
-aucune clé du serveur) et **`GM_AGENTS_FREE_ONLY=false`** (le mode gratuit exige OpenRouter et refuserait `none`). Une
+aucune clé du serveur) et **`GM_AGENTS_FREE_ONLY=false`** (le mode gratuit exige OpenRouter et refuserait `none`) :
+sans elles, `scripts/platform.sh up`, `run` et `deploy` refusent de démarrer (code 2), et gm-agents refuse lui-même tout
+fournisseur du serveur en production hors préprod (`server_provider_in_production`). Une
 partie sans fournisseur choisi et accepté n'appelle alors aucun modèle. En préprod, une partie sans choix de l'hôte garde
 le fournisseur du serveur (crédit de test), une partie avec un choix n'utilise que la clé du membre.
 `scripts/check-deploiement-doc.py` refuse toute valeur au format d'une clé Fernet dans `docs/`.
@@ -175,6 +177,8 @@ sauvegardé, valeur jamais affichée ; `rollback` repasse par `up`) si le shell 
 | `ANTHROPIC_API_KEY` | non vide | clé Claude API de test, réservée à la préprod ([ci-dessus](#gm-agents-mj-ia), CA-16) |
 | `LLM_PROVIDER` | `fake` (toute casse) | faux fournisseur réactif de gm-agents : il répondrait à la place du MJ IA, réservé aux tests |
 | `GM_AGENTS_ENV` | non vide et autre que `production` | `GM_AGENTS_ENV=dev` lèverait le refus du faux fournisseur par gm-agents (`fake_in_production`) |
+| `LLM_PROVIDER` | autre que `none` (vide compris : `openrouter` par défaut) | aucun fournisseur payé par la plateforme : seules les clés des membres servent (lots 2 et 3) |
+| `GM_AGENTS_FREE_ONLY` | autre que `false` (vide compris : `true` par défaut) | le mode gratuit exige OpenRouter : gm-agents refuserait `LLM_PROVIDER=none` |
 
 gm-agents garde ses propres refus (`claude_test_key_in_production` ; `fake_in_production` pour `LLM_PROVIDER=fake` avec
 `GM_AGENTS_ENV=production` ; code 2), mais seul le contrôle de `platform.sh` voit `GM_AGENTS_ENV=dev` : ne jamais poser

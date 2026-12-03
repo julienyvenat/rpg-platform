@@ -72,7 +72,8 @@ CI lue par l'API GitHub, migrations jugées sur l'étape `deployer`, test de res
    puis `ANTHROPIC_API_KEY absente` et la ligne `LLM_PROVIDER=none` (aucun fournisseur de la plateforme : seules les clés
    des membres servent, lots 2 et 3) avec `GM_AGENTS_ENV` vide ou `production` et `GM_AGENTS_FREE_ONLY=false`. Sinon `scripts/platform.sh deploy` (et `up`)
    refusera de démarrer (code 2, [contrôles au démarrage](04-secrets.md#contrôles-au-démarrage-de-la-production)) :
-   retirer `ANTHROPIC_API_KEY`, `LLM_PROVIDER=fake` ou `GM_AGENTS_ENV=dev` avant la mise en production.
+   retirer `ANTHROPIC_API_KEY`, `LLM_PROVIDER=fake` ou `GM_AGENTS_ENV=dev`, et poser `LLM_PROVIDER=none` et
+   `GM_AGENTS_FREE_ONLY=false`, avant la mise en production.
 9. **Rapport** : remplir [le modèle](modele-rapport-production.md) et le remettre à Julien (document de la tâche
    Paperclip). Aucun mot de passe, clé, jeton ni lien d'invitation dans le rapport : seulement des noms et des résultats.
 

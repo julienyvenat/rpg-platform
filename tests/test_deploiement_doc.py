@@ -126,6 +126,8 @@ def run_platform(root, *args):
     marker = root / 'docker-called'
     env = {key: value for key, value in os.environ.items() if not key.startswith(('RPG_', 'COMPOSE_'))}
     env['BASH_FUNC_docker%%'] = f'() {{ touch {marker}; return 0; }}'
+    # Production : aucun fournisseur de la plateforme (lots 2 et 3), sinon platform.sh refuse avant la documentation.
+    env.update(LLM_PROVIDER='none', GM_AGENTS_FREE_ONLY='false')
     result = subprocess.run([str(root / 'scripts/platform.sh'), *args], cwd=root, env=env,
                             capture_output=True, text=True, timeout=60)
     return result, marker.exists()

@@ -22,7 +22,8 @@
 #   - hors préprod, `up` / `run` / `deploy` sans `--local` refusent de partir (code 2) si ANTHROPIC_API_KEY (clé Claude API de test)
 #     est dans le shell ou le fichier d'environnement (CA-16).
 #   - hors préprod, `up` / `run` / `deploy` sans `--local` refusent aussi de partir (code 2) avec le faux fournisseur réactif de
-#     gm-agents (LLM_PROVIDER=fake) ou GM_AGENTS_ENV autre que production (CDC Fournisseurs d'IA, FIP-3, lot 6).
+#     gm-agents (LLM_PROVIDER=fake) ou GM_AGENTS_ENV autre que production (CDC Fournisseurs d'IA, FIP-3, lot 6), et sans
+#     LLM_PROVIDER=none et GM_AGENTS_FREE_ONLY=false : aucun fournisseur de la plateforme en production (lots 2 et 3).
 # Rien ne publie, ne pousse ni ne touche aux conteneurs hors du projet nommé.
 set -euo pipefail
 
@@ -92,6 +93,15 @@ if [ "$LOCAL" != 1 ] && [[ "${PROJECT,,}" != rpgplat-preprod* ]] && { [ "$CMD" =
   fi
   if [ -n "$_gm_env" ] && [ "${_gm_env,,}" != production ]; then
     echo "erreur : GM_AGENTS_ENV=$_gm_env (shell ou fichier d'environnement) : gm-agents admettrait le faux fournisseur réactif, la production refuse de démarrer ; le retirer (docs/deploiement/04-secrets.md)" >&2; exit 2
+  fi
+  # Aucun fournisseur payé par la plateforme (FIP-3, lots 2 et 3) : seules les clés des membres servent ; gm-agents refuse
+  # aussi de démarrer autrement (server_provider_in_production), et le mode gratuit exigerait OpenRouter.
+  if [ "${_provider,,}" != none ]; then
+    echo "erreur : LLM_PROVIDER=${_provider:-(vide, openrouter par défaut)} : en production la plateforme ne fournit aucune IA, seules les clés des membres servent ; poser LLM_PROVIDER=none (docs/deploiement/04-secrets.md)" >&2; exit 2
+  fi
+  _free="$(python3 "$SCRIPTS/env-value.py" GM_AGENTS_FREE_ONLY | tr -d '[:space:]')"
+  if [ "${_free,,}" != false ]; then
+    echo "erreur : GM_AGENTS_FREE_ONLY=${_free:-(vide, true par défaut)} : en production (LLM_PROVIDER=none), gm-agents refuserait de démarrer ; poser GM_AGENTS_FREE_ONLY=false (docs/deploiement/04-secrets.md)" >&2; exit 2
   fi
 fi
 
