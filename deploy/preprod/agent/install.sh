@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Accès des agents de déploiement à la préprod (CDC Agents de déploiement, lot 1) : à lancer par Julien, en root.
-#   sudo bash deploy/preprod/agent/install.sh --preprod <dossier de la préprod> --commit <commit de rpg-platform sur main>
+#   sudo bash deploy/preprod/agent/install.sh --preprod <dossier de la préprod> --production <dossier de production> \
+#        --commit <commit de rpg-platform sur main> [--reseau-traefik proxy-rpg]
 #   sudo bash deploy/preprod/agent/install.sh --revoquer        # tout couper : compte verrouillé, sudo et clés retirés
 # Installe (idempotent) : copie des scripts au commit donné dans /usr/local/lib/rpg-preprod (root), commande restreinte
 # /usr/local/sbin/rpg-preprod-agent, compte rpg-preprod (sans mot de passe, hors docker/sudo), une règle sudo vers la
@@ -24,11 +25,13 @@ die() { echo "erreur : $*" >&2; exit 1; }
 step() { echo "== $*"; }
 [ "$(id -u)" = 0 ] || die "à lancer avec sudo"
 
-PREPROD="" COMMIT="" REVOKE=0
+PREPROD="" PRODUCTION="" COMMIT="" REVOKE=0 PROXY_NETWORK=proxy-rpg
 while [ $# -gt 0 ]; do
   case "$1" in
     --preprod) PREPROD="${2:?}"; shift 2 ;;
     --commit) COMMIT="${2:?}"; shift 2 ;;
+    --production) PRODUCTION="${2:?}"; shift 2 ;;
+    --reseau-traefik) PROXY_NETWORK="${2:?}"; shift 2 ;;
     --revoquer) REVOKE=1; shift ;;
     *) die "option inconnue : $1" ;;
   esac
@@ -43,8 +46,9 @@ if [ "$REVOKE" = 1 ]; then
   exit 0
 fi
 
-[ -n "$PREPROD" ] && [ -n "$COMMIT" ] || die "usage : sudo bash $0 --preprod <dossier> --commit <commit de rpg-platform sur main>"
-for c in git python3 docker age age-keygen ssh-keygen visudo sshd sudo; do
+[ -n "$PREPROD" ] && [ -n "$PRODUCTION" ] && [ -n "$COMMIT" ] \
+  || die "usage : sudo bash $0 --preprod <dossier> --production <dossier> --commit <commit de rpg-platform sur main>"
+for c in git python3 docker age age-keygen ssh-keygen visudo sshd sudo runuser; do
   command -v "$c" >/dev/null || die "$c introuvable"
 done
 PREPROD="$(realpath -e "$PREPROD")"
@@ -81,7 +85,8 @@ echo "groupes : $(id -nG "$USER_NAME")"
 
 step "3. Configuration, paire age et jeton GitHub de la préprod ($ETC, root seulement)"
 install -d -o root -g root -m 700 "$ETC"
-printf 'PREPROD=%s\nLIB=%s\n' "$PREPROD" "$LIB" > "$ETC/agent.conf"; chmod 600 "$ETC/agent.conf"
+printf 'PREPROD=%s\nLIB=%s\nRENDER_USER=%s\nPROXY_NETWORK=%s\n' "$PREPROD" "$LIB" "$USER_NAME" "$PROXY_NETWORK" > "$ETC/agent.conf"
+chmod 600 "$ETC/agent.conf"
 if [ ! -f "$ETC/age-identity.txt" ]; then (umask 077; age-keygen -o "$ETC/age-identity.txt" 2>/dev/null); fi
 AGE_PUB="$(age-keygen -y "$ETC/age-identity.txt")"
 if [ ! -s "$ETC/git-credentials" ]; then
@@ -98,6 +103,25 @@ for repo in rpg-platform rpg-rules rpg-media rpg-characters rpg-codex rpg-gm-age
   git -C "$dir" remote set-url origin "https://github.com/julienyvenat/$repo.git"
 done
 echo "origines : https://github.com/julienyvenat/<dépôt>.git"
+
+step "4 bis. Rendu de compose par $USER_NAME : préprod lisible, secrets de la production illisibles"
+# La commande restreinte fait rendre la configuration compose par ce compte (jamais par root) : un compose de main ne
+# peut donc pas y faire entrer un fichier de la production (include, env_file…). Il doit lire le .env de la préprod.
+for f in "$PREPROD/.env" "$PREPROD/compose.override.yaml"; do
+  [ -f "$f" ] && { chgrp "$USER_NAME" "$f"; chmod 640 "$f"; }
+done
+sudo -u "$USER_NAME" test -r "$PREPROD/.env" || die "$USER_NAME ne lit pas $PREPROD/.env (dossiers parents non traversables ?)"
+PRODUCTION="$(realpath -e "$PRODUCTION")"
+[ "$PRODUCTION" != "$PREPROD" ] || die "--production et --preprod désignent le même dossier"
+while IFS= read -r -d '' f; do
+  if sudo -u "$USER_NAME" test -r "$f"; then
+    die "$USER_NAME peut lire $f : chmod 600 (ou o-r) sur les secrets de la production avant de continuer"
+  fi
+done < <(find "$PRODUCTION" -maxdepth 1 \( -name '.env*' ! -name '.env.example' -o -name compose.override.yaml \) -print0)
+for d in "$PRODUCTION/.local" "$PRODUCTION/backups"; do
+  [ -d "$d" ] && sudo -u "$USER_NAME" test -r "$d" && die "$USER_NAME peut lister $d : chmod o-rwx avant de continuer"
+done
+echo "$PREPROD/.env lisible par $USER_NAME (640) ; secrets de $PRODUCTION illisibles par lui"
 
 step "5. Clés SSH des agents (privées dans $KEYS, à copier dans Paperclip Secrets puis à effacer)"
 install -d -o root -g root -m 700 "$KEYS"
@@ -131,6 +155,10 @@ touch "$LOG_DIR/agents.log"; chown root:"$USER_NAME" "$LOG_DIR/agents.log"; chmo
 echo "$LOG_DIR/agents.log (écriture root, lecture $USER_NAME)"
 
 step "8. Autorisation SSH du compte (vérifiée ; sshd n'est pas relancé)"
+# AllowUsers s'additionne d'un fichier à l'autre ; s'il n'y en avait aucun, en ajouter un bloquerait tous les autres comptes.
+rm -f "$SSHD_DROPIN"
+before="$(sshd -T -C user=root,host=nas,addr=127.0.0.1 2>/dev/null | sed -n 's/^allowusers //p' | tr '\n' ' ')"
+[ -n "$before" ] || die "sshd n'a aucune liste AllowUsers : en ajouter une bloquerait les autres comptes ; ajouter à la main les comptes autorisés (AllowUsers <comptes> $USER_NAME) puis relancer"
 cat > "$SSHD_DROPIN" <<EOF
 # Agents de déploiement JDR 4.0 : le compte rpg-preprod se connecte par clé seulement, sans terminal ni tunnel.
 AllowUsers $USER_NAME

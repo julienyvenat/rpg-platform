@@ -52,3 +52,14 @@ def test_revocation_matches_the_documentation():
     acces = (ROOT / 'docs/deploiement/agents/acces.md').read_text()
     assert 'sudo bash deploy/preprod/agent/install.sh --revoquer' in acces
     assert 'usermod -L' in TEXT and 'rm -f "$SUDOERS" "$HOME_DIR/.ssh/authorized_keys"' in TEXT
+
+
+def test_compose_is_rendered_by_an_account_that_cannot_read_production_secrets():
+    assert 'RENDER_USER=%s' in TEXT and '--production' in TEXT
+    assert 'chgrp "$USER_NAME" "$f"; chmod 640 "$f"' in TEXT
+    assert 'peut lire $f' in TEXT and 'peut lister $d' in TEXT
+
+
+def test_allowusers_is_never_introduced_where_there_was_none():
+    head, tail = TEXT.split('cat > "$SSHD_DROPIN"', 1)
+    assert 'before="$(sshd -T' in head and "sshd n'a aucune liste AllowUsers" in head

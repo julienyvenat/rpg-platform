@@ -34,7 +34,13 @@ DEFAULTS = {
     'AGE_IDENTITY': '/etc/rpg-preprod/age-identity.txt',
     'GITHUB_OWNER': 'julienyvenat',
     'LOCK': '/run/rpg-preprod-agent.lock',
+    'RENDER_USER': 'rpg-preprod',
+    'PROXY_NETWORK': 'proxy-rpg',
 }
+# Chemins de $PREPROD que root lit, écrit ou monte : jamais des liens symboliques (ils mèneraient hors de la préprod).
+NO_SYMLINK = ['.env', '.local', '.local/hub-identity', '.local/hub-identity/media', '.local/hub-identity/table',
+              '.local/hub-identity/codex', '.local/hub-identity/characters', '.build', 'backups', 'deploy',
+              'deploy/postgres', 'deploy/postgres/init', 'compose.yaml', 'compose.override.yaml']
 REFUSED = 64
 
 
@@ -77,6 +83,8 @@ def environment(config):
            ('protocol.allow', 'never'), ('protocol.https.allow', 'always')]
     env = {'PATH': '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', 'HOME': '/root', 'LANG': 'C.UTF-8',
            'RPG_PLATFORM_ROOT': config['PREPROD'], 'RPG_AGENT_GUARD': '1', 'GIT_TERMINAL_PROMPT': '0',
+           'RPG_AGENT_RENDER_USER': config['RENDER_USER'], 'RPG_AGENT_PROXY_NETWORK': config['PROXY_NETWORK'],
+           'PYTHONSAFEPATH': '1', 'PYTHONDONTWRITEBYTECODE': '1',
            'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null', 'GIT_CONFIG_COUNT': str(len(git))}
     for i, (key, value) in enumerate(git):
         env[f'GIT_CONFIG_KEY_{i}'] = key
@@ -138,8 +146,31 @@ def check_preprod(config):
     return root
 
 
+def check_paths(root):
+    """Aucun lien symbolique là où root lit, écrit ou monte (un commit de main ou un conteneur en aurait posé un)."""
+    links = [rel for rel in NO_SYMLINK if (root / rel).is_symlink()]
+    if links:
+        raise Refused('lien symbolique dans la préprod : ' + ', '.join(links) + ' (à examiner par Julien)')
+
+
 def repo_dir(root, repo):
     return root if repo == 'rpg-platform' else root / repo
+
+
+def fetch_main(config, env, root, repo, run):
+    path = repo_dir(root, repo)
+    git = ['git', '-C', str(path)]
+    url = run([*git, 'remote', 'get-url', 'origin'], env, capture=True).stdout.strip()
+    expected = f'https://github.com/{config["GITHUB_OWNER"]}/{repo}'
+    if url.removesuffix('.git') != expected:
+        raise Refused(f'{repo} : origine {url!r} au lieu de {expected}.git')
+    if run([*git, 'fetch', '--quiet', 'origin', '+refs/heads/main:refs/remotes/origin/main'], env).returncode:
+        raise Refused(f'{repo} : fetch de origin/main en échec')
+    return git
+
+
+def on_main(git, sha, env, run):
+    return run([*git, 'merge-base', '--is-ancestor', sha, 'refs/remotes/origin/main'], env).returncode == 0
 
 
 def resolve_targets(config, env, root, targets, run):
@@ -148,19 +179,12 @@ def resolve_targets(config, env, root, targets, run):
     resolved = []
     for target in targets:
         repo, short = target.split('=')
-        path = repo_dir(root, repo)
-        git = ['git', '-C', str(path)]
-        url = run([*git, 'remote', 'get-url', 'origin'], env, capture=True).stdout.strip()
-        expected = f'https://github.com/{config["GITHUB_OWNER"]}/{repo}'
-        if url.removesuffix('.git') != expected:
-            raise Refused(f'{repo} : origine {url!r} au lieu de {expected}.git')
-        if run([*git, 'fetch', '--quiet', 'origin', '+refs/heads/main:refs/remotes/origin/main'], env).returncode:
-            raise Refused(f'{repo} : fetch de origin/main en échec')
+        git = fetch_main(config, env, root, repo, run)
         done = run([*git, 'rev-parse', '-q', '--verify', f'{short}^{{commit}}'], env, capture=True)
         sha = done.stdout.strip()
         if done.returncode or not re.fullmatch(r'[0-9a-f]{40}', sha):
             raise Refused(f'{repo} : commit {short} introuvable')
-        if run([*git, 'merge-base', '--is-ancestor', sha, 'refs/remotes/origin/main'], env).returncode:
+        if not on_main(git, sha, env, run):
             raise Refused(f'{repo} : commit {sha[:12]} absent de origin/main : seul un commit de main se déploie')
         resolved.append(f'{repo}={sha}')
     return resolved
@@ -184,8 +208,15 @@ def actions(config, sub, args, root, env, run):
         return [[*platform, 'preprod', 'roles']]
     if sub == 'remettre':
         backup = root / 'backups' / args[0]
-        if not (backup / 'MANIFEST').is_file():
+        if backup.is_symlink() or not (backup / 'MANIFEST').is_file() or (backup / 'MANIFEST').is_symlink():
             raise Refused(f'sauvegarde introuvable : {args[0]} (dans {root / "backups"})')
+        # Le retour arrière remet le code aux versions du MANIFEST : chacune doit être un commit de origin/main.
+        for line in (backup / 'MANIFEST').read_text().splitlines():
+            m = re.fullmatch(r'version_(rpg-[a-z-]+)=([0-9a-f]{40})', line.strip())
+            if line.startswith('version_') and (not m or m[1] not in REPOS):
+                raise Refused(f'MANIFEST : ligne invalide {line[:80]!r}')
+            if m and not on_main(fetch_main(config, env, root, m[1], run), m[2], env, run):
+                raise Refused(f'MANIFEST : {m[1]} {m[2][:12]} absent de origin/main')
         return [[*platform, 'rollback', str(backup), '--identity', config['AGE_IDENTITY'], '--yes']]
     if sub == 'recette-claude':
         return [[*platform, 'recette-claude', *args]]
@@ -223,6 +254,7 @@ def main(argv=None, environ=None, config=None, run=run_command, stderr=sys.stder
             raise Refused('usage : rpg-preprod-agent <preprod|recette> (commande dans SSH_ORIGINAL_COMMAND)')
         sub, args = parse(role, command)
         root = check_preprod(config)
+        check_paths(root)
         env = environment(config)
         if sub != 'etat':  # une seule action à la fois sur la préprod (deux passages la casseraient)
             lock = open(config['LOCK'], 'a')
@@ -235,6 +267,12 @@ def main(argv=None, environ=None, config=None, run=run_command, stderr=sys.stder
             code = run(action, env, cwd=str(root)).returncode
             if code:
                 break
+        try:  # après l'action aussi : un lien posé par le code déployé est signalé tout de suite
+            check_paths(root)
+        except Refused as exc:
+            print(f'alerte : {exc}', file=stderr)
+            log(config, role, command, code or 70, f'alerte : {exc}')
+            return code or 70
     except Refused as exc:
         print(f'refus : {exc}', file=stderr)
         log(config, role, command, REFUSED, str(exc))

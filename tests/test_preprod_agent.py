@@ -211,3 +211,42 @@ def test_git_run_by_root_never_runs_a_hook_of_the_preprod(config, hub, tmp_path)
     assert not witness.exists()
     subprocess.run(['git', '-C', str(repo), 'checkout', '-q', 'feature'], check=True)
     assert witness.exists()  # témoin : sans l'environnement durci, le crochet se lance
+
+
+# --- Revue de sécurité du lot 1
+
+def test_refused_when_root_would_follow_a_symlink_of_the_preprod(config, tmp_path):
+    (Path(config['PREPROD']) / '.local').symlink_to(tmp_path)
+    code, err, run = call(config, 'preprod', 'sante')
+    assert code == agent.REFUSED and 'lien symbolique' in err and '.local' in err and run.calls == []
+
+
+def test_a_symlink_left_by_the_action_is_reported(config, tmp_path):
+    class Planting(Runner):
+        def __call__(self, argv, env, capture=False, cwd=None):
+            (Path(config['PREPROD']) / 'backups').symlink_to(tmp_path)
+            return super().__call__(argv, env, capture, cwd)
+    code, err, _ = call(config, 'preprod', 'sauvegarder', Planting())
+    assert code == 70 and 'alerte : lien symbolique' in err
+    assert 'alerte' in Path(config['LOG']).read_text()
+
+
+def test_environment_renders_compose_as_the_unprivileged_account(config):
+    env = agent.environment(config)
+    assert env['RPG_AGENT_RENDER_USER'] == 'rpg-preprod' and env['RPG_AGENT_PROXY_NETWORK'] == 'proxy-rpg'
+
+
+def test_remettre_refuses_a_manifest_pointing_outside_main(config, hub):
+    _, main, branch = hub
+    backup = Path(config['PREPROD']) / 'backups/rpgplat-preprod-20261201T101500'
+    backup.mkdir(parents=True)
+    (backup / 'MANIFEST').write_text(f'projet=rpgplat-preprod\nversion_rpg-hub={branch}\n')
+    code, err, run = call(config, 'preprod', 'remettre rpgplat-preprod-20261201T101500', GitRunner())
+    assert code == agent.REFUSED and 'absent de origin/main' in err
+    assert not [argv for argv, _, _ in run.calls if argv[0] != 'git']
+    (backup / 'MANIFEST').write_text(f'projet=rpgplat-preprod\nversion_rpg-hub={main}\n')
+    code, err, run = call(config, 'preprod', 'remettre rpgplat-preprod-20261201T101500', GitRunner())
+    assert (code, err) == (0, '') and run.calls[-1][0][3] == 'rollback'
+    (backup / 'MANIFEST').write_text('version_rpg-hub=../../etc\n')
+    code, err, _ = call(config, 'preprod', 'remettre rpgplat-preprod-20261201T101500', GitRunner())
+    assert code == agent.REFUSED and 'ligne invalide' in err
