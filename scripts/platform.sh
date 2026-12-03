@@ -21,6 +21,8 @@
 #     Inversement, un .env de préprod (tag `preprod` ou domaine `preprod.*`) est refusé avec tout autre projet (code 2).
 #   - hors préprod, `up` / `run` sans `--local` refusent de partir (code 2) si ANTHROPIC_API_KEY (clé Claude API de test)
 #     est dans le shell ou le fichier d'environnement (CA-16).
+#   - hors préprod, `up` / `run` sans `--local` refusent aussi de partir (code 2) avec le faux fournisseur réactif de
+#     gm-agents (LLM_PROVIDER=fake) ou GM_AGENTS_ENV autre que production (CDC Fournisseurs d'IA, FIP-3, lot 6).
 # Rien ne publie, ne pousse ni ne touche aux conteneurs hors du projet nommé.
 set -euo pipefail
 
@@ -80,6 +82,16 @@ fi
 if [ "$LOCAL" != 1 ] && [[ "${PROJECT,,}" != rpgplat-preprod* ]] && { [ "$CMD" = up ] || [ "$CMD" = run ]; }; then
   if [ -n "$(python3 "$SCRIPTS/env-value.py" ANTHROPIC_API_KEY | tr -d '[:space:]')" ]; then
     echo "erreur : ANTHROPIC_API_KEY présente (shell ou fichier d'environnement) : la clé Claude API de test est réservée à la préprod, la production refuse de démarrer ; la retirer (docs/deploiement/04-secrets.md)" >&2; exit 2
+  fi
+  # Faux fournisseur réactif (CDC Fournisseurs d'IA, FIP-3) : il répondrait à la place du MJ IA, sans coût ni avertissement.
+  # gm-agents le refuse avec GM_AGENTS_ENV=production ; GM_AGENTS_ENV=dev lèverait ce refus (et admettrait un JWKS local).
+  _provider="$(python3 "$SCRIPTS/env-value.py" LLM_PROVIDER | tr -d '[:space:]')"
+  _gm_env="$(python3 "$SCRIPTS/env-value.py" GM_AGENTS_ENV | tr -d '[:space:]')"
+  if [ "${_provider,,}" = fake ]; then
+    echo "erreur : LLM_PROVIDER=fake (shell ou fichier d'environnement) : le faux fournisseur réactif est réservé aux tests, la production refuse de démarrer ; le retirer (docs/deploiement/04-secrets.md)" >&2; exit 2
+  fi
+  if [ -n "$_gm_env" ] && [ "${_gm_env,,}" != production ]; then
+    echo "erreur : GM_AGENTS_ENV=$_gm_env (shell ou fichier d'environnement) : gm-agents admettrait le faux fournisseur réactif, la production refuse de démarrer ; le retirer (docs/deploiement/04-secrets.md)" >&2; exit 2
   fi
 fi
 

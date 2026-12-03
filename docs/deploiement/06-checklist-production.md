@@ -59,7 +59,20 @@ CI lue par l'API GitHub, migrations jugées sur l'étape `deployer`, test de res
    ([9. Sauvegardes](09-sauvegardes-restauration.md#test-de-restauration-régulier)) ; la version proposée a été déployée
    en préprod par `deploy` ; le rapport donne la commande de mise en production et celle du retour arrière
    ([8. Retour arrière](08-retour-arriere.md)), dont le dossier de sauvegarde sera affiché par `deploy`.
-8. **Rapport** : remplir [le modèle](modele-rapport-production.md) et le remettre à Julien (document de la tâche
+8. **Fournisseurs d'IA en production** (CDC Fournisseurs d'IA, lot 6), par Julien dans le dossier de production, sans
+   rien démarrer ni afficher de valeur :
+   ```bash
+   sudo sh -c "stat -c '%u %a %n' .local/provider-key/*/master.key"
+   export COMPOSE_ENV_FILES=.env.production
+   [ -z "$(python3 scripts/env-value.py ANTHROPIC_API_KEY)" ] && echo "ANTHROPIC_API_KEY absente"
+   echo "LLM_PROVIDER=$(python3 scripts/env-value.py LLM_PROVIDER) GM_AGENTS_ENV=$(python3 scripts/env-value.py GM_AGENTS_ENV)"
+   ```
+   Attendu : deux lignes `<HUB_UID> 600 …/hub/master.key` et `<MEDIA_UID> 600 …/media/master.key`, **différentes de la
+   clé de la préprod**, avec une copie hors site ([4. Secrets](04-secrets.md#fournisseurs-dia-des-membres-clé-maître)) ;
+   puis `ANTHROPIC_API_KEY absente` et une ligne sans `fake`, avec `GM_AGENTS_ENV` vide ou `production`. Sinon `scripts/platform.sh up`
+   refusera de démarrer (code 2, [contrôles au démarrage](04-secrets.md#contrôles-au-démarrage-de-la-production)) :
+   retirer `ANTHROPIC_API_KEY`, `LLM_PROVIDER=fake` ou `GM_AGENTS_ENV=dev` avant la mise en production.
+9. **Rapport** : remplir [le modèle](modele-rapport-production.md) et le remettre à Julien (document de la tâche
    Paperclip). Aucun mot de passe, clé, jeton ni lien d'invitation dans le rapport : seulement des noms et des résultats.
 
 Julien lit le rapport, puis déclenche lui-même la [migration en production](07-migration-production.md).

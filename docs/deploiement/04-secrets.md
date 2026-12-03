@@ -133,6 +133,30 @@ membres à ressaisir leurs clés).
 
 Migration de la clé OpenRouter déjà enregistrée dans media : [7. Mise en production](07-migration-production.md#clés-openrouter-de-media-vers-le-hub).
 
+La clé maître est un **secret de production** au même titre que l'identité age : elle n'est ni dans une base, ni dans
+un `.env`, ni dans une sauvegarde de `scripts/platform.sh backup` (qui ne copie que les volumes). Emplacement par
+environnement : tableau [Où sont les secrets](#où-sont-les-secrets-selon-lenvironnement). En préprod, une fois les accès
+des agents installés, les deux dossiers sont copiés par root sous `/var/lib/rpg-preprod/binds/provider-key/` et le
+`.env` pointe vers eux (`HUB_PROVIDER_KEY_DIRECTORY`, `MEDIA_PROVIDER_KEY_DIRECTORY`, [5. Mise en préprod](05-mise-en-preprod.md)).
+`scripts/check-deploiement-doc.py` refuse toute valeur au format d'une clé Fernet dans `docs/`.
+
+### Contrôles au démarrage de la production
+
+En production, la plateforme ne fournit aucun fournisseur d'IA (CDC Fournisseurs d'IA, FIP-3). `scripts/platform.sh up`
+/ `run` hors projet `rpgplat-preprod*` et sans `--local` refusent de démarrer (code 2, rien n'est lancé, valeur jamais
+affichée) si le shell ou le fichier d'environnement (`.env`, ou `COMPOSE_ENV_FILES=.env.production`) contient :
+
+| Variable | Refusée quand | Pourquoi |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | non vide | clé Claude API de test, réservée à la préprod ([ci-dessus](#gm-agents-mj-ia), CA-16) |
+| `LLM_PROVIDER` | `fake` (toute casse) | faux fournisseur réactif de gm-agents : il répondrait à la place du MJ IA, réservé aux tests |
+| `GM_AGENTS_ENV` | non vide et autre que `production` | `GM_AGENTS_ENV=dev` lèverait le refus du faux fournisseur par gm-agents (`fake_in_production`) |
+
+gm-agents garde ses propres refus (`claude_test_key_in_production` ; `fake_in_production` pour `LLM_PROVIDER=fake` avec
+`GM_AGENTS_ENV=production` ; code 2) pour ce qui
+l'atteindrait autrement (`run -e`, `compose.override.yaml`). Vérifier sans toucher à la production :
+`python3 -m pytest -q tests/test_preprod.py -k "claude or fake"` dans rpg-platform.
+
 ## codex
 
 | Secret | Emplacement | Fournisseur |
@@ -151,6 +175,7 @@ Clés de fournisseurs d'images et de voix : `OPENROUTER_API_KEY`, `OPENAI_API_KE
 | Mots de passe Postgres | `.env` généré, jetable | `.env` de la préprod, générés, distincts de la production | `.env.production` |
 | Secrets de clients machine | `.local/hub-identity/` du dossier de test | `.local/hub-identity/` du dossier de préprod (clients créés dans le hub de préprod) | `.local/hub-identity/` et `secrets-prod/` |
 | Clés d'IA | valeurs factices (`env-init --local`) | clés de test, plafonds bas ; clé Claude API de test **hors** `.env`, fournie à chaque recette par l'agent de recette ([agents](agents/acces.md#clé-claude-api)) | clés de production |
+| Clé maître des fournisseurs d'IA (`master.key`) | `.local/provider-key/{hub,media}/` du dossier de test, jetable | `/var/lib/rpg-preprod/binds/provider-key/{hub,media}/` (copie de root), propre à la préprod | `.local/provider-key/{hub,media}/` du dossier de production, plus la copie hors site de Julien |
 | Identité age privée | jetable | poste de Julien, plus la paire propre à la préprod, lisible par `root` seulement ([agents](agents/acces.md#compte-de-préprod-sur-le-nas)) | poste de Julien |
 
 ## Rotation

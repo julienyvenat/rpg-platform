@@ -92,6 +92,8 @@ def test_secret_values_in_docs_are_detected(tmp_path):
         'json.md': '{"OPENROUTER_API_KEY": "' + 'v' * 24 + '"}\n',
         'openai.md': 'sk-proj-' + 'Ab_9-' * 10,
         'url.md': 'HUB_DATABASE_URL: postgresql+psycopg://hub:' + '7c1e' * 6 + '@rpg-postgres:5432/hub\n',
+        # Clé maître des fournisseurs d'IA (Fernet : 32 octets en base64 URL, 44 caractères) collée dans une page.
+        'fernet.md': 'master.key : ' + 'Qx7_-' * 8 + 'abc=\n',
     }
     for name, text in samples.items():
         (docs / name).write_text(text)
@@ -111,7 +113,9 @@ def test_secret_names_and_placeholders_are_not_leaks(tmp_path):
         'MEDIA_HUB_SECRET_FILE=/run/hub-identity/hub.secret\n'
         'TABLE_HUB_SECRET_DIRECTORY=./.local/hub-identity/table\n'
         'SECRET: voir la page des secrets\n'
-        'HUB_DATABASE_URL: postgresql+psycopg://hub:${HUB_DB_PASSWORD}@rpg-postgres:5432/hub\n')
+        'HUB_DATABASE_URL: postgresql+psycopg://hub:${HUB_DB_PASSWORD}@rpg-postgres:5432/hub\n'
+        'HUB_PROVIDER_KEY_FILE=/run/provider-key/master.key\n'
+        'sha256 ' + 'a1b2' * 16 + '\n')
     assert check_doc.secret_leaks(docs) == []
 
 
@@ -165,3 +169,17 @@ def test_rollback_backup_and_local_runs_are_not_blocked_by_the_documentation_che
     result, docker_called = run_platform(root, '--local', '-p', 'rpgplat-test', 'run', '--rm', 'rpg-hub-init')
     assert 'documentation de déploiement en retard' not in result.stderr
     assert docker_called
+
+
+def test_master_key_and_startup_controls_are_documented():
+    """CDC Fournisseurs d'IA, lot 6 (critère 6 du §14) : clé maître et contrôles au démarrage de la production."""
+    docs = ROOT / 'docs/deploiement'
+    secrets = (docs / '04-secrets.md').read_text()
+    for part in ('HUB_PROVIDER_KEY_FILE', 'MEDIA_CREDENTIAL_KEY_FILE', 'master.key', 'LLM_PROVIDER=fake', 'GM_AGENTS_ENV',
+                 'ANTHROPIC_API_KEY', 'Clé maître des fournisseurs'):
+        assert part in secrets, part
+    preprod = (docs / '05-mise-en-preprod.md').read_text()
+    assert 'master.key' in preprod and 'provider-key' in preprod
+    checklist = (docs / '06-checklist-production.md').read_text()
+    for part in ('master.key', 'LLM_PROVIDER', 'ANTHROPIC_API_KEY'):
+        assert part in checklist, part

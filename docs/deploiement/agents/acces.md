@@ -127,9 +127,10 @@ git fetch && sudo bash deploy/preprod/agent/install.sh --preprod <dossier de la 
   --production <dossier de production> --commit <commit de main>
 ```
 
-L'installation copie `deploy/postgres/init` du commit installé et les dossiers `.local/hub-identity/*` de la préprod
-(propriétaires conservés) dans `/var/lib/rpg-preprod/binds/`, et règle `POSTGRES_INIT_DIRECTORY`,
-`MEDIA_HUB_TOKEN_DIRECTORY` et `*_HUB_SECRET_DIRECTORY` du `.env` de la préprod vers eux ; les conteneurs les montent à leur
+L'installation copie `deploy/postgres/init` du commit installé et les dossiers `.local/hub-identity/*` et
+`.local/provider-key/*` (clé maître des fournisseurs d'IA) de la préprod (propriétaires conservés) dans
+`/var/lib/rpg-preprod/binds/`, et règle `POSTGRES_INIT_DIRECTORY`, `MEDIA_HUB_TOKEN_DIRECTORY`, `*_HUB_SECRET_DIRECTORY`
+et `*_PROVIDER_KEY_DIRECTORY` du `.env` de la préprod vers eux ; les conteneurs les montent à leur
 prochaine recréation (le prochain `deployer`). Attendu : neuf étapes `== …`, l'essai local (`docker ps` refusé, `etat` accepté, deux lignes du journal), puis la liste
 des actions restantes : relancer `sshd` (`sudo systemctl reload ssh`), copier les deux clés privées de
 `/root/rpg-preprod-cles/` dans Paperclip Secrets puis les effacer (`shred -u`), ajouter la clé publique age de la préprod

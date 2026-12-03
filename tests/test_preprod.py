@@ -523,6 +523,44 @@ def test_preprod_may_hold_the_claude_test_key(tmp_path):
     assert docker_called
 
 
+# ------------------------------------------------------------------------- faux fournisseur (CDC Fournisseurs d'IA, lot 6)
+# En production, aucun fournisseur d'IA n'est fourni par la plateforme (FIP-3) : le faux fournisseur réactif répondrait à la
+# place du MJ IA sans que personne ne le voie. gm-agents le refuse avec GM_AGENTS_ENV=production, qu'un .env peut changer.
+@pytest.mark.parametrize('variable, value', [('LLM_PROVIDER', 'fake'), ('LLM_PROVIDER', 'FAKE'), ('GM_AGENTS_ENV', 'dev')])
+@pytest.mark.parametrize('dans_env', [True, False])
+def test_production_refuses_to_start_with_the_fake_provider(tmp_path, variable, value, dans_env):
+    root = copy_platform(tmp_path, PROD_ENV + (f'{variable}={value}\n' if dans_env else ''))
+    shell = {} if dans_env else {variable: value}
+    for command in (['up', '-d'], ['run', '--rm', '--no-deps', 'rpg-gm-agents']):
+        result, docker_called = run_platform(root, *command, extra_env=shell)
+        assert result.returncode == 2, (command, result.stderr)
+        assert variable in result.stderr and 'faux fournisseur' in result.stderr and 'production' in result.stderr
+        assert not docker_called
+
+
+def test_fake_provider_check_reads_the_production_env_file(tmp_path):
+    root = copy_platform(tmp_path, PROD_ENV)
+    (root / '.env.production').write_text(PROD_ENV + 'LLM_PROVIDER=fake\n')
+    result, docker_called = run_platform(root, 'up', '-d', extra_env={'COMPOSE_ENV_FILES': '.env.production'})
+    assert result.returncode == 2 and 'LLM_PROVIDER' in result.stderr and not docker_called
+
+
+@pytest.mark.parametrize('env', [PROD_ENV + 'LLM_PROVIDER=openrouter\nGM_AGENTS_ENV=production\n',
+                                 PROD_ENV + 'LLM_PROVIDER=\nGM_AGENTS_ENV=\n'])
+def test_production_with_a_real_provider_reaches_docker(tmp_path, env):
+    root = copy_platform(tmp_path, env)
+    result, docker_called = run_platform(root, 'run', '--rm', '--no-deps', 'rpg-hub-init')
+    assert result.returncode == 0, result.stderr
+    assert docker_called
+
+
+def test_compose_keeps_gm_agents_in_production_with_a_real_provider_by_default():
+    compose = (ROOT / 'compose.yaml').read_text()
+    service = compose.split('\n  rpg-gm-agents:\n', 1)[1].split('\n  # ---', 1)[0]
+    assert 'GM_AGENTS_ENV: ${GM_AGENTS_ENV:-production}' in service
+    assert 'LLM_PROVIDER: ${LLM_PROVIDER:-openrouter}' in service
+
+
 def test_compose_marks_gm_agents_preprod_for_the_claude_test_key():
     """gm-agents n'admet la clé en production qu'avec GM_AGENTS_DEPLOYMENT=preprod, dérivé du tag réservé à la préprod."""
     compose = (ROOT / 'compose.yaml').read_text()

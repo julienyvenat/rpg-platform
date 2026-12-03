@@ -47,6 +47,7 @@ joueurs ou l'exploitation. Nouveaux services, secrets (noms seulement) et variab
 | 5 | Sécurité par rôle (`preprod roles`) | PASS / FAIL | `14 PASS` ou les lignes `FAIL` |
 | 6 | Recette Claude API | PASS / FAIL / non demandée | nom de la recette |
 | 7 | Retour arrière prêt | PASS / FAIL | date du dernier test de restauration en préprod |
+| 8 | Fournisseurs d'IA en production | PASS / FAIL | propriétaires et modes des deux `master.key`, aucune variable interdite |
 
 ### 5. Coût de la recette Claude API
 

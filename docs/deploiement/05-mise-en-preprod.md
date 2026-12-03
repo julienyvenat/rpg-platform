@@ -123,11 +123,21 @@ s'arrêter et le signaler, ne pas contourner.
    Attendu : `10001 700` pour les dossiers table, codex et characters et `10001 600` pour leur `hub.secret` (les services
    vérifient propriétaire et mode du dossier monté et du fichier) ; votre UID avec `700` pour le dossier media et `600`
    pour son `hub.secret` (`MEDIA_UID`) et pour `.env`.
+   **Clé maître des fournisseurs d'IA** de la préprod, distincte de celle de la production
+   ([4. Secrets](04-secrets.md#fournisseurs-dia-des-membres-clé-maître)) : `prepare` (lancé par `up`) a créé les dossiers
+   vides `.local/provider-key/hub` et `.local/provider-key/media` (ou, accès des agents installés, ceux de
+   `/var/lib/rpg-preprod/binds/provider-key/`, avec `sudo`) ; y placer `master.key` par les quatre commandes de
+   « Création » de la page des secrets, avec `HUB_UID` et `MEDIA_UID` du `.env`, sans jamais afficher la clé :
+   ```bash
+   sudo sh -c "stat -c '%u %a %n' .local/provider-key/* .local/provider-key/*/master.key"
+   ```
+   Attendu : `HUB_UID` (dossier hub) et `MEDIA_UID` (dossier media), `700` pour les dossiers et `600` pour les deux
+   `master.key`. Sans elle, la préprod démarre mais « Mes fournisseurs d'IA » refuse d'enregistrer une clé.
 10. **Recréer les services** qui lisent ces secrets :
     ```bash
-    scripts/platform.sh -p rpgplat-preprod up --no-deps rpg-media rpg-characters rpg-codex rpg-table rpg-gm-agents
+    scripts/platform.sh -p rpgplat-preprod up --no-deps rpg-hub rpg-media rpg-characters rpg-codex rpg-table rpg-gm-agents
     ```
-    Attendu : les cinq conteneurs `Healthy`, code 0.
+    Attendu : les six conteneurs `Healthy`, code 0.
 11. **Santé** : `scripts/platform.sh -p rpgplat-preprod smoke`. Attendu : que des `PASS`, code 0.
 12. **Données et comptes de test** (DOC-15, DOC-16) :
     ```bash

@@ -82,6 +82,21 @@ def test_the_preprod_configuration_is_allowed(preprod):
     assert errors(base(root), root) == []
 
 
+def test_the_provider_master_key_folders_may_be_mounted(preprod):
+    """Clé maître des fournisseurs d'IA (CDC Fournisseurs d'IA, lot 6) : copie de root sous binds, comme hub-identity."""
+    root, _ = preprod
+    config = base(root)
+    for svc in ('hub', 'media'):
+        (root.parent / 'binds/provider-key' / svc).mkdir(parents=True)
+        config['services']['rpg-hub']['volumes'].append(
+            {'type': 'bind', 'source': str(root.parent / 'binds/provider-key' / svc), 'target': f'/run/{svc}',
+             'read_only': True})
+    assert errors(config, root) == []
+    config['services']['rpg-hub']['volumes'].append(
+        {'type': 'bind', 'source': str(root / '.local/provider-key/hub'), 'target': '/run/p', 'read_only': True})
+    assert errors(config, root) != []
+
+
 def mutate(root, outside):
     """(nom du cas, fonction qui rend la configuration fautive) : tous les cas du test A17 et les voisins."""
     link = root / 'deploy/lien'
@@ -238,6 +253,8 @@ def test_the_real_compose_file_passes_the_guard(tmp_path):
     shutil.copytree(ROOT / 'deploy/postgres/init', binds / 'postgres-init')
     for svc in ('table', 'codex', 'characters', 'media'):
         (binds / 'hub-identity' / svc).mkdir(parents=True)
+    for svc in ('hub', 'media'):
+        (binds / 'provider-key' / svc).mkdir(parents=True)
     for repo in ('rpg-hub', 'rpg-rules', 'rpg-media', 'rpg-characters', 'rpg-codex', 'rpg-gm-agents', 'rpg-table'):
         (root / '.build' / repo).mkdir(parents=True)
         (root / '.build' / repo / 'Dockerfile').write_text('FROM scratch\n')
@@ -246,6 +263,7 @@ def test_the_real_compose_file_passes_the_guard(tmp_path):
     env += ''.join(f'{k}={binds}/hub-identity/{v}\n' for k, v in (
         ('MEDIA_HUB_TOKEN_DIRECTORY', 'media'), ('TABLE_HUB_SECRET_DIRECTORY', 'table'),
         ('CODEX_HUB_SECRET_DIRECTORY', 'codex'), ('CHARACTERS_HUB_SECRET_DIRECTORY', 'characters')))
+    env += f'HUB_PROVIDER_KEY_DIRECTORY={binds}/provider-key/hub\nMEDIA_PROVIDER_KEY_DIRECTORY={binds}/provider-key/media\n'
     (root / '.env').write_text(env)
     assert guard.check_sources([root / 'compose.yaml']) == []
     done = subprocess.run(['docker', 'compose', '-p', PROJECT, '-f', 'compose.yaml', 'config', '--format', 'json'],
