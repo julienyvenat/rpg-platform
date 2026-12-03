@@ -29,6 +29,7 @@ class FakeStack:
 
     def __init__(self):
         self.passwords, self.universes, self.entities, self.campaigns, self.calls = {}, {}, set(), {}, []
+        self.versions = {}  # version de campagne -> univers de base : le hub lie chaque partie avec version_from='base'
         self.leak = False  # vrai : le codex laisse un joueur lire une fiche « MJ seul »
 
     def create(self, name, password, admin):
@@ -73,7 +74,9 @@ class FakeStack:
             return 200, {'id': universe}, None
         if service == 'hub' and method == 'POST' and path == '/api/v1/games':
             ident = f'{len(self.campaigns)}'
-            assert self.universes[body['universe_ref'].removeprefix('codex:')] == who
+            base = body['universe_ref'].removeprefix('codex:')
+            assert self.universes[base] == who
+            self.versions[f'{base}-v-{ident}'] = base
             self.campaigns[ident] = {'owner': who, 'members': {who}, 'token': 'join-token-' + ident * 16,
                                      'names': {'fr': body['scenario']['name'], 'en': None}, 'version': 1,
                                      'gm_type': body['gm_type']}
@@ -110,7 +113,9 @@ def query_for(stack):
     def query(role, sql):
         if role == 'hub':
             return sorted(stack.passwords)
-        return sorted(stack.universes)
+        if 'codex_universe_version' in sql:  # chaque ligne de codex_universe ramenée à son univers de base
+            return sorted({*stack.universes, *stack.versions.values()})
+        return sorted({*stack.universes, *stack.versions})  # la table brute : bases et versions de campagne
     return query
 
 
@@ -253,7 +258,8 @@ def test_verify_fails_when_a_real_account_or_universe_is_present(tmp_path):
     assert [line for line in lines if line.startswith('FAIL')] == [
         'FAIL  comptes du hub = preprod-admin, preprod-mj, preprod-hote, preprod-joueur1, preprod-joueur2, '
         'preprod-joueur3 (aucun vrai compte)',
-        'FAIL  univers du codex = universe/cote-des-brumes, universe/cote-des-brumes-ia (aucun vrai univers)']
+        'FAIL  univers du codex = universe/cote-des-brumes, universe/cote-des-brumes-ia (aucun vrai univers) ; '
+        'trouvés : universe/cote-des-brumes, universe/cote-des-brumes-ia, universe/mon-vrai-monde']
 
 
 def test_verify_fails_before_seeding(tmp_path):
