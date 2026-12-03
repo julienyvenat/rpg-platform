@@ -286,8 +286,11 @@ def verify(root, platform, query, out=print):
     report.check(f'comptes du hub = {", ".join(ACCOUNTS)} (aucun vrai compte)',
                  query('hub', 'SELECT username FROM "user"') == sorted(ACCOUNTS))
     expected = sorted('universe/' + slug for slug, _ in GAMES.values())
-    report.check(f'univers du codex = {", ".join(expected)} (aucun vrai univers)',
-                 query('codex', 'SELECT id FROM codex_universe') == expected)
+    # Chaque partie a sa version de l'univers (ligne `<base>-v-<hex>` de codex_universe) : ramenée à sa base.
+    found = query('codex', 'SELECT DISTINCT COALESCE(v.base_id, u.id) FROM codex_universe u '
+                           'LEFT JOIN codex_universe_version v ON v.universe_id = u.id')
+    report.check(f'univers du codex = {", ".join(expected)} (aucun vrai univers)'
+                 + ('' if found == expected else f' ; trouvés : {", ".join(found) or "aucun"}'), found == expected)
     members = {}
     for name in ACCOUNTS:
         try:
