@@ -275,6 +275,7 @@ def run_command(argv, env, capture=False, cwd=None):
 
 
 def log(config, role, command, code, note=''):
+    """Une ligne par événement ; code='début' au lancement d'une action, pour qu'une action tuée ou bloquée laisse une trace."""
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
     who = os.environ.get('SUDO_USER') or os.environ.get('USER') or '?'
     client = (os.environ.get('SSH_CLIENT') or '').split(' ')[0]
@@ -310,7 +311,9 @@ def main(argv=None, environ=None, config=None, run=run_command, stderr=sys.stder
             except BlockingIOError:
                 raise Refused('préprod occupée par une autre commande : réessayer quand elle est finie')
         code = 0
-        for action in actions(config, sub, args, root, env, run):
+        todo = actions(config, sub, args, root, env, run)
+        log(config, role, command, 'début')
+        for action in todo:
             code = run(action, env, cwd=str(root)).returncode
             if code:
                 break

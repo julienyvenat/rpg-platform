@@ -326,3 +326,16 @@ def test_readable_by_follows_owner_group_and_others(tmp_path):
     f.chmod(0o004)
     assert not agent.readable_by(f, me) and (os.geteuid() == 0 or agent.readable_by(f, 'nobody'))
     assert not agent.readable_by(f, 'compte-inexistant')
+
+
+def test_an_action_logs_its_start_so_a_killed_one_leaves_a_trace(config):
+    """Passage YVE-270 : un `sante` bloqué puis tué n'avait laissé aucune ligne dans le journal."""
+    code, err, run = call(config, 'preprod', 'sante')
+    lines = Path(config['LOG']).read_text().splitlines()
+    assert code == 0 and len(lines) == 2
+    assert "code=début commande='sante'" in lines[0] and "code=0 commande='sante'" in lines[1]
+
+
+def test_a_refused_command_logs_no_start(config):
+    call(config, 'preprod', 'docker ps')
+    assert 'code=début' not in Path(config['LOG']).read_text()
