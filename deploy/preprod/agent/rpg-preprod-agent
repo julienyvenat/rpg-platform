@@ -36,11 +36,12 @@ DEFAULTS = {
     'LOCK': '/run/rpg-preprod-agent.lock',
     'RENDER_USER': 'rpg-preprod',
     'PROXY_NETWORK': 'proxy-rpg',
+    'BINDS_ROOT': '/var/lib/rpg-preprod/binds',
 }
 # Chemins de $PREPROD que root lit, écrit ou monte : jamais des liens symboliques (ils mèneraient hors de la préprod).
 NO_SYMLINK = ['.env', '.local', '.local/hub-identity', '.local/hub-identity/media', '.local/hub-identity/table',
               '.local/hub-identity/codex', '.local/hub-identity/characters', '.build', 'backups', 'deploy',
-              'deploy/postgres', 'deploy/postgres/init', 'compose.yaml', 'compose.override.yaml']
+              'deploy/postgres', 'deploy/postgres/init', 'compose.yaml', 'compose.override.yaml'] + REPOS[1:]
 REFUSED = 64
 
 
@@ -84,6 +85,7 @@ def environment(config):
     env = {'PATH': '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', 'HOME': '/root', 'LANG': 'C.UTF-8',
            'RPG_PLATFORM_ROOT': config['PREPROD'], 'RPG_AGENT_GUARD': '1', 'GIT_TERMINAL_PROMPT': '0',
            'RPG_AGENT_RENDER_USER': config['RENDER_USER'], 'RPG_AGENT_PROXY_NETWORK': config['PROXY_NETWORK'],
+           'RPG_AGENT_BINDS_ROOT': config['BINDS_ROOT'],
            'PYTHONSAFEPATH': '1', 'PYTHONDONTWRITEBYTECODE': '1',
            'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null', 'GIT_CONFIG_COUNT': str(len(git))}
     for i, (key, value) in enumerate(git):
@@ -151,6 +153,9 @@ def check_paths(root):
     links = [rel for rel in NO_SYMLINK if (root / rel).is_symlink()]
     if links:
         raise Refused('lien symbolique dans la préprod : ' + ', '.join(links) + ' (à examiner par Julien)')
+    missing = [repo for repo in REPOS if not (repo_dir(root, repo) / '.git').is_dir()]
+    if missing:  # un dépôt absent pourrait être remplacé par un lien versionné dans rpg-platform
+        raise Refused('dépôt absent de la préprod : ' + ', '.join(missing))
 
 
 def repo_dir(root, repo):

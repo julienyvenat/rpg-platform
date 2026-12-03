@@ -3,6 +3,7 @@ docs/deploiement/agents/test-de-bon-fonctionnement.md, journal du NAS, Git durci
 import importlib.machinery
 import importlib.util
 import io
+import shutil
 from pathlib import Path
 import subprocess
 from types import SimpleNamespace
@@ -21,6 +22,9 @@ def config(tmp_path):
     preprod = tmp_path / 'preprod'
     preprod.mkdir()
     (preprod / '.env').write_text('RPG_IMAGE_TAG=preprod\nPLATFORM_DOMAIN=preprod.jdr.yvenat.eu\n')
+    (preprod / '.git').mkdir()
+    for repo in agent.REPOS[1:]:
+        (preprod / repo / '.git').mkdir(parents=True)
     return {**agent.DEFAULTS, 'PREPROD': str(preprod), 'LIB': str(tmp_path / 'lib'), 'LOG': str(tmp_path / 'log/agents.log'),
             'LOCK': str(tmp_path / 'agent.lock')}
 
@@ -149,6 +153,7 @@ def git(path, *args):
 @pytest.fixture
 def hub(config):
     repo = Path(config['PREPROD']) / 'rpg-hub'
+    shutil.rmtree(repo)
     repo.mkdir()
     git(repo, 'init', '-q', '-b', 'main')
     git(repo, 'config', 'user.email', 't@example.com')
@@ -250,3 +255,17 @@ def test_remettre_refuses_a_manifest_pointing_outside_main(config, hub):
     (backup / 'MANIFEST').write_text('version_rpg-hub=../../etc\n')
     code, err, _ = call(config, 'preprod', 'remettre rpgplat-preprod-20261201T101500', GitRunner())
     assert code == agent.REFUSED and 'ligne invalide' in err
+
+
+def test_refused_when_a_service_repository_is_missing_or_a_symlink(config, tmp_path):
+    table = Path(config['PREPROD']) / 'rpg-table'
+    shutil.rmtree(table)
+    code, err, run = call(config, 'preprod', 'sante')
+    assert code == agent.REFUSED and 'dépôt absent' in err and run.calls == []
+    table.symlink_to(tmp_path)
+    code, err, _ = call(config, 'preprod', 'sante')
+    assert code == agent.REFUSED and 'rpg-table' in err
+
+
+def test_environment_passes_the_binds_root(config):
+    assert agent.environment(config)['RPG_AGENT_BINDS_ROOT'] == '/var/lib/rpg-preprod/binds'

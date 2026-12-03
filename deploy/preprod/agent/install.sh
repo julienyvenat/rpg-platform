@@ -19,6 +19,7 @@ KEYS=/root/rpg-preprod-cles
 LOG_DIR=/var/log/rpg-preprod
 SUDOERS=/etc/sudoers.d/rpg-preprod-agent
 SSHD_DROPIN=/etc/ssh/sshd_config.d/rpg-preprod.conf
+BINDS=/var/lib/rpg-preprod/binds
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 
 die() { echo "erreur : $*" >&2; exit 1; }
@@ -85,7 +86,8 @@ echo "groupes : $(id -nG "$USER_NAME")"
 
 step "3. Configuration, paire age et jeton GitHub de la préprod ($ETC, root seulement)"
 install -d -o root -g root -m 700 "$ETC"
-printf 'PREPROD=%s\nLIB=%s\nRENDER_USER=%s\nPROXY_NETWORK=%s\n' "$PREPROD" "$LIB" "$USER_NAME" "$PROXY_NETWORK" > "$ETC/agent.conf"
+printf 'PREPROD=%s\nLIB=%s\nRENDER_USER=%s\nPROXY_NETWORK=%s\nBINDS_ROOT=%s\n' "$PREPROD" "$LIB" "$USER_NAME" "$PROXY_NETWORK" \
+  "$BINDS" > "$ETC/agent.conf"
 chmod 600 "$ETC/agent.conf"
 if [ ! -f "$ETC/age-identity.txt" ]; then (umask 077; age-keygen -o "$ETC/age-identity.txt" 2>/dev/null); fi
 AGE_PUB="$(age-keygen -y "$ETC/age-identity.txt")"
@@ -99,7 +101,7 @@ echo "agent.conf, age-identity.txt, git-credentials : $(stat -c '%a %U' "$ETC/ag
 step "4. Dépôts de la préprod : origine GitHub en HTTPS (le jeton ci-dessus ; plus la clé SSH de Julien)"
 for repo in rpg-platform rpg-rules rpg-media rpg-characters rpg-codex rpg-gm-agents rpg-hub rpg-table; do
   dir="$PREPROD"; [ "$repo" = rpg-platform ] || dir="$PREPROD/$repo"
-  [ -d "$dir/.git" ] || { echo "attention : $dir absent"; continue; }
+  [ -d "$dir/.git" ] && [ ! -L "$dir" ] || die "$dir absent ou lien symbolique : cloner les huit dépôts dans la préprod d'abord"
   git -C "$dir" remote set-url origin "https://github.com/julienyvenat/$repo.git"
 done
 echo "origines : https://github.com/julienyvenat/<dépôt>.git"
@@ -122,6 +124,35 @@ for d in "$PRODUCTION/.local" "$PRODUCTION/backups"; do
   [ -d "$d" ] && sudo -u "$USER_NAME" test -r "$d" && die "$USER_NAME peut lister $d : chmod o-rwx avant de continuer"
 done
 echo "$PREPROD/.env lisible par $USER_NAME (640) ; secrets de $PRODUCTION illisibles par lui"
+
+step "4 ter. Montages des conteneurs : copies de root hors de la préprod ($BINDS)"
+# Aucun conteneur ne monte un chemin de \$PREPROD (un commit de main pourrait le remplacer par un lien que Docker suivrait).
+install -d -o root -g root -m 755 "$BINDS" "$BINDS/hub-identity"
+rm -rf "$BINDS/postgres-init.new"; cp -r "$LIB/deploy/postgres/init" "$BINDS/postgres-init.new"
+chown -R root:root "$BINDS/postgres-init.new"; chmod -R go-w,a+rX "$BINDS/postgres-init.new"
+rm -rf "$BINDS/postgres-init"; mv "$BINDS/postgres-init.new" "$BINDS/postgres-init"
+for svc in media table codex characters; do
+  if [ ! -d "$BINDS/hub-identity/$svc" ]; then
+    src="$PREPROD/.local/hub-identity/$svc"
+    if [ -d "$src" ] && [ ! -L "$src" ]; then cp -a "$src" "$BINDS/hub-identity/$svc"
+    else install -d -m 700 "$BINDS/hub-identity/$svc"; fi
+  fi
+done
+python3 -I - "$PREPROD/.env" "$BINDS" <<'PY'
+import pathlib, re, sys
+env, binds = pathlib.Path(sys.argv[1]), sys.argv[2]
+want = {'POSTGRES_INIT_DIRECTORY': f'{binds}/postgres-init', 'MEDIA_HUB_TOKEN_DIRECTORY': f'{binds}/hub-identity/media',
+        'TABLE_HUB_SECRET_DIRECTORY': f'{binds}/hub-identity/table', 'CODEX_HUB_SECRET_DIRECTORY': f'{binds}/hub-identity/codex',
+        'CHARACTERS_HUB_SECRET_DIRECTORY': f'{binds}/hub-identity/characters'}
+text = env.read_text()
+for key, value in want.items():
+    line = f'{key}={value}'
+    text, n = re.subn(rf'(?m)^{key}=.*$', lambda m: line, text)
+    if not n:
+        text = text.rstrip('\n') + '\n' + line + '\n'
+env.write_text(text)
+PY
+echo "$BINDS : postgres-init (copie de $LIB), hub-identity/{media,table,codex,characters} ; .env de la préprod mis à jour"
 
 step "5. Clés SSH des agents (privées dans $KEYS, à copier dans Paperclip Secrets puis à effacer)"
 install -d -o root -g root -m 700 "$KEYS"
