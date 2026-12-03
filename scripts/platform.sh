@@ -248,6 +248,21 @@ prepare_secret_dir() {
   [ ! -x "$dir" ] || [ -f "$dir/hub.secret" ] || echo "note : $dir/hub.secret absent : $svc n'obtiendra aucun jeton de service tant que le client machine n'est pas enregistré et son secret placé (docs/deployment.md)" >&2
 }
 
+# Dossier de la clé maître des fournisseurs d'IA d'un service (monté en lecture seule sur /run/provider-key, fichier
+# master.key placé PAR L'OPÉRATEUR, même contenu pour hub et media). Crée le dossier s'il manque (700), ne crée jamais la clé.
+# prepare_provider_key_dir <service> <PREFIXE_VARIABLES>   ex. hub HUB (HUB_PROVIDER_KEY_DIRECTORY, HUB_UID)
+prepare_provider_key_dir() {
+  local svc="$1" prefix="$2" dir uid
+  dir="$(env_value "${prefix}_PROVIDER_KEY_DIRECTORY")"; dir="${dir:-./.local/provider-key/$svc}"
+  uid="$(env_value "${prefix}_UID")"; uid="${uid:-10001}"
+  if [ ! -d "$dir" ]; then
+    (umask 077; mkdir -p "$dir"); chmod 700 "$dir"
+    echo "dossier de clé maître des fournisseurs d'IA $svc créé ($dir, 700)"
+  fi
+  [ "$(stat -c %u "$dir")" = "$uid" ] || echo "attention : $dir appartient à l'UID $(stat -c %u "$dir"), pas à ${prefix}_UID ($uid) : $svc ne pourra pas lire la clé maître" >&2
+  [ ! -x "$dir" ] || [ -f "$dir/master.key" ] || echo "note : $dir/master.key absent : l'enregistrement des clés d'IA des membres reste désactivé (docs/deploiement/04-secrets.md)" >&2
+}
+
 # --local : bundle de confiance = certificats système de l'hôte + CA locale (monté sur certifi de chaque service, voir
 # compose.local.yaml). Public (644). Réécrit seulement s'il change (un bind mount de fichier suit l'inode).
 local_ca_bundle() {
@@ -292,6 +307,8 @@ cmd_prepare() {
   prepare_secret_dir table TABLE
   prepare_secret_dir codex CODEX
   prepare_secret_dir characters CHARACTERS
+  prepare_provider_key_dir hub HUB
+  prepare_provider_key_dir media MEDIA
   if [ "$LOCAL" = 1 ]; then "$SCRIPTS/local-tls.sh" "$(env_value PLATFORM_DOMAIN)"; local_ca_bundle; fi
   cmd_export_contexts
 }

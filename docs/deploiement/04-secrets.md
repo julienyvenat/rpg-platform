@@ -60,7 +60,7 @@ En production actuelle, table et media lisent encore leurs secrets montés par `
 
 Secrets lus par les services mais **non branchés** par `compose.yaml` (repli ou usage hors compose, à documenter ici s'ils
 le deviennent) : `CODEX_HUB_MEMBERSHIP_TOKEN_FILE`, `CHARACTERS_HUB_TOKEN_FILE`, `CHARACTERS_CODEX_TOKEN_FILE`,
-`CHARACTERS_MEDIA_TOKEN_FILE`, `MEDIA_CREDENTIAL_KEY_FILE` (modèles personnels de media), `FREESOUND_API_KEY` (media),
+`CHARACTERS_MEDIA_TOKEN_FILE`, `FREESOUND_API_KEY` (media),
 `RPG_TOKEN_FILE` (MCP en stdio de chaque service, usage local).
 
 ## gm-agents (MJ IA)
@@ -101,6 +101,37 @@ carte Paperclip si les trois variables `LLM_ALERT_PAPERCLIP_*` sont posées, sin
 `rpg-gm-agents costs`. Tables `llm_fallback` et `llm_budget_alert`, créées au démarrage (aucune migration).
 Réglages : [`rpg-gm-agents/docs/claude-api.md`](https://github.com/julienyvenat/rpg-gm-agents/blob/main/docs/claude-api.md).
 « Claude comme MJ » n'utilise aucune clé : chaque membre connecte son abonnement par OAuth ([`../claude-mj.md`](../claude-mj.md)).
+
+## Fournisseurs d'IA des membres (clé maître)
+
+En production, la plateforme ne fournit aucune IA : chaque membre enregistre ses clés Claude API ou OpenRouter dans
+« Mes fournisseurs d'IA » du hub ([`rpg-hub/docs/ai-providers.md`](https://github.com/julienyvenat/rpg-hub/blob/main/docs/ai-providers.md)).
+Le hub les chiffre avec une **clé maître Fernet** hors base ; media (et plus tard gm-agents) reçoit le texte chiffré et le
+déchiffre au moment de l'appel avec **la même clé maître**. Aucune route ne renvoie une clé en clair.
+
+| Secret | Emplacement | Fournisseur |
+|---|---|---|
+| `HUB_PROVIDER_KEY_FILE` | `/run/provider-key/master.key` ← dossier hôte `HUB_PROVIDER_KEY_DIRECTORY` (défaut `./.local/provider-key/hub`), 700, fichier 600, propriétaire `HUB_UID` | Julien, une fois par environnement (ci-dessous) |
+| `HUB_PROVIDER_KEY_DIRECTORY` | `.env` (chemin du dossier, pas de valeur secrète) | — |
+| `MEDIA_CREDENTIAL_KEY_FILE` | `/run/provider-key/master.key` ← `MEDIA_PROVIDER_KEY_DIRECTORY` (défaut `./.local/provider-key/media`), même contenu que celui du hub, propriétaire `MEDIA_UID` | copie de la clé maître du hub |
+| `MEDIA_PROVIDER_KEY_DIRECTORY` | `.env` (chemin) | — |
+
+Création (une fois, dans le dossier de l'environnement ; `scripts/platform.sh prepare` crée les deux dossiers vides en 700) :
+
+```
+python3 -c 'from cryptography.fernet import Fernet; import os, sys; os.umask(0o077); open(sys.argv[1], "xb").write(Fernet.generate_key())' .local/provider-key/hub/master.key
+cp --preserve=mode .local/provider-key/hub/master.key .local/provider-key/media/master.key
+sudo chown -R <HUB_UID>:<HUB_GID> .local/provider-key/hub
+sudo chown -R <MEDIA_UID>:<MEDIA_GID> .local/provider-key/media
+```
+
+La valeur n'est jamais affichée ni copiée ailleurs que dans ces deux fichiers et la sauvegarde hors site de Julien (comme
+l'identité age) : **sans elle, les clés enregistrées sont perdues** (les membres les ressaisissent). Clé maître absente :
+le hub démarre, la page s'affiche mais refuse d'enregistrer une clé ; media refuse les modèles personnels. Une clé maître
+différente par environnement (local, préprod, production). Rotation : non prévue en v1 (changer la clé maître oblige les
+membres à ressaisir leurs clés).
+
+Migration de la clé OpenRouter déjà enregistrée dans media : [7. Mise en production](07-migration-production.md#clés-openrouter-de-media-vers-le-hub).
 
 ## codex
 
