@@ -261,7 +261,7 @@ prepare_secret_dir() {
 }
 
 # Dossier de la clé maître des fournisseurs d'IA d'un service (monté en lecture seule sur /run/provider-key, fichier
-# master.key placé PAR L'OPÉRATEUR, même contenu pour hub et media). Crée le dossier s'il manque (700), ne crée jamais la clé.
+# master.key placé PAR L'OPÉRATEUR, même contenu pour hub, media et gm-agents). Crée le dossier s'il manque (700), ne crée jamais la clé.
 # prepare_provider_key_dir <service> <PREFIXE_VARIABLES>   ex. hub HUB (HUB_PROVIDER_KEY_DIRECTORY, HUB_UID)
 prepare_provider_key_dir() {
   local svc="$1" prefix="$2" dir uid
@@ -321,6 +321,7 @@ cmd_prepare() {
   prepare_secret_dir characters CHARACTERS
   prepare_provider_key_dir hub HUB
   prepare_provider_key_dir media MEDIA
+  prepare_provider_key_dir gm-agents GM_AGENTS
   if [ "$LOCAL" = 1 ]; then "$SCRIPTS/local-tls.sh" "$(env_value PLATFORM_DOMAIN)"; local_ca_bundle; fi
   cmd_export_contexts
 }

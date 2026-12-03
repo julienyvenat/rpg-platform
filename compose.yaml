@@ -455,8 +455,17 @@ services:
       - /tmp:mode=1777,size=64m
     volumes:
       - gm_agents_data:/var/gm-agents
+      # Même clé maître que le hub (copie appartenant à GM_AGENTS_UID) : déchiffre la clé du membre qui fournit le MJ IA
+      # d'une partie, au moment de l'appel seulement (CDC Fournisseurs d'IA, lot 3).
+      - type: bind
+        source: ${GM_AGENTS_PROVIDER_KEY_DIRECTORY:-./.local/provider-key/gm-agents}
+        target: /run/provider-key
+        read_only: true
+        bind:
+          create_host_path: true
     environment:
       GM_AGENTS_ENV: ${GM_AGENTS_ENV:-production}
+      GM_AGENTS_PROVIDER_KEY_FILE: /run/provider-key/master.key
       # Clé Claude API de test admise seulement en préprod (CA-16) : RPG_IMAGE_TAG=preprod est réservé au projet de préprod.
       GM_AGENTS_DEPLOYMENT: ${RPG_IMAGE_TAG:-local}
       GM_AGENTS_DATABASE_URL: sqlite:////var/gm-agents/gm-agents.sqlite

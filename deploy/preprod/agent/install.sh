@@ -155,7 +155,7 @@ for svc in media table codex characters; do
   fi
 done
 # Clé maître des fournisseurs d'IA de la préprod (docs/deploiement/04-secrets.md) : copiée une fois, propriétaires conservés.
-for svc in hub media; do
+for svc in hub media gm-agents; do
   if [ ! -d "$BINDS/provider-key/$svc" ]; then
     src="$PREPROD/.local/provider-key/$svc"
     if [ -d "$src" ] && [ ! -L "$src" ] && [ ! -L "$PREPROD/.local" ] && [ ! -L "$PREPROD/.local/provider-key" ]; then
@@ -170,6 +170,7 @@ want = {'POSTGRES_INIT_DIRECTORY': f'{binds}/postgres-init', 'MEDIA_HUB_TOKEN_DI
         'TABLE_HUB_SECRET_DIRECTORY': f'{binds}/hub-identity/table', 'CODEX_HUB_SECRET_DIRECTORY': f'{binds}/hub-identity/codex',
         'CHARACTERS_HUB_SECRET_DIRECTORY': f'{binds}/hub-identity/characters',
         'HUB_PROVIDER_KEY_DIRECTORY': f'{binds}/provider-key/hub', 'MEDIA_PROVIDER_KEY_DIRECTORY': f'{binds}/provider-key/media',
+        'GM_AGENTS_PROVIDER_KEY_DIRECTORY': f'{binds}/provider-key/gm-agents',
         'TRAEFIK_NETWORK': sys.argv[3], 'HUB_TRUSTED_PROXIES': sys.argv[4]}
 text = env.read_text()
 for key, value in want.items():
@@ -179,7 +180,7 @@ for key, value in want.items():
         text = text.rstrip('\n') + '\n' + line + '\n'
 env.write_text(text)
 PY
-echo "$BINDS : postgres-init (copie de $LIB), hub-identity/{media,table,codex,characters}, provider-key/{hub,media}"
+echo "$BINDS : postgres-init (copie de $LIB), hub-identity/{media,table,codex,characters}, provider-key/{hub,media,gm-agents}"
 echo ".env de la préprod : montages ci-dessus, TRAEFIK_NETWORK=$PROXY_NETWORK, HUB_TRUSTED_PROXIES=$SUBNET"
 
 step "5. Clés SSH des agents (privées dans $KEYS, à copier dans Paperclip Secrets puis à effacer)"

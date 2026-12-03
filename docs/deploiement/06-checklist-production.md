@@ -63,13 +63,14 @@ CI lue par l'API GitHub, migrations jugées sur l'étape `deployer`, test de res
    rien démarrer ni afficher de valeur :
    ```bash
    ( export COMPOSE_ENV_FILES=.env.production; v() { python3 scripts/env-value.py "$1"; }
-     for p in HUB MEDIA; do d="$(v ${p}_PROVIDER_KEY_DIRECTORY)"; sudo stat -c '%u %a %n' "${d:-.local/provider-key/${p,,}}/master.key"; done
+     for p in HUB MEDIA GM_AGENTS; do d="$(v ${p}_PROVIDER_KEY_DIRECTORY)"; s="${p,,}"; sudo stat -c '%u %a %n' "${d:-.local/provider-key/${s//_/-}}/master.key"; done
      [ -z "$(v ANTHROPIC_API_KEY)" ] && echo "ANTHROPIC_API_KEY absente"
-     echo "LLM_PROVIDER=$(v LLM_PROVIDER) GM_AGENTS_ENV=$(v GM_AGENTS_ENV)" )
+     echo "LLM_PROVIDER=$(v LLM_PROVIDER) GM_AGENTS_ENV=$(v GM_AGENTS_ENV) GM_AGENTS_FREE_ONLY=$(v GM_AGENTS_FREE_ONLY)" )
    ```
-   Attendu : deux lignes `<HUB_UID> 600 …/hub/master.key` et `<MEDIA_UID> 600 …/media/master.key`, **différentes de la
-   clé de la préprod**, avec une copie hors site ([4. Secrets](04-secrets.md#fournisseurs-dia-des-membres-clé-maître)) ;
-   puis `ANTHROPIC_API_KEY absente` et une ligne sans `fake`, avec `GM_AGENTS_ENV` vide ou `production`. Sinon `scripts/platform.sh deploy` (et `up`)
+   Attendu : trois lignes `<HUB_UID> 600 …/hub/master.key`, `<MEDIA_UID> 600 …/media/master.key` et
+   `<GM_AGENTS_UID> 600 …/gm-agents/master.key` (même contenu, **différent de la clé de la préprod**), avec une copie hors site ([4. Secrets](04-secrets.md#fournisseurs-dia-des-membres-clé-maître)) ;
+   puis `ANTHROPIC_API_KEY absente` et la ligne `LLM_PROVIDER=none` (aucun fournisseur de la plateforme : seules les clés
+   des membres servent, lots 2 et 3) avec `GM_AGENTS_ENV` vide ou `production` et `GM_AGENTS_FREE_ONLY=false`. Sinon `scripts/platform.sh deploy` (et `up`)
    refusera de démarrer (code 2, [contrôles au démarrage](04-secrets.md#contrôles-au-démarrage-de-la-production)) :
    retirer `ANTHROPIC_API_KEY`, `LLM_PROVIDER=fake` ou `GM_AGENTS_ENV=dev` avant la mise en production.
 9. **Rapport** : remplir [le modèle](modele-rapport-production.md) et le remettre à Julien (document de la tâche
