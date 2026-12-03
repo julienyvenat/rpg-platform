@@ -17,16 +17,23 @@ les sorties se collent telles quelles dans la tâche, puis dans le [rapport](mod
 
 ## Préparation
 
-1. **Préprod en bonne santé** :
+0. **Agents de déploiement en pause** : s'ils existent dans Paperclip, mettre en pause l'agent de préprod et l'agent de
+   recette jusqu'à l'étape 15. Un `deployer` ou un `remettre` lancé pendant la répétition fausserait les versions, les
+   données et la sauvegarde de l'étape 8.
+1. **Préprod en bonne santé, fichiers à Julien** : la commande restreinte des agents travaille en `root`, et un fichier de
+   `root` dans `$PREPROD` (`.build`, `.git`, fichiers extraits) ferait échouer `git` et `deploy` lancés par Julien.
    ```bash
    cd $PREPROD
    scripts/platform.sh -p rpgplat-preprod smoke
+   sudo find . -xdev \( -path ./backups -o -path ./.local/hub-identity \) -prune -o ! -user "$(id -un)" -print | head
    ```
-   Attendu : que des `PASS`, code 0.
+   Attendu : que des `PASS`, code 0, puis rien d'affiché par `find`. Sinon,
+   `sudo chown -R "$(id -u):$(id -g)" <chemins affichés>` et relancer le `find`.
 2. **Identité age de la préprod**, copiée le temps de la répétition dans un fichier 600 :
    ```bash
    ID="$(mktemp)"; sudo cat /etc/rpg-preprod/age-identity.txt > "$ID"
-   grep -qxF "$(age-keygen -y "$ID")" "$(python3 scripts/env-value.py BACKUP_AGE_RECIPIENTS_FILE)" && echo identite-ok
+   sed 's/#.*//;s/[[:space:]]//g' "$(python3 scripts/env-value.py BACKUP_AGE_RECIPIENTS_FILE)" \
+     | grep -qxF "$(age-keygen -y "$ID")" && echo identite-ok
    ```
    Attendu : `identite-ok`. Sinon, les sauvegardes de la préprod ne sont pas chiffrées pour cette clé : ajouter sa clé
    publique à `BACKUP_AGE_RECIPIENTS_FILE` ([agents/acces.md](agents/acces.md#installer)).
@@ -70,13 +77,13 @@ les sorties se collent telles quelles dans la tâche, puis dans le [rapport](mod
    ```
    Attendu : `config-ok`.
 8. ```bash
-   time scripts/platform.sh -p rpgplat-preprod deploy $T
+   time scripts/platform.sh -p rpgplat-preprod deploy $T 2>&1 | tee ~/repetition-deploy.log
    ```
    Retaper `rpgplat-preprod` à la question. Attendu : `point de retour arrière : …/backups/rpgplat-preprod-<horodatage>`,
    une ligne `<dépôt> → <commit>` par cible, les services `Healthy`, que des `PASS`, puis `mise en production terminée`,
    code 0. Noter la durée (`real`) et le dossier :
    ```bash
-   B=$(ls -d backups/rpgplat-preprod-* | tail -n 1); echo "$B"
+   B=$(sed -n 's/^point de retour arrière : //p' ~/repetition-deploy.log); echo "$B"
    ```
 9. Journaux des services : aucune erreur de jeton de service.
    ```bash
@@ -106,6 +113,7 @@ GitHub, la case 7 est l'étape 6.
     rattaché à une branche, ni poussé. Attendu :
     ```
     secret absent de docs/deploiement/04-secrets.md : REPETITION_DOC_EN_RETARD_API_KEY
+    1 écart(s) : mettre docs/deploiement/ à jour dans la même tâche (DOC-23).
     erreur : documentation de déploiement en retard sur le code : mise en production refusée (docs/deploiement/README.md)
     PASS  documentation en retard : mise en production refusée (code 3)
     PASS  rien n'a été sauvegardé ni mis à jour
@@ -130,9 +138,10 @@ GitHub, la case 7 est l'étape 6.
 15. ```bash
     scripts/platform.sh -p rpgplat-preprod deploy --yes $T
     scripts/platform.sh -p rpgplat-preprod preprod verify
-    rm -f "$ID" ~/repetition-avant.txt
+    rm -f "$ID" ~/repetition-avant.txt ~/repetition-deploy.log
     ```
-    Attendu : `mise en production terminée`, puis que des `PASS`. L'identité copiée est effacée.
+    Attendu : `mise en production terminée`, puis que des `PASS`. L'identité copiée est effacée. Réactiver les agents mis
+    en pause à l'étape 0.
 
 ## Rapport
 

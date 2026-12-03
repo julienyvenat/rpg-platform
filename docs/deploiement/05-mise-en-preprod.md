@@ -165,7 +165,10 @@ La préprod est prête : passer la [checklist](06-checklist-production.md).
    sont en HTTPS avec le jeton de lecture de `root` ([agents/acces.md](agents/acces.md#compte-de-préprod-sur-le-nas)), un
    `git fetch` sans argument échoue donc faute d'identifiants :
    `git -C <dépôt> fetch git@github.com:julienyvenat/<dépôt>.git +refs/heads/main:refs/remotes/origin/main`
-   (`git fetch …` sans `-C` pour `rpg-platform`). Attendu : aucune erreur.
+   (`git fetch …` sans `-C` pour `rpg-platform` ; pour tester une autre branche, la nommer à la place de `main`).
+   Attendu : aucune erreur. Si un agent a déjà travaillé dans `$PREPROD` (en `root`), vérifier d'abord que tout y est à
+   Julien : `sudo find . -xdev \( -path ./backups -o -path ./.local/hub-identity \) -prune -o ! -user "$(id -un)" -print | head`
+   n'affiche rien (sinon `sudo chown -R "$(id -u):$(id -g)"` sur les chemins affichés).
 2. Mise à jour, avec la commande de la production ([7. Migration en production](07-migration-production.md), étape 3) :
    ```bash
    scripts/platform.sh -p rpgplat-preprod deploy --yes <dépôt>=<commit à tester>…

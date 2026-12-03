@@ -388,7 +388,7 @@ def doc_lag_test(root, run, out=print):
     avant toute sauvegarde ou mise à jour. La version essayée est un commit jetable : la version en place plus un secret
     absent de docs/deploiement/, écrit par la plomberie git (ni extrait, ni rattaché à une branche, ni poussé).
 
-    `run(args)` lance `scripts/platform.sh -p <projet> <args…>` et rend son code de sortie."""
+    `run(args)` lance `scripts/platform.sh -p <projet> <args…>` et rend son code de sortie et sa sortie d'erreur."""
     report = Report(out)
     git = lambda *args, **kw: subprocess.run(['git', '-C', str(root), *args], check=True, capture_output=True,  # noqa: E731
                                              text=True, **kw).stdout.strip()
@@ -396,7 +396,7 @@ def doc_lag_test(root, run, out=print):
     before = sorted(backups.iterdir()) if backups.is_dir() else []
     env_example = git('show', 'HEAD:.env.example') + '\nREPETITION_DOC_EN_RETARD_API_KEY=\n'
     blob = git('hash-object', '-w', '--stdin', input=env_example)
-    index = root / '.git' / 'repetition-index'
+    index = root / git('rev-parse', '--git-path', 'repetition-index')  # relatif à root, ou absolu (worktree)
     try:
         env = {**os.environ, 'GIT_INDEX_FILE': str(index), 'GIT_AUTHOR_NAME': 'repetition', 'GIT_AUTHOR_EMAIL': 'repetition@preprod',
                'GIT_COMMITTER_NAME': 'repetition', 'GIT_COMMITTER_EMAIL': 'repetition@preprod'}
@@ -406,8 +406,10 @@ def doc_lag_test(root, run, out=print):
                       env=env)
     finally:
         index.unlink(missing_ok=True)
+    code, errors = run(['deploy', '--yes', f'rpg-platform={lagging}'])
+    sys.stderr.write(errors)
     report.check('documentation en retard : mise en production refusée (code 3)',
-                 run(['deploy', '--yes', f'rpg-platform={lagging}']) == 3)
+                 code == 3 and 'REPETITION_DOC_EN_RETARD_API_KEY' in errors)
     after = sorted(backups.iterdir()) if backups.is_dir() else []
     report.check("rien n'a été sauvegardé ni mis à jour", git('rev-parse', 'HEAD') == head and after == before)
     return report.fails
@@ -438,12 +440,13 @@ def main(argv=None, environ=None):
         if args.command == 'restore-test':
             fails = restore_test(ROOT, platform, args.project, args.identity, run)
         elif args.command == 'doc-en-retard':
-            fails = doc_lag_test(ROOT, run)
+            fails = doc_lag_test(ROOT, lambda command: (lambda done: (done.returncode, done.stderr))(subprocess.run(
+                [str(SCRIPTS / 'platform.sh'), '-p', args.project, *command], stderr=subprocess.PIPE, text=True)))
         elif args.command == 'verify':
             fails = verify(ROOT, platform, lambda role, sql: psql(args.project, role, sql))
         else:
             fails = roles(ROOT, platform)
-    except (RuntimeError, KeyError, OSError) as error:
+    except (RuntimeError, KeyError, OSError, subprocess.CalledProcessError) as error:
         print(f'erreur : {error}', file=sys.stderr)
         return 1
     return 1 if fails else 0

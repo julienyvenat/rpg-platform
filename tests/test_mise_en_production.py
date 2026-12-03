@@ -226,6 +226,7 @@ def test_rehearsal_shows_on_the_preprod_that_a_lagging_documentation_blocks_the_
     assert 'PASS  documentation en retard : mise en production refusée (code 3)' in result.stdout
     assert "PASS  rien n'a été sauvegardé ni mis à jour" in result.stdout
     assert 'secret absent de docs/deploiement/04-secrets.md : REPETITION_DOC_EN_RETARD_API_KEY' in result.stderr
+    assert '1 écart(s) : mettre docs/deploiement/ à jour' in result.stderr
     assert calls == [] and heads(root)['rpg-platform'] == versions['rpg-platform'][0]
     assert git(root, 'for-each-ref', '--format=%(refname) %(objectname)') == branches
     assert git(root, 'status', '--porcelain', '--untracked-files=no') == ''
