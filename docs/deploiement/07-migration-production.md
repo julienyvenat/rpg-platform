@@ -85,10 +85,13 @@ Si media n'avait pas de clé Fernet (`MEDIA_CREDENTIAL_KEY_FILE` jamais posé, o
 migrer : seulement l'étape 1. Si `compose.override.yaml` pose `MEDIA_CREDENTIAL_KEY_FILE` vers l'ancienne clé, **retirer
 cette ligne** : sinon media garde l'ancienne clé et ne peut pas lire les clés du hub.
 Les membres qui avaient enregistré une clé OpenRouter dans media la retrouvent dans « Mes fournisseurs d'IA », cochée
-pour leurs images et voix, sans la ressaisir. Aucune clé n'est affichée par ces commandes.
+pour leurs images et voix, sans la ressaisir ; un membre qui avait déjà saisi une clé dans le hub la garde telle quelle
+(comptée « kept », pas cochée pour les médias à sa place : il la coche lui-même s'il le souhaite). Aucune clé n'est affichée par ces commandes.
 
 1. Créer la clé maître ([4. Secrets](04-secrets.md#fournisseurs-dia-des-membres-clé-maître)) et garder l'**ancienne** clé
-   Fernet de media à part, lisible par `MEDIA_UID` (par exemple `.local/provider-key/media/old.key`, 600).
+   Fernet de media à part, dans le dossier monté de media et **propriété** de `MEDIA_UID` (`read_private_file` refuse un
+   fichier d'un autre propriétaire) : `sudo install -o <MEDIA_UID> -g <MEDIA_GID> -m 600 <ancienne clé>
+   .local/provider-key/media/old.key` (sudo : le dossier, 700, appartient à `MEDIA_UID`).
 2. Déployer hub et media (`deploy`, ci-dessus). Media lit désormais la clé maître ; ses anciennes clés restent en base.
 3. Exporter, rechiffrées avec la clé maître :
    `docker exec rpgplat-rpg-media-1 rpg-media export-provider-keys /var/media/provider-keys.json --old-key-file /run/provider-key/old.key`.
