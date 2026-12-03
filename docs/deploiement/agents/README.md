@@ -4,7 +4,8 @@ Trois agents de l'équipe Paperclip de Julien amènent chaque mise à jour **jus
 suivant [la documentation de déploiement](../README.md), sans jamais pouvoir atteindre la production (CDC « Agents de
 déploiement » v1.0, validé le 01/12/2026, AGD-1 à AGD-15). Ce dossier permet de **recréer l'équipe de zéro**.
 
-> **État au 01/12/2026** : lot 0 (cette documentation). Les agents n'existent pas encore dans Paperclip : leur création
+> **État au 03/12/2026** : lots 0 (cette documentation) et 1 (commande restreinte, liste d'autorisations et installation
+> des accès, [Accès et révocation](acces.md)). Les agents n'existent pas encore dans Paperclip : leur création
 > passe par une demande d'embauche soumise par le Chief of Staff et **approuvée par Julien**. Le compte de préprod et les
 > accès (lot 1), les agents (lots 2 à 4), l'enchaînement et le journal (lot 5) et la mise en préprod à blanc (lot 6)
 > complètent ces pages : toute différence constatée en les suivant est corrigée ici dans la même tâche.
@@ -25,7 +26,8 @@ Interdits communs, sans exception (AGD-6 à AGD-10) :
    préprod).
 3. La **clé Claude API** n'est accessible qu'à l'agent de recette.
 4. **Git en lecture** ; seul l'agent de recette écrit, sur une branche, jamais sur `main`, et seulement dans
-   `docs/deploiement/`.
+   `docs/deploiement/`. Faute d'offre GitHub payante, `main` n'est pas protégée techniquement : pour l'agent de recette,
+   l'interdiction est formelle ([Droits Git](acces.md#droits-git)).
 5. Une étape qui ne donne pas le résultat attendu **arrête la chaîne** : on ne contourne pas, on ne corrige pas, on
    rapporte (AGD-13).
 
@@ -35,7 +37,7 @@ Interdits communs, sans exception (AGD-6 à AGD-10) :
 
 | # | Étape | Page | Qui |
 |---|---|---|---|
-| 1 | Créer le compte de préprod sur le NAS, ses deux clés SSH et les jetons GitHub | [Accès et révocation](acces.md) | Julien |
+| 1 | Créer le compte de préprod sur le NAS et ses deux clés SSH (`deploy/preprod/agent/install.sh`), puis les jetons GitHub | [Accès et révocation](acces.md#installer) | Julien |
 | 2 | Enregistrer les secrets dans Paperclip Secrets | [Accès et révocation](acces.md#secrets-paperclip) | Julien |
 | 3 | Soumettre les trois embauches, puis les approuver | [Création dans Paperclip](creation-paperclip.md) | Chief of Staff, puis Julien |
 | 4 | Lier les secrets à chaque agent | [Création dans Paperclip](creation-paperclip.md#lier-les-secrets) | Julien |

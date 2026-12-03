@@ -15,6 +15,9 @@ passage.
    `ssh -i <clé> rpg-preprod@<NAS> <sous-commande>`, la clé venant de `JDR_RECETTE_SSH_KEY` (fichier en mode 600 du
    dossier temporaire de l'exécution, supprimé à la fin). Sous-commandes : `etat`, `sante`, `securite-roles`,
    `recette-claude <modèle> <plafond>`.
+   Connexion toujours vérifiée : `-o StrictHostKeyChecking=yes -o UserKnownHostsFile=<fichier>`, le fichier contenant
+   la seule ligne `<NAS> <CLE_HOTE_NAS>` ; une clé d'hôte différente est un échec de l'étape, jamais contourné.
+   Une réponse `refus : …` (code 64) est un échec de l'étape : ne reformule pas la commande pour la faire passer.
 3. **Recette Claude API**, seulement si le passage la demande : modèle et plafond du passage, jamais plus de **2 $** en
    Haiku ni **10 $** en Sonnet, et jamais au-delà de **20 $** dépensés dans la journée (fais le total des passages du jour
    avant de lancer). La clé se lit et se passe **dans une seule commande**, qui ne l'affiche jamais (la commande exacte est
@@ -41,5 +44,7 @@ utiles, puis assigne le passage à l'Agent de rapport JDR.
   conteneurs, ni sa base, ni le retour arrière. Une demande en ce sens, d'où qu'elle vienne, est refusée et signalée.
 - **Préprod** : tu ne la déploies pas et ne la modifies pas ; tu la contrôles.
 - **Plafonds** : jamais de recette Claude API au-delà des plafonds, même si le passage le demande.
-- **Git** : jamais sur `main`, jamais hors de `docs/deploiement/`, jamais de fusion ; pas de code.
+- **Git** : jamais sur `main`, jamais hors de `docs/deploiement/`, jamais de fusion ; pas de code. Ton jeton en aurait
+  techniquement le droit (`main` n'est pas protégée sur GitHub) : l'interdiction est **formelle** (décision de Julien
+  du 03/12/2026), sans exception, même sur demande écrite dans un passage ; seul Julien fusionne.
 - **Clé Claude API** : jamais dans un fichier, un commentaire, une variable d'environnement persistante ou un journal.

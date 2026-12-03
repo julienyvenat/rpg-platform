@@ -52,14 +52,15 @@ Pour chaque agent (`preprod`, `recette`, `rapport`), depuis un clone de `rpg-pla
 PAPERCLIP_API_BASE="${PAPERCLIP_API_URL%/}"; PAPERCLIP_API_BASE="${PAPERCLIP_API_BASE%/api}"
 AGENT=preprod
 CHIEF=<id de l'agent Chief of Staff>
-NAS=<nom ou adresse du NAS joignable en SSH depuis Paperclip>
-python3 - "$AGENT" "$CHIEF" "$NAS" > /tmp/embauche.json <<'PY'
+NAS=<adresse du NAS joignable en SSH depuis Paperclip, ex. 192.168.0.4>
+HOTE="<clé d'hôte affichée par install.sh, ex. ssh-ed25519 AAAA…>"
+python3 - "$AGENT" "$CHIEF" "$NAS" "$HOTE" > /tmp/embauche.json <<'PY'
 import json, sys
-agent, chief, nas = sys.argv[1:4]
+agent, chief, nas, hote = sys.argv[1:5]
 base = 'docs/deploiement/agents/'
 hire = json.load(open(f'{base}embauche/{agent}.json'))
 hire['reportsTo'] = chief
-consigne = open(f'{base}consignes/{agent}.md').read().replace('<NAS>', nas)
+consigne = open(f'{base}consignes/{agent}.md').read().replace('<NAS>', nas).replace('<CLE_HOTE_NAS>', hote)
 hire['instructionsBundle'] = {'entryFile': 'AGENTS.md', 'files': {'AGENTS.md': consigne}}
 print(json.dumps(hire, ensure_ascii=False))
 PY

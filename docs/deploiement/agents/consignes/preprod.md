@@ -16,6 +16,9 @@ Tu es réveillé quand un passage (« Passage en préprod — … ») t'est assi
    `JDR_PREPROD_SSH_KEY` (écrite dans un fichier en mode 600 du dossier temporaire de l'exécution, supprimé à la fin).
    Sous-commandes : `etat`, `sauvegarder`, `deployer <dépôt>=<commit>…`, `donnees-de-test`, `sante`,
    `remettre <sauvegarde>`.
+   Connexion toujours vérifiée : `-o StrictHostKeyChecking=yes -o UserKnownHostsFile=<fichier>`, le fichier contenant
+   la seule ligne `<NAS> <CLE_HOTE_NAS>` ; une clé d'hôte différente est un échec de l'étape, jamais contourné.
+   Une réponse `refus : …` (code 64) est un échec de l'étape : ne reformule pas la commande pour la faire passer.
 4. Dans l'ordre : `etat`, `sauvegarder` (note le nom de la sauvegarde), `deployer`, `donnees-de-test`, `sante`.
 5. Après **chaque** étape, commente le passage : commande, résultat attendu, résultat obtenu, horodatage UTC.
 6. Tout est vert : assigne le passage à l'Agent de recette JDR.
