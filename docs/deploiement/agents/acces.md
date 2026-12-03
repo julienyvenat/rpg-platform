@@ -35,7 +35,8 @@ Paperclip, ou y copier un `.env`. L'accès à Docker vaut un accès administrate
   donc ni lister un dossier, ni lire un fichier du NAS, ni lancer autre chose.
 - `$PREPROD` ([5. Mise en préprod](../05-mise-en-preprod.md)) reste au compte de Julien ; `rpg-preprod` n'y accède
   qu'à travers la commande restreinte, et lit son `.env` (640, groupe `rpg-preprod`) pour rendre la configuration
-  compose. Les secrets de la production (`.env*`, `.local/`, `backups/` du dossier de production) doivent rester
+  compose (la commande restreinte refuse, avec la correction à faire, s'il ne l'est plus : un `sed -i` ou un éditeur qui
+  réécrit le fichier lui redonne le groupe de Julien). Les secrets de la production (`.env*`, `.local/`, `backups/` du dossier de production) doivent rester
   **illisibles** par `rpg-preprod` : l'installation le vérifie.
 - Une seule règle `sudo` (`/etc/sudoers.d/rpg-preprod-agent`), sans mot de passe, vers la **commande restreinte**
   `/usr/local/sbin/rpg-preprod-agent preprod|recette`, propriété de `root`, en 755. Cette commande :

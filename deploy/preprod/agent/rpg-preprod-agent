@@ -11,7 +11,9 @@ du rôle est refusé (code 64). Chaque appel est écrit dans le journal du NAS, 
 """
 import datetime
 import fcntl
+import grp
 import os
+import pwd
 from pathlib import Path
 import re
 import shlex
@@ -136,6 +138,21 @@ def parse(role, command):
     raise Refused(f'sous-commande {sub!r} non permise')
 
 
+def readable_by(path, user):
+    """`user` (compte non privilégié du rendu) peut lire `path` d'après ses droits ; root ne peut pas tester os.access."""
+    try:
+        account = pwd.getpwnam(user)
+    except KeyError:
+        return False
+    groups = {account.pw_gid} | {g.gr_gid for g in grp.getgrall() if user in g.gr_mem}
+    st = path.stat()
+    if st.st_uid == account.pw_uid:
+        return bool(st.st_mode & 0o400)
+    if st.st_gid in groups:
+        return bool(st.st_mode & 0o040)
+    return bool(st.st_mode & 0o004)
+
+
 def check_preprod(config):
     """La cible est bien la préprod : dossier existant, .env de préprod (tag et domaine)."""
     root = Path(config['PREPROD'])
@@ -144,6 +161,10 @@ def check_preprod(config):
     env_file = root / '.env'
     if not root.is_dir() or not env_file.is_file():
         raise Refused(f'préprod introuvable : {root}')
+    if not readable_by(env_file, config['RENDER_USER']):  # sinon le rendu compose échoue plus loin, sans explication
+        user = config['RENDER_USER']
+        raise Refused(f'{env_file} illisible par {user} : sudo chgrp {user} {env_file} && sudo chmod 640 {env_file} '
+                      '(un « sed -i » ou un éditeur qui réécrit le fichier lui redonne le groupe de Julien)')
     tag, domain = env_file_value(env_file, 'RPG_IMAGE_TAG'), env_file_value(env_file, 'PLATFORM_DOMAIN')
     if tag != 'preprod' or not domain.startswith('preprod.'):
         raise Refused(f'{env_file} n\'est pas celui d\'une préprod (RPG_IMAGE_TAG={tag!r}, PLATFORM_DOMAIN={domain!r})')
