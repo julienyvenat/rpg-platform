@@ -130,21 +130,29 @@ compose() {
   fi
   # Surcharge opérateur facultative (hors git) : secrets montés, etc. (docs/deployment.md)
   [ -f compose.override.yaml ] && files+=(-f compose.override.yaml)
-  # Commande restreinte des agents (RPG_AGENT_GUARD=1, compose lancé en root avec le code de main) : la configuration
-  # complète passe la liste d'autorisations avant toute construction ou tout démarrage (docs/deploiement/agents/acces.md).
+  # Commande restreinte des agents (RPG_AGENT_GUARD=1, compose lancé en root avec le code de main) : la configuration est
+  # rendue par un compte sans droit sur la production (RPG_AGENT_RENDER_USER : ni son .env ni ses secrets ne peuvent y
+  # entrer), contrôlée par la liste d'autorisations, puis c'est CE rendu, figé dans un fichier de root, que compose lance :
+  # aucun fichier de $PREPROD ne peut changer entre le contrôle et le démarrage (docs/deploiement/agents/acces.md).
   if [ "${RPG_AGENT_GUARD:-}" = 1 ]; then
-    case "${1:-}" in
-      build|up|run|create|start|restart|pull)
-        RPG_CONTEXT_ROOT="$ROOT/.build" COMPOSE_PROJECT_NAME="$PROJECT" docker_run compose -p "$PROJECT" "${files[@]}" \
-            config --format json 2>/dev/null \
-          | python3 "$SCRIPTS/compose-guard.py" --root "$ROOT" --project "$PROJECT" --domain "$(env_value PLATFORM_DOMAIN)" >&2 \
-          || { echo "erreur : configuration compose refusée par la liste d'autorisations : rien n'a été démarré" >&2; exit 5; } ;;
-    esac
+    local dir rc=0 render=()
+    [ -n "${RPG_AGENT_RENDER_USER:-}" ] && render=(runuser -u "$RPG_AGENT_RENDER_USER" -- env HOME=/nonexistent)
+    dir="$(mktemp -d)"
+    if ! RPG_CONTEXT_ROOT="$ROOT/.build" COMPOSE_PROJECT_NAME="$PROJECT" "${render[@]}" docker compose -p "$PROJECT" \
+           "${files[@]}" config --format json > "$dir/compose.json" 2> "$dir/err" \
+       || ! python3 -I "$SCRIPTS/compose-guard.py" --root "$ROOT" --project "$PROJECT" --domain "$(env_value PLATFORM_DOMAIN)" \
+           --proxy-network "${RPG_AGENT_PROXY_NETWORK:-proxy-rpg}" < "$dir/compose.json" >&2; then
+      tail -n 5 "$dir/err" >&2; rm -rf "$dir"
+      echo "erreur : configuration compose refusée par la liste d'autorisations : rien n'a été démarré" >&2; exit 5
+    fi
+    docker_run compose -p "$PROJECT" --project-directory "$ROOT" -f "$dir/compose.json" "$@" || rc=$?
+    rm -rf "$dir"
+    return "$rc"
   fi
   RPG_CONTEXT_ROOT="$ROOT/.build" COMPOSE_PROJECT_NAME="$PROJECT" docker_run compose -p "$PROJECT" "${files[@]}" "$@"
 }
 
-gen_secret() { python3 -c 'import secrets; print(secrets.token_hex(24))'; }
+gen_secret() { python3 -I -c 'import secrets; print(secrets.token_hex(24))'; }
 
 cmd_env_init() {  # env-init [domaine]
   [ -e .env ] && die ".env existe déjà : non écrasé (supprimer ou renommer pour régénérer)"
@@ -215,7 +223,7 @@ local_ca_bundle() {
   for f in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/cert.pem; do
     [ -s "$f" ] && { sys="$f"; break; }
   done
-  [ -n "$sys" ] || sys="$(python3 -c 'import certifi; print(certifi.where())' 2>/dev/null || true)"
+  [ -n "$sys" ] || sys="$(python3 -I -c 'import certifi; print(certifi.where())' 2>/dev/null || true)"
   [ -n "$sys" ] && [ -s "$sys" ] || die "aucun bundle de certificats système trouvé (ca-certificates) : nécessaire pour les sorties HTTPS publiques en --local"
   [ -s .local/tls/ca.pem ] || die ".local/tls/ca.pem absent (scripts/local-tls.sh)"
   tmp="$(mktemp .local/tls/ca-bundle.XXXXXX)"

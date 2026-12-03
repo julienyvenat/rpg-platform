@@ -88,13 +88,13 @@ echo "== 2. Routage Traefik par sous-domaine + /healthz"
 for s in $APPS; do
   code="$(http "$s" GET /healthz)"
   b="$(body "$s" /healthz 2>/dev/null)"
-  if [ "$code" = 200 ] && printf '%s' "$b" | python3 -c 'import sys,json; d=json.load(sys.stdin); sys.exit(0 if d.get("status")=="ok" else 1)' 2>/dev/null; then
+  if [ "$code" = 200 ] && printf '%s' "$b" | python3 -I -c 'import sys,json; d=json.load(sys.stdin); sys.exit(0 if d.get("status")=="ok" else 1)' 2>/dev/null; then
     pass "https://$s.$DOMAIN/healthz -> 200 {status: ok}"
   else fail "https://$s.$DOMAIN/healthz -> ${code:-?}"; fi
 done
 
 echo "== 3. JWKS du hub (émetteur)"
-body hub /.well-known/jwks.json 2>/dev/null | python3 -c '
+body hub /.well-known/jwks.json 2>/dev/null | python3 -I -c '
 import sys, json
 d = json.load(sys.stdin)
 keys = d["keys"]

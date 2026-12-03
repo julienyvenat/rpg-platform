@@ -313,13 +313,24 @@ def claude_gm_agents(project, root, env, key, runner):
     up = ['up', '-d', '--no-deps', '--no-build', '--force-recreate', '--wait', 'rpg-gm-agents']
     shell = {'RPG_CONTEXT_ROOT': str(root / '.build'), 'COMPOSE_PROJECT_NAME': project}
     with_key = shell | {'RECETTE_' + k: v for k, v in env.items()} | {'ANTHROPIC_API_KEY': key}
-    # Commande restreinte des agents (RPG_AGENT_GUARD=1, root) : surcharge de cette copie des scripts, jamais celle de
-    # $PREPROD, et les deux configurations passent la liste d'autorisations avant tout démarrage.
-    override = str(SCRIPTS.parent / OVERRIDE) if os.environ.get('RPG_AGENT_GUARD') == '1' else OVERRIDE
-    guard_compose(project, root, [*files, '-f', override], with_key, runner)
-    guard_compose(project, root, files, shell, runner)
+    if os.environ.get('RPG_AGENT_GUARD') == '1':
+        # Commande restreinte des agents (root) : surcharge de cette copie des scripts, configuration rendue par un compte
+        # sans droit sur la production, contrôlée, puis lancée telle quelle (fichier de root, rien ne change entre les deux).
+        override = str(SCRIPTS.parent / OVERRIDE)
+        work = Path(tempfile.mkdtemp(prefix='recette-compose-'))
+        try:
+            keyed = guarded_config(project, root, [*files, '-f', override], with_key, runner, work / 'avec-cle.json')
+            plain = guarded_config(project, root, files, shell, runner, work / 'sans-cle.json')
+            try:
+                runner(['docker', 'compose', '-p', project, *keyed, *up], with_key)
+                yield
+            finally:
+                runner(['docker', 'compose', '-p', project, *plain, *up], shell)
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+        return
     try:  # même si la recréation avec la clé échoue (santé, image), le conteneur la porte déjà : toujours la retirer
-        runner(['docker', 'compose', '-p', project, *files, '-f', override, *up], with_key)
+        runner(['docker', 'compose', '-p', project, *files, '-f', OVERRIDE, *up], with_key)
         yield
     finally:
         runner(['docker', 'compose', '-p', project, *files, *up], shell)
@@ -333,15 +344,29 @@ def _module(name, path):
     return module
 
 
-def guard_compose(project, root, files, env, runner):
-    """Liste d'autorisations (scripts/compose-guard.py) quand la commande restreinte des agents lance la recette."""
-    if os.environ.get('RPG_AGENT_GUARD') != '1':
-        return
-    config = json.loads(runner(['docker', 'compose', '-p', project, *files, 'config', '--format', 'json'], env))
+def guarded_config(project, root, files, env, runner, out):
+    """Configuration rendue (sans la vraie clé : un repère prend sa place, puis `${ANTHROPIC_API_KEY}`, lu au lancement),
+    contrôlée par scripts/compose-guard.py et écrite dans `out` (600). Rend les options compose qui lancent CE fichier."""
+    marker = 'repere-cle-' + os.urandom(12).hex()
+    render = env | ({'ANTHROPIC_API_KEY': marker} if 'ANTHROPIC_API_KEY' in env else {})
+    user = os.environ.get('RPG_AGENT_RENDER_USER')
+    prefix = ['runuser', '-u', user, '--', 'env', 'HOME=/nonexistent'] if user else []
+    text = runner([*prefix, 'docker', 'compose', '-p', project, *files, 'config', '--format', 'json'], render)
+    config = json.loads(text)
+    if 'ANTHROPIC_API_KEY' in env:
+        gm = ((config.get('services') or {}).get('rpg-gm-agents') or {}).get('environment') or {}
+        if text.count(marker) != 1 or gm.get('ANTHROPIC_API_KEY') != marker:
+            raise Refused('clé Claude API attendue seulement dans l\'environnement de rpg-gm-agents')
+        gm['ANTHROPIC_API_KEY'] = '${ANTHROPIC_API_KEY}'
     domain = _module('env_value', SCRIPTS / 'env-value.py').read_value(Path(root), 'PLATFORM_DOMAIN', {})
-    errors = _module('compose_guard', SCRIPTS / 'compose-guard.py').check(config, root, project, domain)
+    proxy = os.environ.get('RPG_AGENT_PROXY_NETWORK') or 'proxy-rpg'
+    errors = _module('compose_guard', SCRIPTS / 'compose-guard.py').check(config, root, project, domain, proxy)
     if errors:
         raise Refused('configuration compose refusée par la liste d\'autorisations : ' + ' ; '.join(errors))
+    fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, 'w') as handle:
+        json.dump(config, handle)
+    return ['--project-directory', str(root), '-f', str(out)]
 
 
 def run_preprod(root, project, domain, model_id, cap, label, key, runner):

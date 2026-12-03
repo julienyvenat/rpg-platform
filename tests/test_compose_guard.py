@@ -23,7 +23,7 @@ DOMAIN = 'preprod.jdr.yvenat.eu'
 @pytest.fixture
 def preprod(tmp_path):
     root = tmp_path / 'preprod'
-    for sub in ('deploy/postgres/init', '.local/hub-identity/table', '.build/rpg-hub', 'rpg-hub/.git'):
+    for sub in ('deploy/postgres/init', '.local/hub-identity/table', '.build/rpg-hub', 'rpg-hub/.git', 'backups'):
         (root / sub).mkdir(parents=True)
     (root / '.build/rpg-hub/Dockerfile').write_text('FROM scratch\n')
     (root / 'deploy/app.env').write_text('A=1\n')
@@ -43,7 +43,8 @@ def base(root):
                 'image': 'rpgplat-hub:preprod',
                 'networks': {'db': None, 'proxy': None},
                 'volumes': [{'type': 'volume', 'source': 'hub_data', 'target': '/data'},
-                            {'type': 'bind', 'source': str(root / '.local/hub-identity/table'), 'target': '/run/x'}],
+                            {'type': 'bind', 'source': str(root / '.local/hub-identity/table'), 'target': '/run/x',
+                             'read_only': True, 'bind': {'create_host_path': False}}],
                 'security_opt': ['no-new-privileges:true'],
                 'cap_drop': ['ALL'],
                 'labels': {
@@ -59,7 +60,8 @@ def base(root):
                 'image': 'pgvector/pgvector:pg16',
                 'networks': {'db': None},
                 'volumes': [{'type': 'volume', 'source': 'postgres_data', 'target': '/var/lib/postgresql/data'},
-                            {'type': 'bind', 'source': str(root / 'deploy/postgres/init'), 'target': '/init'},
+                            {'type': 'bind', 'source': str(root / 'deploy/postgres/init'), 'target': '/init',
+                             'read_only': True},
                             {'type': 'tmpfs', 'target': '/tmp'}],
             },
         },
@@ -87,7 +89,7 @@ def mutate(root, outside):
     hub = lambda c: c['services']['rpg-hub']  # noqa: E731
     cases = {
         'socket Docker': lambda c: hub(c)['volumes'].append(
-            {'type': 'bind', 'source': '/var/run/docker.sock', 'target': '/var/run/docker.sock'}),
+            {'type': 'bind', 'source': '/var/run/docker.sock', 'target': '/var/run/docker.sock', 'read_only': True}),
         'dossier hors préprod': lambda c: hub(c)['volumes'].append(
             {'type': 'bind', 'source': str(outside), 'target': '/prod'}),
         'racine de la préprod': lambda c: hub(c)['volumes'].append(
@@ -102,6 +104,7 @@ def mutate(root, outside):
             {'type': 'bind', 'source': str(link), 'target': '/l'}),
         'chemin introuvable': lambda c: hub(c)['volumes'].append(
             {'type': 'bind', 'source': str(root / 'absent'), 'target': '/a'}),
+        'env_file': lambda c: hub(c).update(env_file=[{'path': str(root / 'deploy/app.env')}]),
         'env_file hors préprod': lambda c: hub(c).update(env_file=[{'path': str(outside / '.env.production')}]),
         'env_file lien symbolique': lambda c: hub(c).update(env_file=[str(env_link)]),
         'secrets file': lambda c: (c.update(secrets={'s': {'file': str(outside / '.env.production')}}),
@@ -152,6 +155,29 @@ def mutate(root, outside):
         'étiquette compose': lambda c: hub(c)['labels'].update({'com.docker.compose.project': 'rpgplat'}),
         'autre projet': lambda c: c.update(name='rpgplat'),
         'clé inconnue': lambda c: hub(c).update(sysctls={'net.ipv4.ip_forward': '1'}),
+        # Revue de sécurité du lot 1
+        'montage permis mais en écriture': lambda c: hub(c)['volumes'][1].pop('read_only'),
+        'montage créé par Docker': lambda c: hub(c)['volumes'][1].update(bind={'create_host_path': True}),
+        'propagation de montage': lambda c: hub(c)['volumes'][1].update(bind={'propagation': 'rshared'}),
+        'sauvegardes montées': lambda c: hub(c)['volumes'].append(
+            {'type': 'bind', 'source': str(root / 'backups'), 'target': '/b', 'read_only': True}),
+        'contexte de construction monté': lambda c: hub(c)['volumes'].append(
+            {'type': 'bind', 'source': str(root / '.build/rpg-hub'), 'target': '/b', 'read_only': True}),
+        'alias sur le réseau Traefik': lambda c: hub(c)['networks'].update(proxy={'aliases': ['hub.jdr.yvenat.eu']}),
+        'adresse fixe': lambda c: hub(c)['networks'].update(proxy={'ipv4_address': '172.18.0.2'}),
+        'Traefik Rule en majuscule': lambda c: hub(c)['labels'].update(
+            {'traefik.http.routers.rpgplat-preprod-rpg-hub.Rule': 'Host(`hub.jdr.yvenat.eu`)'}),
+        'Traefik préfixe en majuscule': lambda c: hub(c)['labels'].update(
+            {'Traefik.http.routers.rpgplat-preprod-x.rule': 'Host(`hub.jdr.yvenat.eu`)'}),
+        'image de la production par registre': lambda c: c['services']['rpg-postgres'].update(
+            image='docker.io/library/rpgplat-hub:1.4.0'),
+        'image par empreinte': lambda c: c['services']['rpg-postgres'].update(image='sha256:' + 'a' * 64),
+        'Dockerfile qui lit une image de la production': lambda c: hub(c)['build'].update(
+            dockerfile_inline='FROM rpgplat-hub:1.4.0\n'),
+        'Dockerfile COPY --from empreinte': lambda c: hub(c)['build'].update(
+            dockerfile_inline='FROM scratch\nCOPY --from=sha256:' + 'b' * 64 + ' / /\n'),
+        'include': lambda c: c.update(include=[{'path': 'x.yaml'}]),
+        'clé de projet inconnue': lambda c: c.update(models={'m': {}}),
     }
     return cases
 
@@ -247,7 +273,10 @@ esac
     calls = (tmp_path / 'docker.log').read_text() if (tmp_path / 'docker.log').exists() else ''
     if allowed:
         assert done.returncode == 0, done.stderr
-        assert 'compose -p rpgplat-preprod -f compose.yaml run --rm --no-deps rpg-hub true' in calls
+        # CE rendu contrôlé est lancé, pas compose.yaml (relu par compose, il pourrait avoir changé entre-temps)
+        assert re.search(r'compose -p rpgplat-preprod --project-directory \S+ -f \S+/compose\.json run --rm --no-deps rpg-hub true',
+                         calls), calls
+        assert '-f compose.yaml run' not in calls
     else:
         assert done.returncode == 5, done.stderr
         assert 'refus : rpg-hub : montage /' in done.stderr and calls == ''

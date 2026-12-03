@@ -6,6 +6,7 @@ routes jouées, et un faux exécuteur note les commandes docker de la préprod.
 import importlib.util
 import io
 import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -341,33 +342,55 @@ def test_un_refus_avant_la_partie_ne_laisse_aucune_depense(tmp_path, monkeypatch
     assert code == 2 and rc.spent(tmp_path, NOW) == (0.0, 0.0)
 
 
+def _guard_runner(calls, config):
+    def runner(argv, env=None):
+        calls.append((argv, dict(env or {})))
+        if 'config' in argv:
+            rendered = json.loads(json.dumps(config))
+            if 'ANTHROPIC_API_KEY' in (env or {}):
+                rendered['services']['rpg-gm-agents']['environment']['ANTHROPIC_API_KEY'] = env['ANTHROPIC_API_KEY']
+            return json.dumps(rendered)
+        return ''
+    return runner
+
+
+GM = {'name': 'rpgplat-preprod', 'services': {'rpg-gm-agents': {'image': 'rpgplat-gm-agents:preprod', 'environment': {}}}}
+
+
 def test_commande_restreinte_configuration_refusee_avant_tout_demarrage(tmp_path, monkeypatch):
-    # Agents de déploiement (lot 1) : en root, la recette applique la liste d'autorisations et sa propre surcharge.
+    # Agents de déploiement (lot 1) : en root, la recette contrôle la configuration rendue avant tout démarrage.
     monkeypatch.setenv('RPG_AGENT_GUARD', '1')
     (tmp_path / '.env').write_text('PLATFORM_DOMAIN=preprod.jdr.yvenat.eu\n')
     calls = []
-
-    def runner(argv, env=None):
-        calls.append((argv, env or {}))
-        return json.dumps({'name': 'rpgplat', 'services': {}}) if 'config' in argv else ''
+    bad = json.loads(json.dumps(GM))
+    bad['services']['rpg-gm-agents']['privileged'] = True
     with pytest.raises(rc.Refused, match='liste d'):
-        with rc.claude_gm_agents('rpgplat-preprod', tmp_path, rc.gm_env('claude-haiku-5-5', 2.0, 'r1'), KEY, runner):
+        with rc.claude_gm_agents('rpgplat-preprod', tmp_path, rc.gm_env('claude-haiku-5-5', 2.0, 'r1'), KEY,
+                                 _guard_runner(calls, bad)):
             pytest.fail('la partie ne doit pas démarrer')
     assert calls and not [argv for argv, _ in calls if 'up' in argv]
     assert str(rc.SCRIPTS.parent / rc.OVERRIDE) in calls[0][0]
-    assert all(KEY not in ' '.join(argv) for argv, _ in calls)
+    assert all(KEY not in ' '.join(argv) and KEY not in env.values() for argv, env in calls)  # rendu sans la clé
 
 
-def test_commande_restreinte_configuration_permise(tmp_path, monkeypatch):
+def test_commande_restreinte_lance_le_rendu_controle_avec_la_cle_au_lancement_seulement(tmp_path, monkeypatch):
     monkeypatch.setenv('RPG_AGENT_GUARD', '1')
+    monkeypatch.setenv('RPG_AGENT_RENDER_USER', 'rpg-preprod')
     (tmp_path / '.env').write_text('PLATFORM_DOMAIN=preprod.jdr.yvenat.eu\n')
-    calls = []
+    calls, seen = [], {}
 
     def runner(argv, env=None):
-        calls.append((argv, env or {}))
-        return json.dumps({'name': 'rpgplat-preprod', 'services': {}}) if 'config' in argv else ''
+        if 'up' in argv:
+            path = argv[argv.index('-f') + 1]
+            seen[path] = open(path).read()
+        return _guard_runner(calls, GM)(argv, env)
     with rc.claude_gm_agents('rpgplat-preprod', tmp_path, rc.gm_env('claude-haiku-5-5', 2.0, 'r1'), KEY, runner):
         pass
+    renders = [argv for argv, _ in calls if 'config' in argv]
+    assert renders and all(argv[:3] == ['runuser', '-u', 'rpg-preprod'] for argv in renders)
     up, back = [c for c in calls if 'up' in c[0]]
-    assert str(rc.SCRIPTS.parent / rc.OVERRIDE) in up[0] and up[1]['ANTHROPIC_API_KEY'] == KEY
-    assert 'ANTHROPIC_API_KEY' not in back[1]
+    assert up[1]['ANTHROPIC_API_KEY'] == KEY and 'ANTHROPIC_API_KEY' not in back[1]
+    keyed = seen[up[0][up[0].index('-f') + 1]]
+    assert '${ANTHROPIC_API_KEY}' in keyed and KEY not in keyed
+    assert all(not os.path.exists(path) for path in seen)  # fichiers rendus effacés
+    assert all(KEY not in ' '.join(argv) for argv, _ in calls)

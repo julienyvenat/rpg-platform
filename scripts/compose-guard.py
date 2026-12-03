@@ -9,6 +9,9 @@ Utilisé par la commande restreinte des agents de déploiement (docs/deploiement
 root avec le code de `main` : sans ce contrôle, un compose de `main` pourrait monter le dossier de production, le socket
 Docker, rejoindre le réseau de la base de production, réutiliser un volume `rpgplat_*`, remplacer une image de la
 production ou capter son trafic par une règle Traefik. Principe : tout ce qui n'est pas explicitement permis est refusé.
+La configuration contrôlée est celle que compose lance ensuite (fichier rendu, voir platform.sh) : aucun fichier ne peut
+changer entre les deux. Les montages de l'hôte sont en lecture seule et pris dans une liste fixe (BINDS) : aucun conteneur
+ne peut y poser un lien symbolique que Docker suivrait au prochain démarrage.
 """
 import argparse
 import json
@@ -18,24 +21,56 @@ import re
 import sys
 
 PROXY_NETWORK = 'proxy-rpg'
+# Seules sources de montage de l'hôte permises, relatives à $PREPROD, toujours en lecture seule.
+BINDS = {'deploy/postgres/init', '.local/hub-identity/media', '.local/hub-identity/table', '.local/hub-identity/codex',
+         '.local/hub-identity/characters'}
 
 SERVICE_KEYS = {
     'build', 'cap_drop', 'command', 'depends_on', 'entrypoint', 'environment', 'healthcheck', 'image', 'labels',
-    'networks', 'read_only', 'restart', 'security_opt', 'tmpfs', 'user', 'volumes', 'env_file', 'working_dir',
+    'networks', 'read_only', 'restart', 'security_opt', 'tmpfs', 'user', 'volumes', 'working_dir',
     'stop_grace_period', 'stop_signal', 'init', 'expose', 'hostname', 'extra_hosts', 'mem_limit', 'mem_reservation',
-    'cpus', 'pids_limit', 'shm_size', 'ulimits', 'pull_policy', 'platform', 'profiles', 'stdin_open', 'tty', 'secrets',
-    'configs', 'logging', 'deploy', 'scale',
+    'cpus', 'pids_limit', 'shm_size', 'ulimits', 'pull_policy', 'platform', 'profiles', 'stdin_open', 'tty', 'logging',
+    'deploy', 'scale',
 }
 BUILD_KEYS = {'context', 'dockerfile', 'dockerfile_inline', 'target', 'args', 'labels', 'pull', 'no_cache', 'shm_size',
               'tags'}
 VOLUME_KEYS = {'name', 'labels', 'driver'}
 NETWORK_KEYS = {'name', 'ipam', 'internal', 'external', 'labels', 'driver', 'attachable', 'enable_ipv6'}
-FILE_KEYS = {'name', 'file', 'environment', 'content'}
 SECURITY_OPTS = {'no-new-privileges:true', 'no-new-privileges=true', 'no-new-privileges'}
 LOGGING_DRIVERS = {None, 'json-file', 'local'}
 DEPLOY_KEYS = {'resources', 'restart_policy', 'replicas'}
 MOUNT_TYPES = {'bind', 'volume', 'tmpfs'}
 BUILT_IMAGE = re.compile(r'^rpgplat-[a-z0-9-]+:preprod$')
+IMAGE_MENTION = re.compile(r'rpgplat-[a-z0-9-]+(?::([\w.-]+))?|sha256:[0-9a-f]+', re.I)
+
+
+def _image(ref):
+    """Référence d'image sans registre par défaut (docker.io/library/x = x)."""
+    ref = str(ref or '')
+    for prefix in ('docker.io/library/', 'index.docker.io/library/', 'docker.io/', 'library/'):
+        if ref.lower().startswith(prefix):
+            return ref[len(prefix):]
+    return ref
+
+
+def _dockerfile_mentions(text):
+    """Images de la production (rpgplat-* hors :preprod) ou désignées par empreinte, citées par un Dockerfile."""
+    bad = []
+    for m in IMAGE_MENTION.finditer(text):
+        if m.group(0).lower().startswith('sha256:') or (m.group(1) or '') != 'preprod':
+            bad.append(m.group(0))
+    return bad
+
+
+def _bind_source(path, root):
+    """Source de montage permise : exactement un chemin de BINDS sous root, sans aucun lien symbolique sur le chemin."""
+    try:
+        real = Path(os.path.realpath(path, strict=True))
+    except (OSError, ValueError):
+        return f'{path} introuvable'
+    if real not in {root / rel for rel in BINDS}:  # résolu : un lien intermédiaire mènerait ailleurs
+        return f'{path} → {real} : seuls {", ".join(sorted(BINDS))} de la préprod peuvent être montés'
+    return None
 
 
 def _inside(path, root):
@@ -86,10 +121,11 @@ def _rule_ok(rule, domain):
     return False
 
 
-def _labels(service_name, labels, project, domain, refuse):
+def _labels(service_name, labels, project, domain, proxy, refuse):
     if isinstance(labels, list):
         labels = dict(item.split('=', 1) if '=' in item else (item, '') for item in labels)
     for key, value in (labels or {}).items():
+        key = key.lower()  # Traefik lit les étiquettes sans tenir compte de la casse
         if key.startswith('com.docker.compose.'):
             refuse(f'{service_name} : étiquette réservée à compose {key}')
         if not key.startswith('traefik.'):
@@ -98,17 +134,17 @@ def _labels(service_name, labels, project, domain, refuse):
         if parts[1] in ('tcp', 'udp'):
             refuse(f'{service_name} : routage Traefik {parts[1]} interdit ({key})')
         elif parts[1] == 'http' and len(parts) > 3:
-            if not parts[3].startswith(project + '-'):
+            if not parts[3].startswith(project.lower() + '-'):
                 refuse(f'{service_name} : nom Traefik {parts[3]} hors du projet {project}')
             if parts[2] == 'routers' and parts[-1] == 'rule' and not _rule_ok(str(value), domain):
                 refuse(f'{service_name} : règle Traefik {value!r} plus large que {domain}')
-        elif key == 'traefik.docker.network' and value != PROXY_NETWORK:
-            refuse(f'{service_name} : traefik.docker.network={value} (seul {PROXY_NETWORK} est permis)')
+        elif key == 'traefik.docker.network' and value != proxy:
+            refuse(f'{service_name} : traefik.docker.network={value} (seul {proxy} est permis)')
         elif parts[1] not in ('http', 'enable', 'docker'):
             refuse(f'{service_name} : étiquette Traefik {key} non permise')
 
 
-def check(config, root, project, domain):
+def check(config, root, project, domain, proxy=PROXY_NETWORK):
     """Écarts de `config` (sortie JSON de docker compose config) à la liste d'autorisations ; [] si tout est permis."""
     errors = []
     refuse = errors.append
@@ -137,22 +173,19 @@ def check(config, root, project, domain):
             refuse(f'réseau {key} : clé {bad} non permise')
         name = net.get('name', f'{project}_{key}')
         if net.get('external'):
-            if name != PROXY_NETWORK:
-                refuse(f'réseau {key} : externe {name} (seul {PROXY_NETWORK} est permis)')
+            if name != proxy:
+                refuse(f'réseau {key} : externe {name} (seul {proxy} est permis)')
         elif not str(name).startswith(project + '_'):
             refuse(f'réseau {key} : nom {name} hors du projet')
         if net.get('driver') not in (None, 'bridge'):
             refuse(f'réseau {key} : pilote {net.get("driver")}')
 
-    for kind in ('secrets', 'configs'):
-        for key, item in (config.get(kind) or {}).items():
-            item = item or {}
-            for bad in sorted(set(item) - FILE_KEYS):
-                refuse(f'{kind} {key} : clé {bad} non permise')
-            if 'file' in item:
-                why = _inside(item['file'], root)
-                if why:
-                    refuse(f'{kind} {key} : fichier {why}')
+    for kind in ('secrets', 'configs', 'include'):
+        if config.get(kind):
+            refuse(f'{kind} au niveau du projet non permis')
+    for bad in sorted(set(config) - {'name', 'services', 'volumes', 'networks'}):
+        if not bad.startswith('x-'):
+            refuse(f'clé {bad} non permise au niveau du projet')
 
     for name, svc in (config.get('services') or {}).items():
         for bad in sorted(set(svc) - SERVICE_KEYS):
@@ -174,32 +207,28 @@ def check(config, root, project, domain):
             if kind not in MOUNT_TYPES:
                 refuse(f'{name} : montage {kind} non permis')
             elif kind == 'bind':
-                why = _inside(mount.get('source', ''), root)
+                why = _bind_source(mount.get('source', ''), root)
                 if why:
                     refuse(f'{name} : montage {why}')
+                if not mount.get('read_only'):
+                    refuse(f'{name} : montage {mount.get("source")} en écriture (lecture seule exigée)')
+                if (mount.get('bind') or {}).get('create_host_path'):
+                    refuse(f'{name} : montage {mount.get("source")} créé par Docker')
+                for bad in sorted(set(mount.get('bind') or {}) - {'create_host_path', 'selinux'}):
+                    refuse(f'{name} : option de montage {bad}')
             elif kind == 'volume':
                 if mount.get('source') not in volumes:
                     refuse(f'{name} : volume {mount.get("source")!r} non déclaré dans le projet')
                 if (mount.get('volume') or {}).get('subpath'):
                     refuse(f'{name} : sous-chemin de volume')
 
-        env_files = svc.get('env_file') or []
-        for item in [env_files] if isinstance(env_files, (str, dict)) else env_files:
-            path = item.get('path') if isinstance(item, dict) else item
-            why = _inside(path, root)
-            if why:
-                refuse(f'{name} : env_file {why}')
-
-        for net in svc.get('networks') or {}:
+        for net, settings in (svc.get('networks') or {}).items():
             if net not in networks:
                 refuse(f'{name} : réseau {net} non déclaré')
-        for kind in ('secrets', 'configs'):
-            for ref in svc.get(kind) or []:
-                source = ref.get('source') if isinstance(ref, dict) else ref
-                if source not in (config.get(kind) or {}):
-                    refuse(f'{name} : {kind} {source} non déclaré')
+            if settings:  # alias, adresse fixe… : un alias sur le réseau Traefik détournerait un nom de la production
+                refuse(f'{name} : réglages du réseau {net} non permis ({", ".join(sorted(settings))})')
 
-        image = svc.get('image', '')
+        image = _image(svc.get('image', ''))
         build = svc.get('build')
         if build is not None:
             build = {'context': build} if isinstance(build, str) else build
@@ -212,18 +241,23 @@ def check(config, root, project, domain):
                 why = _inside(context, root)
                 if why:
                     refuse(f'{name} : contexte de construction {why}')
-                elif build.get('dockerfile') and not build.get('dockerfile_inline'):
-                    dockerfile = Path(context, build['dockerfile'])
-                    why = _inside(dockerfile, root)
-                    if why:
-                        refuse(f'{name} : Dockerfile {why}')
-            for tag in [image] + list(build.get('tags') or []):
+                else:
+                    text = build.get('dockerfile_inline')
+                    if text is None:
+                        dockerfile = Path(context, build.get('dockerfile') or 'Dockerfile')
+                        why = _inside(dockerfile, root)
+                        text = '' if why else dockerfile.read_text(errors='replace')
+                        if why:
+                            refuse(f'{name} : Dockerfile {why}')
+                    for bad in _dockerfile_mentions(text):
+                        refuse(f'{name} : le Dockerfile cite l\'image {bad} (seules les images :preprod du projet)')
+            for tag in [image] + [_image(t) for t in build.get('tags') or []]:
                 if not BUILT_IMAGE.match(str(tag)):
                     refuse(f'{name} : image construite {tag!r} (attendu rpgplat-<service>:preprod)')
-        elif str(image).startswith('rpgplat-') and not BUILT_IMAGE.match(str(image)):
-            refuse(f'{name} : image {image!r} de la production')
+        elif _dockerfile_mentions(image) and not BUILT_IMAGE.match(image):
+            refuse(f'{name} : image {image!r} de la production ou désignée par empreinte')
 
-        _labels(name, svc.get('labels'), project, domain, refuse)
+        _labels(name, svc.get('labels'), project, domain, proxy, refuse)
     return errors
 
 
@@ -232,13 +266,14 @@ def main(argv=None, stdin=sys.stdin):
     parser.add_argument('--root', required=True)
     parser.add_argument('--project', required=True)
     parser.add_argument('--domain', required=True)
+    parser.add_argument('--proxy-network', default=PROXY_NETWORK)
     args = parser.parse_args(argv)
     try:
         config = json.load(stdin)
     except ValueError as exc:
         print(f'refus : configuration compose illisible ({exc})')
         return 1
-    errors = check(config, args.root, args.project, args.domain)
+    errors = check(config, args.root, args.project, args.domain, args.proxy_network)
     for error in errors:
         print(f'refus : {error}')
     return 1 if errors else 0

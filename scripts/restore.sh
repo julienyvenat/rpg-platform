@@ -87,7 +87,7 @@ for vol in "${VOLS[@]}"; do
   owner_gid="$(env_value "${prefix}_GID")"; owner_gid="${owner_gid:-10001}"
   [[ "$owner_uid" =~ ^[1-9][0-9]*$ ]] && [[ "$owner_gid" =~ ^[1-9][0-9]*$ ]] \
     || die "UID/GID non root numériques requis pour $vol"
-  python3 - "$WORK/$vol.tar" "$owner_uid" "$owner_gid" <<'PY' || die "archive $vol refusée (contenu dangereux)"
+  python3 -I - "$WORK/$vol.tar" "$owner_uid" "$owner_gid" <<'PY' || die "archive $vol refusée (contenu dangereux)"
 import sys, tarfile
 uid, gid = int(sys.argv[2]), int(sys.argv[3])
 with tarfile.open(sys.argv[1]) as t:
