@@ -684,7 +684,8 @@ def result(*, label, mode, seed, broken, started, seconds, demo, commits, model=
     test = next((t for t in (costs or {}).get('tests', []) if t['run'] == label), {})
     provider = f'Claude API ({claude.MODELS[model]}, plafond {cap:g} $)' if model else 'faux fournisseur réactif'
     return {'label': label, 'date': started.isoformat(), 'mode': mode, 'provider': provider, 'model': model, 'cap': cap,
-            'cost': test.get('cost', 0.0), 'calls': test.get('calls', 0), 'seed': seed, 'broken': broken, 'seconds': round(seconds, 1), 'commits': commits,
+            'cost': test.get('cost', 0.0), 'calls': test.get('calls', 0), 'seed': seed, 'broken': broken,
+            'seconds': round(seconds, 1), 'commits': commits,
             'counts': counts, 'fingerprint': demo.fingerprint(), 'steps': steps, 'deroule': demo.log}
 
 
