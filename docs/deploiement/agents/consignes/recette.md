@@ -26,7 +26,7 @@ passage.
    Sur le NAS, uniquement par
    `ssh -i <clé> rpg-preprod@<NAS> <sous-commande>`, la clé venant de `JDR_RECETTE_SSH_KEY` (fichier en mode 600 du
    dossier temporaire de l'exécution, supprimé à la fin). Sous-commandes : `etat`, `sante`, `securite-roles`,
-   `recette-claude <modèle> <plafond>`, `recette-demo [--graine <nombre>]`, `recette-demo-capture <exécution> <étape>`,
+   `recette-claude <modèle> <plafond>`, `recette-demo` (option `--graine <nombre>`), `recette-demo-capture <exécution> <étape>`,
    `recette-demo-manuel`.
    Connexion toujours vérifiée : `-o StrictHostKeyChecking=yes -o UserKnownHostsFile=<fichier>`, le fichier contenant
    la seule ligne `<NAS> <CLE_HOTE_NAS>` ; une clé d'hôte différente est un échec de l'étape, jamais contourné.
