@@ -6,7 +6,8 @@
 # Déroulé : 1) somme de contrôle des fichiers chiffrés, 2) déchiffrement COMPLET vers un espace temporaire 700 (RPG_RESTORE_TMPDIR,
 # défaut $XDG_RUNTIME_DIR sinon /tmp), supprimé en sortie quoi qu'il arrive, 3) validation des archives (pas de chemin absolu ni de « .. », aucun lien, propriétaire = UID du
 # service, aucun bit setuid/setgid/sticky) -- tout cela AVANT toute action destructive, 4) arrêt des services applicatifs du projet (pas
-# Postgres), remplacement des bases puis des volumes. Les services restent arrêtés : relancer up puis smoke.
+# Postgres), bases supprimées puis recréées par 10-roles.sh et remplies, puis volumes remplacés. Les services restent
+# arrêtés : relancer up puis smoke.
 set -euo pipefail
 
 # Scripts (cette copie) et dossier de travail : RPG_PLATFORM_ROOT les sépare pour la commande restreinte des agents de
@@ -116,14 +117,22 @@ by_label() { docker ps -aq --filter "label=com.docker.compose.project=$PROJECT" 
 PG="$(by_label rpg-postgres)"
 [ -n "$PG" ] && [ "$(docker inspect -f '{{.State.Running}}' "$PG")" = true ] || die "démarrer Postgres d'abord (scripts/platform.sh up)"
 IMAGE="$(docker inspect -f '{{.Config.Image}}' "$PG")"
+# Chaque base est recréée par le script d'initialisation monté dans Postgres : vérifié avant toute action destructive.
+docker exec "$PG" test -f /docker-entrypoint-initdb.d/10-roles.sh \
+  || die "/docker-entrypoint-initdb.d/10-roles.sh absent du conteneur Postgres (POSTGRES_INIT_DIRECTORY) : rien n'a été modifié"
 
 for s in rpg-table rpg-gm-agents rpg-characters rpg-codex rpg-media rpg-hub rpg-rules; do
   c="$(by_label "$s")"; if [ -n "$c" ]; then docker stop "$c" >/dev/null; echo "arrêté : $s"; fi
 done
 
 for db in "${DBS[@]}"; do
-  # Script constant ; le nom de base (liste blanche) est un argument positionnel. --clean --if-exists : remplace les objets ;
-  # propriétaires et droits viennent du dump (les rôles existent déjà via l'init).
+  # Base supprimée puis recréée vide par 10-roles.sh (propriétaire, droits, extensions) : pg_restore --clean ne supprime que
+  # les objets de la sauvegarde, et une table ajoutée depuis (migration) bloquait la suppression de ses dépendances (YVE-280).
+  # Scripts constants ; le nom de base (liste blanche) est un argument positionnel.
+  docker exec -i "$PG" sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" exec psql -X -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -U rpg_admin -d postgres -v db="$1"' sh "$db" \
+    <<<"SELECT format('DROP DATABASE IF EXISTS %I WITH (FORCE)', :'db') \gexec"
+  docker exec "$PG" sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" PGHOST=127.0.0.1 exec bash /docker-entrypoint-initdb.d/10-roles.sh' >/dev/null
+  # Propriétaires et droits des objets viennent du dump (les rôles existent déjà via l'init).
   docker exec -i "$PG" sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" exec pg_restore -h 127.0.0.1 -U rpg_admin -d "$1" --clean --if-exists --exit-on-error' sh "$db" < "$WORK/$db.dump"
   echo "base $db restaurée"
 done

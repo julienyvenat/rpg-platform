@@ -19,6 +19,10 @@ Tu es réveillé quand un passage (« Passage en préprod — … ») t'est assi
    Connexion toujours vérifiée : `-o StrictHostKeyChecking=yes -o UserKnownHostsFile=<fichier>`, le fichier contenant
    la seule ligne `<NAS> <CLE_HOTE_NAS>` ; une clé d'hôte différente est un échec de l'étape, jamais contourné.
    Une réponse `refus : …` (code 64) est un échec de l'étape : ne reformule pas la commande pour la faire passer.
+   Durée : `deployer`, `test-restauration` et `remettre` reconstruisent et redémarrent les services, soit plusieurs
+   minutes. Attends toujours la fin et le code de sortie : jamais de `timeout` sous 1800 s ; si ton outil d'exécution
+   coupe plus tôt, lance la commande en arrière-plan, sa sortie dans un fichier du dossier temporaire, et attends qu'elle
+   se termine. Une commande coupée de ton côté continue sur le NAS et la préprod reste occupée : c'est un échec de l'étape.
 4. Dans l'ordre : `etat`, `sauvegarder` (note le nom de la sauvegarde), `deployer`, `donnees-de-test`, `sante`,
    `test-restauration` (attendu : `test de restauration du <JJ/MM/AAAA> : PASS`, code 0 ; la recette le reprend pour
    la case 7 de la checklist).
