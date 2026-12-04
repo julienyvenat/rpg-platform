@@ -57,7 +57,7 @@ seul réseau Traefik de la préprod ; le joueur s'y connecte avec son compte de 
 
 Le rapport met les étapes échouées **en tête**, avec leur capture ; code 1 s'il y en a, 0 sinon, 2 si le lancement est
 refusé. Il ne contient ni secret MJ de la démo ni lien d'invitation. `--casser <étape>` fait échouer une étape
-volontairement, pour vérifier le rapport. Durée mesurée sur la pile locale : environ 2 minutes pour les 14 étapes.
+volontairement, pour vérifier le rapport. Durée mesurée sur la pile locale : environ 2 minutes pour les 16 étapes.
 
 ## Jouer la démo à la main (PRS-16)
 
@@ -70,7 +70,10 @@ production.
 
 Un débutant seul joue aussi la démo en deux clics, sans clé : « Essayer une démo » sur l'accueil du hub, puis un
 personnage prêt (étapes `arrivee-deux-clics` et `arrivee-faux-fournisseur`). La partie est hébergée par le compte
-système `@demo` du hub, sans la mise en place automatique ci-dessus.
+système `@demo` du hub, sans la mise en place automatique ci-dessus. L'exécution automatique joue ces deux étapes avec `preprod-joueur2` : elle
+vérifie que la partie est une démo où il n'est que joueur, que le faux fournisseur y joue un tour, et que la partie au MJ IA
+de l'hôte n'est pas une démo (le refus du faux fournisseur hors démo, en production, est vérifié par les tests de
+gm-agents : la recette sert gm-agents en `dev`).
 
 Avec `--claude`, la même démo est jouée par Claude API : mêmes plafonds que la recette Claude (2 $ par lancement en
 Haiku, 10 $ en Sonnet, 20 $ par jour, historique de dépense commun), gm-agents recréé avec la clé le temps de la démo
