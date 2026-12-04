@@ -28,7 +28,7 @@ PROXY_NETWORK = 'proxy-rpg'
 BINDS_ROOT = '/var/lib/rpg-preprod/binds'
 # Seules sources de montage de l'hôte permises, relatives à BINDS_ROOT (root, hors de $PREPROD), en lecture seule.
 BINDS = {'postgres-init', 'hub-identity/media', 'hub-identity/table', 'hub-identity/codex', 'hub-identity/characters',
-         'provider-key/hub', 'provider-key/media'}
+         'provider-key/hub', 'provider-key/media', 'provider-key/gm-agents'}
 SOURCE_KEYS = re.compile(r"""(?:^|[\s{,"'])(include|extends|env_file|label_file)["']?\s*:""", re.M)
 UNESCAPED = re.compile(r'\$')
 

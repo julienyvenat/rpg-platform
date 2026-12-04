@@ -126,6 +126,8 @@ def run_platform(root, *args):
     marker = root / 'docker-called'
     env = {key: value for key, value in os.environ.items() if not key.startswith(('RPG_', 'COMPOSE_'))}
     env['BASH_FUNC_docker%%'] = f'() {{ touch {marker}; return 0; }}'
+    # Production : aucun fournisseur de la plateforme (lots 2 et 3), sinon platform.sh refuse avant la documentation.
+    env.update(LLM_PROVIDER='none', GM_AGENTS_FREE_ONLY='false')
     result = subprocess.run([str(root / 'scripts/platform.sh'), *args], cwd=root, env=env,
                             capture_output=True, text=True, timeout=60)
     return result, marker.exists()
@@ -179,8 +181,12 @@ def test_master_key_and_startup_controls_are_documented():
     for part in ('HUB_PROVIDER_KEY_FILE', 'MEDIA_CREDENTIAL_KEY_FILE', 'master.key', 'LLM_PROVIDER=fake', 'GM_AGENTS_ENV',
                  'ANTHROPIC_API_KEY', 'Clé maître des fournisseurs'):
         assert part in secrets, part
+    # Lots 2 et 3 : gm-agents déchiffre la clé du membre avec la même clé maître ; aucun fournisseur de la plateforme.
+    for part in ('GM_AGENTS_PROVIDER_KEY_FILE', 'GM_AGENTS_PROVIDER_KEY_DIRECTORY', 'LLM_PROVIDER=none',
+                 'GM_AGENTS_FREE_ONLY=false', '0011'):
+        assert part in secrets, part
     preprod = (docs / '05-mise-en-preprod.md').read_text()
     assert 'master.key' in preprod and 'provider-key' in preprod
     checklist = (docs / '06-checklist-production.md').read_text()
-    for part in ('master.key', 'LLM_PROVIDER', 'ANTHROPIC_API_KEY'):
+    for part in ('master.key', 'LLM_PROVIDER', 'ANTHROPIC_API_KEY', 'GM_AGENTS', 'LLM_PROVIDER=none'):
         assert part in checklist, part

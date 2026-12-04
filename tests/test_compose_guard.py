@@ -86,7 +86,7 @@ def test_the_provider_master_key_folders_may_be_mounted(preprod):
     """Clé maître des fournisseurs d'IA (CDC Fournisseurs d'IA, lot 6) : copie de root sous binds, comme hub-identity."""
     root, _ = preprod
     config = base(root)
-    for svc in ('hub', 'media'):
+    for svc in ('hub', 'media', 'gm-agents'):
         (root.parent / 'binds/provider-key' / svc).mkdir(parents=True)
         config['services']['rpg-hub']['volumes'].append(
             {'type': 'bind', 'source': str(root.parent / 'binds/provider-key' / svc), 'target': f'/run/{svc}',
@@ -253,7 +253,7 @@ def test_the_real_compose_file_passes_the_guard(tmp_path):
     shutil.copytree(ROOT / 'deploy/postgres/init', binds / 'postgres-init')
     for svc in ('table', 'codex', 'characters', 'media'):
         (binds / 'hub-identity' / svc).mkdir(parents=True)
-    for svc in ('hub', 'media'):
+    for svc in ('hub', 'media', 'gm-agents'):
         (binds / 'provider-key' / svc).mkdir(parents=True)
     for repo in ('rpg-hub', 'rpg-rules', 'rpg-media', 'rpg-characters', 'rpg-codex', 'rpg-gm-agents', 'rpg-table'):
         (root / '.build' / repo).mkdir(parents=True)
@@ -264,6 +264,7 @@ def test_the_real_compose_file_passes_the_guard(tmp_path):
         ('MEDIA_HUB_TOKEN_DIRECTORY', 'media'), ('TABLE_HUB_SECRET_DIRECTORY', 'table'),
         ('CODEX_HUB_SECRET_DIRECTORY', 'codex'), ('CHARACTERS_HUB_SECRET_DIRECTORY', 'characters')))
     env += f'HUB_PROVIDER_KEY_DIRECTORY={binds}/provider-key/hub\nMEDIA_PROVIDER_KEY_DIRECTORY={binds}/provider-key/media\n'
+    env += f'GM_AGENTS_PROVIDER_KEY_DIRECTORY={binds}/provider-key/gm-agents\n'
     (root / '.env').write_text(env)
     assert guard.check_sources([root / 'compose.yaml']) == []
     done = subprocess.run(['docker', 'compose', '-p', PROJECT, '-f', 'compose.yaml', 'config', '--format', 'json'],

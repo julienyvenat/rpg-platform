@@ -22,7 +22,8 @@
 #   - hors préprod, `up` / `run` / `deploy` sans `--local` refusent de partir (code 2) si ANTHROPIC_API_KEY (clé Claude API de test)
 #     est dans le shell ou le fichier d'environnement (CA-16).
 #   - hors préprod, `up` / `run` / `deploy` sans `--local` refusent aussi de partir (code 2) avec le faux fournisseur réactif de
-#     gm-agents (LLM_PROVIDER=fake) ou GM_AGENTS_ENV autre que production (CDC Fournisseurs d'IA, FIP-3, lot 6).
+#     gm-agents (LLM_PROVIDER=fake) ou GM_AGENTS_ENV autre que production (CDC Fournisseurs d'IA, FIP-3, lot 6), et sans
+#     LLM_PROVIDER=none et GM_AGENTS_FREE_ONLY=false : aucun fournisseur de la plateforme en production (lots 2 et 3).
 # Rien ne publie, ne pousse ni ne touche aux conteneurs hors du projet nommé.
 set -euo pipefail
 
@@ -92,6 +93,15 @@ if [ "$LOCAL" != 1 ] && [[ "${PROJECT,,}" != rpgplat-preprod* ]] && { [ "$CMD" =
   fi
   if [ -n "$_gm_env" ] && [ "${_gm_env,,}" != production ]; then
     echo "erreur : GM_AGENTS_ENV=$_gm_env (shell ou fichier d'environnement) : gm-agents admettrait le faux fournisseur réactif, la production refuse de démarrer ; le retirer (docs/deploiement/04-secrets.md)" >&2; exit 2
+  fi
+  # Aucun fournisseur payé par la plateforme (FIP-3, lots 2 et 3) : seules les clés des membres servent ; gm-agents refuse
+  # aussi de démarrer autrement (server_provider_in_production), et le mode gratuit exigerait OpenRouter.
+  if [ "${_provider,,}" != none ]; then
+    echo "erreur : LLM_PROVIDER=${_provider:-(vide, openrouter par défaut)} : en production la plateforme ne fournit aucune IA, seules les clés des membres servent ; poser LLM_PROVIDER=none (docs/deploiement/04-secrets.md)" >&2; exit 2
+  fi
+  _free="$(python3 "$SCRIPTS/env-value.py" GM_AGENTS_FREE_ONLY | tr -d '[:space:]')"
+  if [ "${_free,,}" != false ]; then
+    echo "erreur : GM_AGENTS_FREE_ONLY=${_free:-(vide, true par défaut)} : en production (LLM_PROVIDER=none), gm-agents refuserait de démarrer ; poser GM_AGENTS_FREE_ONLY=false (docs/deploiement/04-secrets.md)" >&2; exit 2
   fi
 fi
 
@@ -215,9 +225,9 @@ cmd_env_init() {  # env-init [domaine]
     sed -i "s/^TRAEFIK_NETWORK=.*/TRAEFIK_NETWORK=$PROJECT-proxy/" .env
     # Bootstrap smoke only; real free release tests enable the strict guard.
     sed -i 's/^GM_AGENTS_FREE_ONLY=.*/GM_AGENTS_FREE_ONLY=false/' .env
-    # Essai local : valeurs factices non secrètes pour que gm-agents démarre en mode production (aucun appel LLM n'est émis).
-    sed -i 's/^LLM_PROVIDER=.*/LLM_PROVIDER=openrouter/; s/^OPENROUTER_API_KEY=.*/OPENROUTER_API_KEY=local-test-not-a-key/; s/^MODEL_ROUTER=.*/MODEL_ROUTER=local\/test/; s/^MODEL_ARBITER=.*/MODEL_ARBITER=local\/test/; s/^MODEL_NARRATOR=.*/MODEL_NARRATOR=local\/test/; s/^MODEL_DIRECTOR=.*/MODEL_DIRECTOR=local\/test/; s/^MODEL_ARCHITECT=.*/MODEL_ARCHITECT=local\/test/' .env
-    sed -i "s#^LLM_PRICES=.*#LLM_PRICES={\"local/test\": {\"input\": 0.0, \"output\": 0.0}}#" .env
+    # Essai local : gm-agents démarre en mode production sans aucun fournisseur du serveur (LLM_PROVIDER=none, FIP-3) ;
+    # seule une partie dont l'hôte a choisi la clé d'un membre appelle un modèle.
+    sed -i 's/^LLM_PROVIDER=.*/LLM_PROVIDER=none/' .env
   fi
   [ -n "$domain" ] && sed -i "s/^PLATFORM_DOMAIN=.*/PLATFORM_DOMAIN=$domain/" .env
   local tag=""
@@ -261,7 +271,7 @@ prepare_secret_dir() {
 }
 
 # Dossier de la clé maître des fournisseurs d'IA d'un service (monté en lecture seule sur /run/provider-key, fichier
-# master.key placé PAR L'OPÉRATEUR, même contenu pour hub et media). Crée le dossier s'il manque (700), ne crée jamais la clé.
+# master.key placé PAR L'OPÉRATEUR, même contenu pour hub, media et gm-agents). Crée le dossier s'il manque (700), ne crée jamais la clé.
 # prepare_provider_key_dir <service> <PREFIXE_VARIABLES>   ex. hub HUB (HUB_PROVIDER_KEY_DIRECTORY, HUB_UID)
 prepare_provider_key_dir() {
   local svc="$1" prefix="$2" dir uid
@@ -321,6 +331,7 @@ cmd_prepare() {
   prepare_secret_dir characters CHARACTERS
   prepare_provider_key_dir hub HUB
   prepare_provider_key_dir media MEDIA
+  prepare_provider_key_dir gm-agents GM_AGENTS
   if [ "$LOCAL" = 1 ]; then "$SCRIPTS/local-tls.sh" "$(env_value PLATFORM_DOMAIN)"; local_ca_bundle; fi
   cmd_export_contexts
 }

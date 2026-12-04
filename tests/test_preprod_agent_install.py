@@ -80,6 +80,7 @@ def test_reinstall_keeps_the_public_keys_once_the_private_ones_are_shredded():
 
 def test_provider_master_key_folders_are_copied_out_of_the_preprod():
     """Clé maître des fournisseurs d'IA (lot 6) : montée depuis binds, jamais depuis $PREPROD (liste d'autorisations)."""
-    assert 'for svc in hub media' in TEXT and '$PREPROD/.local/provider-key/$svc' in TEXT
-    for key, sub in (('HUB_PROVIDER_KEY_DIRECTORY', 'hub'), ('MEDIA_PROVIDER_KEY_DIRECTORY', 'media')):
+    assert 'for svc in hub media gm-agents' in TEXT and '$PREPROD/.local/provider-key/$svc' in TEXT
+    for key, sub in (('HUB_PROVIDER_KEY_DIRECTORY', 'hub'), ('MEDIA_PROVIDER_KEY_DIRECTORY', 'media'),
+                     ('GM_AGENTS_PROVIDER_KEY_DIRECTORY', 'gm-agents')):
         assert f"'{key}': f'{{binds}}/provider-key/{sub}'" in TEXT

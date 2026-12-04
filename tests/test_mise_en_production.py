@@ -52,7 +52,8 @@ def platform(tmp_path):
     shutil.copytree(ROOT / 'docs', root / 'docs')
     for name, body in (('backup.sh', FAKE_BACKUP), ('restore.sh', FAKE_RESTORE), ('smoke-test.sh', FAKE_SMOKE)):
         (root / 'scripts' / name).write_text(body)
-    (root / '.env').write_text(f'PLATFORM_DOMAIN=jdr.yvenat.eu\nBACKUP_AGE_RECIPIENT={RECIPIENT}\n')
+    (root / '.env').write_text(f'PLATFORM_DOMAIN=jdr.yvenat.eu\nBACKUP_AGE_RECIPIENT={RECIPIENT}\n'
+                               'LLM_PROVIDER=none\nGM_AGENTS_FREE_ONLY=false\n')  # aucun fournisseur de la plateforme
     git(root, 'init', '-q')
     versions = {'rpg-platform': [commit(root, 'v1')]}
     for service in SERVICES:

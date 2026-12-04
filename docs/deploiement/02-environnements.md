@@ -15,7 +15,7 @@ les données et les clés changent. Chemin de toute mise à jour : **local → p
 | Bases et médias | volumes du projet de test, supprimés par `down -v` | volumes `rpgplat-preprod_*` : propres à la préprod | volumes `rpgplat_*` |
 | Données | vides ou recette | données de test et partie de démo « Le Phare des Brumes », **aucun vrai compte ni univers** de joueur | données réelles |
 | Comptes | administrateur de test | comptes de test `preprod-admin`, `preprod-mj`, `preprod-hote`, `preprod-joueur1` à `3` (`preprod seed`) | comptes réels |
-| Fournisseur d'IA | valeurs factices (aucun appel) ou `LLM_PROVIDER=fake` en recette | clés de test, plafonds bas ; **clé Claude API seulement ici** | clés de production ; **jamais** de clé Claude API de test |
+| Fournisseur d'IA | valeurs factices (aucun appel) ou `LLM_PROVIDER=fake` en recette | clés de test, plafonds bas ; **clé Claude API seulement ici** | aucune clé de la plateforme (`LLM_PROVIDER=none`) : clés des membres, chiffrées au hub ; **jamais** de clé Claude API de test |
 | Qui déploie | développeur / agent | agents, en suivant [5. Mise en préprod](05-mise-en-preprod.md) | **Julien seul** |
 | Contrôle de la documentation | non | oui (`up`/`run` refusent si la doc est en retard) | oui |
 
