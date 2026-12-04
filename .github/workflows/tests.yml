@@ -21,8 +21,13 @@ jobs:
         run: |
           python -m venv .venv
           .venv/bin/pip install -r requirements-dev.txt sqlalchemy pyyaml
-      - name: PostgreSQL 16 et pgvector (tests/test_restore_database.py)
-        run: sudo apt-get update -q && sudo apt-get install -y -q postgresql-16 postgresql-16-pgvector
+      - name: PostgreSQL et pgvector (tests/test_restore_database.py)
+        # Version de la distribution du runner (la préprod est en 16) : le test lit RPG_TEST_PG_BIN.
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q postgresql
+          v="$(ls /usr/lib/postgresql | sort -V | tail -1)"
+          sudo apt-get install -y -q "postgresql-$v-pgvector"
+          echo "RPG_TEST_PG_BIN=/usr/lib/postgresql/$v/bin" >> "$GITHUB_ENV"
       - name: Tests
         # tests/test_identity.py exige rpg-kit, vendu dans les dépôts de service et absent d'ici.
-        run: .venv/bin/python -m pytest -q tests --ignore=tests/test_identity.py
+        run: .venv/bin/python -m pytest -q -rs tests --ignore=tests/test_identity.py

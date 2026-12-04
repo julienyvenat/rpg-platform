@@ -4,7 +4,7 @@ appliquée après la sauvegarde) doit être restaurée telle que sauvegardée.
 Échec d'origine (passage YVE-279) : `pg_restore --clean` ne supprime que les objets de la sauvegarde ; la clé étrangère
 `providerconsent_user_id_fkey`, ajoutée après, empêchait de supprimer `user_pkey`.
 
-Binaires PostgreSQL : RPG_TEST_PG_BIN, sinon /usr/lib/postgresql/16/bin (CI, avec postgresql-16-pgvector). `docker` est
+Binaires PostgreSQL (avec pgvector) : RPG_TEST_PG_BIN, sinon /usr/lib/postgresql/16/bin. `docker` est
 une fonction qui relaie `exec` vers ce serveur local, `/docker-entrypoint-initdb.d` désignant deploy/postgres/init."""
 import os
 import shutil
