@@ -1,7 +1,7 @@
 """Démo de recette jouée par des joueurs simulés (CDC « Parcours jusqu'à la première séance et démo de recette », lot 1).
 
 Aucun service, conteneur ni réseau : les vérifications sont remplacées par des fausses, la table par un faux qui demande
-des dés, docker par un faux exécuteur. Le jeu réel des 14 étapes se rejoue sur la pile locale :
+des dés, docker par un faux exécuteur. Le jeu réel des 16 étapes se rejoue sur la pile locale :
 `scripts/recette-demo.py local` (docs/demo-de-recette.md).
 """
 import importlib.util
@@ -111,6 +111,60 @@ def test_l_etat_s_affiche_sur_le_pion_du_personnage_vu_par_lui_et_par_les_autres
         rd.check_condition(d)
 
 
+class FakeMember:
+    """Débutant de la démo en deux clics : réponses du hub et de la table par (méthode, chemin sans requête)."""
+
+    def __init__(self, demo=True, campaign='campaign/demo-1'):
+        self.demo, self.campaign, self.calls, self.forgotten = demo, campaign, [], 0
+
+    def forget(self):
+        self.forgotten += 1
+
+    def api(self, method, service, path, body=None, headers=None):
+        self.calls.append((method, service, path.split('?')[0], body))
+        route = (method, path.split('?')[0])
+        if route == ('GET', '/api/v1/demo'):
+            return 200, {'characters': [{'id': 'guerriere-naine'}, {'id': 'clerc-elfe'}]}
+        if route == ('POST', '/api/v1/demo'):
+            return 201, {'session_id': 'session/s-demo', 'state': 'running'}
+        if route == ('GET', '/api/v1/sessions/s-demo/context'):
+            return 200, {'demo': self.demo, 'campaign_ref': self.campaign, 'viewer_role': 'player',
+                         'participants': [{'role': 'player', 'character_ref': 'characters:character/d'}]}
+        if route == ('GET', '/api/v1/sessions/s-ia/context'):
+            return 200, {'demo': False, 'campaign_ref': 'campaign/ia'}
+        raise AssertionError(route)
+
+
+def test_la_demo_en_deux_clics_ouvre_une_partie_du_mj_de_la_demo_sans_vraie_campagne():
+    member = FakeMember()
+    d = rd.Demo({'joueur2': member}, DEMO, 7, slugs={}, prepare=lambda: None, sleep=lambda s: None)
+    d.games['ia'] = {'session': 's-ia', 'campaign': 'campaign/ia', 'players': ['joueur1', 'joueur2']}
+    assert 'deux clics' in rd.check_two_clicks(d)
+    assert ('POST', 'hub', '/api/v1/demo', {'character': 'guerriere-naine', 'lang': 'fr'}) in member.calls
+    assert member.forgotten and d.games['demo'] == {
+        'session': 's-demo', 'campaign': 'campaign/demo-1', 'gm': 'joueur2', 'players': ['joueur2'],
+        'characters': {'joueur2': 'characters:character/d'}}
+    d.games.pop('demo')
+    d.team['joueur2'] = FakeMember(campaign='campaign/ia')  # le débutant retrouve une vraie campagne : échec
+    with pytest.raises(rd.Failed, match='vraie campagne'):
+        rd.check_two_clicks(d)
+    d.team['joueur2'] = FakeMember(demo=False)
+    with pytest.raises(rd.Failed, match='pas une démo'):
+        rd.check_two_clicks(d)
+
+
+def test_le_faux_fournisseur_joue_la_demo_et_une_partie_normale_n_est_pas_une_demo(monkeypatch):
+    d = rd.Demo({'joueur1': FakeMember()}, DEMO, 7, slugs={}, prepare=lambda: None, sleep=lambda s: None)
+    d.games.update(ia={'session': 's-ia'}, demo={'session': 's-demo', 'players': ['joueur2']})
+    turns = []
+    monkeypatch.setattr(rd, 'ai_action', lambda d, role, text, game='ia': turns.append((role, game)) or (
+        'completed', ['Yann le passeur vous attend sur le quai.']))
+    assert 'faux fournisseur' in rd.check_fake_provider(d) and turns == [('joueur2', 'demo')]
+    monkeypatch.setattr(rd, 'ai_action', lambda d, role, text, game='ia': ('failed', []))
+    with pytest.raises(rd.Failed, match='failed'):
+        rd.check_fake_provider(d)
+
+
 # ------------------------------------------------------------------------------------------------ script tolérant
 @pytest.fixture
 def fake_checks(monkeypatch):
@@ -197,7 +251,7 @@ def test_tout_reussi_le_rapport_le_dit_en_tete(monkeypatch):
     d = demo()
     d.run_steps(STEPS, {p['id']: True for p in DEMO['passages']})
     r = rd.result(label='l', mode='local', seed=1, broken=None, started=NOW, seconds=60, demo=d, commits={})
-    assert rd.render(r).splitlines()[2].startswith('**Démo de recette : RÉUSSIE** — 14 étapes réussies, 0 échouées')
+    assert rd.render(r).splitlines()[2].startswith('**Démo de recette : RÉUSSIE** — 16 étapes réussies, 0 échouées')
 
 
 # ------------------------------------------------------------------------------------------------ mode manuel (PRS-16)

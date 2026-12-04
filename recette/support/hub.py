@@ -70,7 +70,7 @@ def membership_files():
         write(members / f"{name}.token", issuer.service_token(name, secrets[name], "rpg-hub", grants["rpg-hub"])["access_token"])
     write(members / "characters-codex.token",
           issuer.service_token("characters", secrets["characters"], "rpg-codex", ["codex:read"])["access_token"])
-    for name in ("table", "codex"):
+    for name in ("table", "codex", "characters"):
         write(members / f"{name}.secret", secrets[name])
 
 

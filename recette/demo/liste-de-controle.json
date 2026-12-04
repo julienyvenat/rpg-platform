@@ -1,6 +1,12 @@
 {
   "version": 1,
   "steps": [
+    {"id": "arrivee-deux-clics", "passage": "arrivee", "service": "hub",
+     "expected": {"fr": "Depuis l'accueil, « Essayer une démo » puis un personnage prêt ouvrent la table sur le quai, sans clé d'IA ; le joueur n'y voit aucune de ses vraies campagnes.",
+                  "en": "From the home page, \"Try a demo\" then a ready-made character open the table on the quay, with no AI key; the player sees none of their real campaigns there."}},
+    {"id": "arrivee-faux-fournisseur", "passage": "arrivee", "service": "gm-agents",
+     "expected": {"fr": "En production, le faux fournisseur joue la démo et refuse toute autre partie.",
+                  "en": "In production, the fake provider plays the demo and refuses any other game."}},
     {"id": "arrivee-scene-preparee", "passage": "arrivee", "service": "table",
      "expected": {"fr": "La séance s'ouvre sur le quai avec le texte de la scène préparée, affiché en moins d'une seconde, sans attendre l'IA.",
                   "en": "The session opens on the quay with the prepared scene text, shown in under a second, without waiting for the AI."}},

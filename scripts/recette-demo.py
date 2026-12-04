@@ -352,21 +352,55 @@ SETUPS = {'ia': setup_ai, 'mj': setup_human}
 
 
 # ------------------------------------------------------------------------------------------------ étapes (PRS-13)
-def ai_action(d, role, text):
-    """Action d'un joueur à la partie au MJ IA ; rend (statut, narrations vues par le joueur pendant le tour)."""
-    g = d.games['ia']
-    after = max([0] + [e.get('seq', 0) for e in d.events('ia', role)])
-    d.present('ia')
+def ai_action(d, role, text, game='ia'):
+    """Action d'un joueur à une partie au MJ IA ; rend (statut, narrations vues par le joueur pendant le tour)."""
+    g = d.games[game]
+    after = max([0] + [e.get('seq', 0) for e in d.events(game, role)])
+    d.present(game)
     d.note('action', role=role, text=text)
     status, action = d.team[role].api('POST', 'table', f"/api/v1/sessions/{g['session']}/actions", {
         'operation_id': str(uuid4()), 'character_ref': g['characters'][role], 'text': text, 'lang': 'fr'})
     expect(status, (202,), 'action du joueur')
     uuid = action['action_id'].removeprefix('action/')
     value = d.wait('tour du MJ IA', lambda: (lambda v: v if v.get('status') in FINAL else None)(
-        d.table('ia', role, 'GET', f'/actions/{uuid}')), timeout=180, every=1)
-    texts = [((e.get('payload') or {}).get('data') or {}).get('text') or '' for e in d.events('ia', role, after)
+        d.table(game, role, 'GET', f'/actions/{uuid}')), timeout=180, every=1)
+    texts = [((e.get('payload') or {}).get('data') or {}).get('text') or '' for e in d.events(game, role, after)
              if e.get('type') == 'agent.narration']
     return value['status'], texts
+
+
+def check_two_clicks(d):
+    """Démo en deux clics du débutant (lot 4, PRS-6) : partie du MJ de la démo, où il n'est que joueur."""
+    role = 'joueur2'
+    page = d.call(role, 'GET', 'hub', '/api/v1/demo?lang=fr', what='page de la démo (premier clic)')
+    pregen = page['characters'][0]['id']
+    started = d.call(role, 'POST', 'hub', '/api/v1/demo', {'character': pregen, 'lang': 'fr'}, accepted=(201,),
+                     what='personnage prêt (second clic)')
+    session = started['session_id'].removeprefix('session/')
+    d.team[role].forget()  # le jeton porte la campagne de la démo
+    ctx = d.call(role, 'GET', 'hub', f'/api/v1/sessions/{session}/context', what='contexte de la démo')
+    if ctx.get('demo') is not True or ctx.get('viewer_role') != 'player':
+        raise Failed(f"pas une démo jouée en joueur : demo={ctx.get('demo')}, rôle {ctx.get('viewer_role')}")
+    if ctx['campaign_ref'] in {g.get('campaign') for g in d.games.values()}:
+        raise Failed('la démo ouvre une vraie campagne du joueur')
+    character = next(p['character_ref'] for p in ctx['participants'] if p.get('role') == 'player')
+    d.games['demo'] = {'session': session, 'campaign': ctx['campaign_ref'], 'gm': role, 'players': [role],
+                       'characters': {role: character}}
+    d.note('partie', game='demo', pregen=pregen)
+    return f'démo ouverte en deux clics avec {pregen} : partie du MJ de la démo, joueur seul, aucune vraie campagne'
+
+
+def check_fake_provider(d):
+    """Faux fournisseur en mode démo (lot 4, PRS-7) : il joue le tour de la démo ; une partie normale n'est pas une démo,
+    donc gm-agents la lui refuse en production (refus couvert par les tests de gm-agents : la recette le sert en dev)."""
+    status, texts = ai_action(d, 'joueur2', "Je descends du bateau et je regarde le phare.", game='demo')
+    if status != 'completed' or not any(texts):
+        raise Failed(f'tour du MJ IA de la démo : {status}, {len(texts)} narration(s)')
+    normal = d.call('joueur1', 'GET', 'hub', f"/api/v1/sessions/{d.games['ia']['session']}/context",
+                    what='contexte de la partie au MJ IA')
+    if normal.get('demo') is not False:
+        raise Failed(f"la partie au MJ IA de l'hôte passe pour une démo : demo={normal.get('demo')}")
+    return 'tour de la démo joué par le faux fournisseur ; la partie au MJ IA de l’hôte n’est pas une démo'
 
 
 def check_scene(d):
@@ -656,6 +690,8 @@ def check_memory(d):
 
 # Étape de la liste de contrôle -> (mise en place, partie dont l'écran est capturé, vérification).
 CHECKS = {
+    'arrivee-deux-clics': ('ia', 'demo', check_two_clicks),
+    'arrivee-faux-fournisseur': ('ia', 'demo', check_fake_provider),
     'arrivee-scene-preparee': ('ia', 'ia', check_scene),
     'arrivee-ambiance': ('ia', 'ia', check_ambiance),
     'arrivee-narration': ('ia', 'ia', check_narration),
