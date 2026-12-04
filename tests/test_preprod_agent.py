@@ -78,6 +78,16 @@ def call(config, role, command, run=None):
     ('recette', 'recette-claude opus 1'),
     ('recette', 'recette-claude haiku 1 --project rpgplat'),
     ('rapport', 'etat'),                           # aucune clé : rôle inconnu
+    ('preprod', 'recette-demo'),                   # démo de recette : réservée à l'agent de recette
+    ('recette', 'recette-demo --graine abc'),
+    ('recette', 'recette-demo --graine 1 --graine 2'),
+    ('recette', 'recette-demo --casser ../etc'),
+    ('recette', 'recette-demo --out /tmp'),
+    ('recette', 'recette-demo -p rpgplat'),
+    ('recette', 'recette-demo-capture recette-demo-20261204T101500Z ../../.env'),
+    ('recette', 'recette-demo-capture ../preprod-comptes porte-jet-cache'),
+    ('recette', 'recette-demo-capture recette-demo-20261204T101500Z'),
+    ('recette', 'recette-demo-manuel --out /tmp'),
 ])
 def test_refused_before_any_action(config, role, command):
     code, err, run = call(config, role, command)
@@ -99,6 +109,12 @@ def test_allowed_commands_use_the_installed_scripts_on_the_preprod(config):
                                             config['AGE_IDENTITY']]],
         ('recette', 'recette-claude sonnet 10'): [[lib, '-p', 'rpgplat-preprod', 'recette-claude', 'sonnet', '10']],
         ('recette', 'recette-claude haiku 1.5'): [[lib, '-p', 'rpgplat-preprod', 'recette-claude', 'haiku', '1.5']],
+        ('recette', 'recette-demo'): [[lib, '-p', 'rpgplat-preprod', 'recette-demo']],
+        ('recette', 'recette-demo --graine 42 --casser porte-jet-cache'): [
+            [lib, '-p', 'rpgplat-preprod', 'recette-demo', '--graine', '42', '--casser', 'porte-jet-cache']],
+        ('recette', 'recette-demo-capture recette-demo-20261204T101500Z porte-jet-cache'): [
+            [lib, '-p', 'rpgplat-preprod', 'recette-demo-capture', 'recette-demo-20261204T101500Z', 'porte-jet-cache']],
+        ('recette', 'recette-demo-manuel'): [[lib, '-p', 'rpgplat-preprod', 'recette-demo-manuel']],
     }
     for (role, command), argvs in expected.items():
         code, err, run = call(config, role, command)

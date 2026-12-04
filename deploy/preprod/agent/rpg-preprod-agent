@@ -26,7 +26,8 @@ PROJECT = 'rpgplat-preprod'
 REPOS = ['rpg-platform', 'rpg-rules', 'rpg-media', 'rpg-characters', 'rpg-codex', 'rpg-gm-agents', 'rpg-hub', 'rpg-table']
 ROLES = {
     'preprod': ('etat', 'sauvegarder', 'deployer', 'donnees-de-test', 'sante', 'test-restauration', 'remettre'),
-    'recette': ('etat', 'sante', 'securite-roles', 'recette-claude'),
+    'recette': ('etat', 'sante', 'securite-roles', 'recette-claude', 'recette-demo', 'recette-demo-capture',
+                'recette-demo-manuel'),
 }
 CAPS = {'haiku': 2.0, 'sonnet': 10.0}  # CDC « Claude API pour les tests et la préprod » : plafond par lancement, en $
 DEFAULTS = {
@@ -46,6 +47,7 @@ NO_SYMLINK = ['.env', '.local', '.local/hub-identity', '.local/hub-identity/medi
               '.local/hub-identity/codex', '.local/hub-identity/characters', '.build', 'backups', 'deploy',
               'deploy/postgres', 'deploy/postgres/init', 'compose.yaml', 'compose.override.yaml'] + REPOS[1:]
 REFUSED = 64
+STEP = r'[a-z0-9]+(?:-[a-z0-9]+){0,7}'  # identifiant d'une étape de la liste de contrôle de la démo
 
 
 class Refused(Exception):
@@ -110,7 +112,8 @@ def parse(role, command):
     sub, args = words[0], words[1:]
     if sub not in ROLES[role]:
         raise Refused(f'sous-commande {sub!r} non permise au rôle {role} ; permises : ' + ', '.join(ROLES[role]))
-    if sub in ('etat', 'sauvegarder', 'donnees-de-test', 'sante', 'test-restauration', 'securite-roles'):
+    if sub in ('etat', 'sauvegarder', 'donnees-de-test', 'sante', 'test-restauration', 'securite-roles',
+               'recette-demo-manuel'):
         if args:
             raise Refused(f'{sub} ne prend aucun argument')
         return sub, []
@@ -135,6 +138,17 @@ def parse(role, command):
             raise Refused('recette-claude <haiku|sonnet> <plafond en $> attendu')
         if not 0 < float(args[1]) <= CAPS[args[0]]:
             raise Refused(f'plafond {args[1]} $ refusé : {CAPS[args[0]]:g} $ au plus en {args[0]}')
+        return sub, args
+    if sub == 'recette-demo':  # démo de recette (CDC Parcours, lot 1) : graine et étape cassée, rien d'autre
+        options = dict(zip(args[::2], args[1::2]))
+        if (len(args) % 2 or len(options) != len(args) // 2 or not set(options) <= {'--graine', '--casser'}
+                or not re.fullmatch(r'\d{1,9}', options.get('--graine', '1'))
+                or not re.fullmatch(STEP, options.get('--casser', 'x'))):
+            raise Refused('recette-demo [--graine <nombre>] [--casser <étape>] attendu')
+        return sub, args
+    if sub == 'recette-demo-capture':
+        if len(args) != 2 or not re.fullmatch(r'recette-demo-\d{8}T\d{6}Z', args[0]) or not re.fullmatch(STEP, args[1]):
+            raise Refused('recette-demo-capture <recette-demo-AAAAMMJJTHHMMSSZ> <étape> attendu')
         return sub, args
     raise Refused(f'sous-commande {sub!r} non permise')
 
@@ -297,8 +311,8 @@ def actions(config, sub, args, root, env, run):
             if m and not on_main(fetch_main(config, env, root, m[1], run), m[2], env, run):
                 raise Refused(f'MANIFEST : {m[1]} {m[2][:12]} absent de origin/main')
         return [[*platform, 'rollback', str(backup), '--identity', config['AGE_IDENTITY'], '--yes']]
-    if sub == 'recette-claude':
-        return [[*platform, 'recette-claude', *args]]
+    if sub in ('recette-claude', 'recette-demo', 'recette-demo-capture', 'recette-demo-manuel'):
+        return [[*platform, sub, *args]]
     raise Refused(sub)
 
 

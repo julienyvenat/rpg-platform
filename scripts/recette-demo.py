@@ -1,0 +1,918 @@
+#!/usr/bin/env python3
+"""Démo de recette jouée par des joueurs simulés (CDC « Parcours jusqu'à la première séance et démo de recette », lot 1,
+PRS-15 à PRS-18).
+
+    scripts/platform.sh -p rpgplat-preprod recette-demo [--graine N] [--casser <étape>]   # préprod (agent de recette)
+    scripts/recette-demo.py local [--graine N] [--casser <étape>] --out <dossier>          # pile de recette locale
+    scripts/recette-demo.py manuel                                                           # liste à cocher de Julien
+
+Les joueurs simulés jouent « Le Phare des Brumes » sur les vrais services, avec le faux fournisseur réactif (aucune
+clé, coût nul), et vérifient chaque étape de la liste de contrôle (`recette/demo/liste-de-controle.json`) dont le
+passage est activé dans le codex. Deux parties, comme en préprod (`preprod seed`) :
+
+- la partie au **MJ IA** de `preprod-hote` : scène préparée, ambiance, narration, fin de séance et mémoire ;
+- la partie au **MJ humain** de `preprod-mj`, ici un MJ simulé : PNJ, indice, brouillard, jet caché, combat, butin.
+  Les commandes de règles (jet caché demandé, dons d'objets) sont réservées au MJ humain : le faux fournisseur ne fait
+  aucune mécanique, et un MJ IA les fait par ses outils, que seul Claude appelle.
+
+Script tolérant : une étape échouée est notée avec ce qui a été constaté et une capture de l'écran du joueur, puis la
+démo continue. Les dés des joueurs simulés viennent d'une **graine** (PRS-18) : deux exécutions de la même version avec
+la même graine donnent le même déroulé (actions, dés saisis, verdicts), résumé par son empreinte. Les dés que la table
+tire elle-même (jet caché, initiative) restent hors du déroulé : ils ne changent aucun verdict.
+
+Résultats dans `<dossier>/<label>/` : `resultat.json`, `rapport.md` (étapes échouées en tête, PRS-17) et
+`captures/<étape>.png`. `--casser <étape>` fait échouer volontairement une étape (test du rapport, lot 7).
+Bibliothèque standard seulement (Python du NAS) ; la capture d'écran tourne dans un conteneur Playwright épinglé.
+"""
+import argparse
+import base64
+import hashlib
+import json
+import os
+import random
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from uuid import uuid4
+
+SCRIPTS = Path(__file__).resolve().parent
+ROOT = Path(os.environ.get('RPG_PLATFORM_ROOT') or SCRIPTS.parent).resolve()
+sys.path.insert(0, str(SCRIPTS))
+from importlib import import_module  # noqa: E402
+
+preprod = import_module('preprod')
+claude = import_module('recette-claude')
+
+OVERRIDE = 'deploy/preprod/recette-demo.yaml'
+CAPTURE = SCRIPTS.parent / 'recette/demo/capture.py'
+# Image de la capture d'écran, épinglée par empreinte : jamais une étiquette qui pourrait changer sous nos pieds.
+CAPTURE_IMAGE = ('mcr.microsoft.com/playwright/python:v1.65.3-noble'
+                 '@sha256:480ed4660a817474a498c4d4f8cd58871a6d4354e57aa048d8ed53c3f2cc17f6')
+DEFAULT_SEED = 1
+PREGENS = ('magicien-humain', 'guerriere-naine')  # personnages prêts proposés par le hub au siège d'un joueur
+LOCAL_USERS = {'hote': 'admin', 'mj': 'admin', 'joueur1': 'alice', 'joueur2': 'bob'}
+PREPROD_USERS = {'hote': preprod.HOTE, 'mj': preprod.MJ, 'joueur1': preprod.JOUEURS[0], 'joueur2': preprod.JOUEURS[1]}
+LOCAL_PASSWORD = 'A-private-long-password'  # comptes de la pile locale (recette/support/hub.py)
+# Phrases « MJ seul » du paquet de démo : jamais à l'écran d'un joueur ni dans le rapport.
+SECRETS = ('Il paie pour que le phare reste éteint', 'elle attend que Maëlle sorte de sa cachette')
+CORENTIN, CLUE, GWEN = 'npc/corentin-le-contrebandier', 'clue/carte-des-recifs', 'npc/gwen-la-naufrageuse'
+BANDITS = ('npc/naufrageur-du-noroit', 'npc/naufrageur-des-recifs')
+POTION = 'codex:item/potion-de-soins'
+LINE = "Des étrangers au Noroît ? Asseyez-vous, la brume ne lève pas."
+FINAL = ('completed', 'failed', 'cancelled', 'uncertain')
+# Partie au MJ IA : ce que disent les joueurs simulés (le quai, la taverne, le phare), dans l'ordre.
+AI_ACTIONS = {
+    'arrivee': [(0, "Nous arrivons sur le quai des brumes. Je demande à Yann le passeur ce qui se passe ici.")],
+    'fin': [(1, "À la taverne du Noroît, je demande à Corentin le contrebandier qui a éteint le phare."),
+            (0, "Au sommet du phare, je rassure Maëlle la gardienne et je rallume la lanterne avec elle.")],
+}
+PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==')
+
+
+class Failed(Exception):
+    """Une étape n'a pas donné ce que la liste de contrôle attend ; le message dit ce qui a été constaté."""
+
+
+class Refused(Exception):
+    """Lancement refusé avant toute action (code 2)."""
+
+
+def expect(status, accepted, what):
+    if status not in accepted:
+        raise Failed(f'{what} : HTTP {status}')
+
+
+def reason(value):
+    """Code et message de l'enveloppe d'erreur commune, pour dire ce qui a été constaté."""
+    error = value.get('error') if isinstance(value, dict) else None
+    if isinstance(error, dict):
+        return f" ({error.get('code')} : {str(error.get('message') or '')[:160]})"
+    detail = value.get('detail') if isinstance(value, dict) else None
+    return f' ({json.dumps(detail, ensure_ascii=False)[:200]})' if detail else ''
+
+
+def wav(seconds=1.0, rate=8000):
+    """Un son WAV mono 16 bits (voix de référence de Corentin)."""
+    import struct
+    frames = b''.join(struct.pack('<h', int(4000 * ((i * 220 / rate) % 1 - 0.5))) for i in range(int(rate * seconds)))
+    head = b'RIFF' + struct.pack('<I', 36 + len(frames)) + b'WAVEfmt ' + struct.pack('<IHHIIHH', 16, 1, 1, rate, rate * 2, 2, 16)
+    return head + b'data' + struct.pack('<I', len(frames)) + frames
+
+
+# ------------------------------------------------------------------------------------------------ la démo
+class Demo:
+    """Une exécution : équipe (hôte, MJ, deux joueurs), paquet de démo, dés de la graine, déroulé et résultats."""
+
+    def __init__(self, team, demo, seed, *, slugs, prepare, broken=None, capture=None, sleep=time.sleep,
+                 clock=time.monotonic):
+        self.team, self.demo, self.seed, self.slugs = team, demo, seed, slugs
+        self.rng, self.prepare, self.broken, self.capture = random.Random(seed), prepare, broken, capture
+        self.sleep, self.clock = sleep, clock
+        self.games, self.log, self.results, self.step = {}, [], [], None
+
+    # ---- déroulé (PRS-18) ----
+    def note(self, what, **data):
+        self.log.append({'step': self.step, 'what': what, **data})
+
+    def face(self, low, high):
+        """Face de dé tirée de la graine, notée dans le déroulé."""
+        value = self.rng.randint(low, high)
+        self.note('dé', face=value)
+        return value
+
+    def fingerprint(self):
+        return hashlib.sha256(json.dumps(self.log, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
+
+    # ---- appels ----
+    def call(self, role, method, service, path, body=None, accepted=(200, 201), what=None, headers=None):
+        status, value = self.team[role].api(method, service, path, body, headers) if headers else \
+            self.team[role].api(method, service, path, body)
+        if status not in accepted:
+            raise Failed(f'{what or method + " " + service + " " + path.split("?")[0]} : HTTP {status}{reason(value)}')
+        return value
+
+    def table(self, game, role, method, path, body=None, **kw):
+        session = self.games[game]['session']
+        return self.call(role, method, 'table', f'/api/v1/sessions/{session}{path}', body, **kw)
+
+    def gm_write(self, game, method, path, body):
+        """Commande de table du MJ : version courante de l'état et identifiant d'opération ajoutés."""
+        role = self.games[game]['gm']
+        version = self.table(game, role, 'GET', '/state')['version']
+        return self.table(game, role, method, path, {'operation_id': str(uuid4()), 'expected_version': version, **body})
+
+    def present(self, game):
+        """Présence renouvelée comme l'écran ouvert d'un navigateur (le hub oublie un membre non vu depuis 90 s)."""
+        g = self.games[game]
+        for role in [g['gm'], *g['players']]:
+            body = {'character_ref': g['characters'][role]} if role in g['characters'] else {}
+            self.team[role].api('PUT', 'hub', f"/api/v1/sessions/{g['session']}/presence", body)
+
+    def events(self, game, role, after=0):
+        found = []
+        while True:
+            page = self.table(game, role, 'GET', f'/events?after_seq={after}&limit=200&lang=fr')
+            items = page.get('items') or []
+            found += items
+            after = max([after] + [item.get('seq', 0) for item in items])
+            if len(items) < 200:
+                return found
+
+    def wait(self, what, probe, timeout=60.0, every=1.0):
+        """Relit `probe()` jusqu'à une valeur vraie ; Failed après `timeout` secondes."""
+        end = self.clock() + timeout
+        while True:
+            value = probe()
+            if value:
+                return value
+            if self.clock() >= end:
+                raise Failed(f'{what} : rien après {timeout:g} s')
+            self.sleep(every)
+
+    # ---- parties ----
+    def create_game(self, game, owner, gm_type, players):
+        slug = self.slugs[game]
+        status, _ = self.team[owner].api('GET', 'codex', f'/api/v1/universes/{slug}')
+        if status == 404:  # pile locale : univers semé ici ; en préprod, par `preprod seed`
+            preprod.seed_universe(self.team[owner], slug, self.demo)
+        lobby = self.call(owner, 'POST', 'hub', '/api/v1/games', {
+            'universe_ref': f'codex:universe/{slug}', 'edition_id': preprod.EDITION, 'gm_type': gm_type,
+            'expected_players': len(players), 'lang': 'fr',
+            'scenario': {'id': 'codex:' + self.demo['scenario'], 'name': 'Le Phare des Brumes'}}, what='création de la partie')
+        session = lobby['session_id'].split('/', 1)[1]
+        self.team[owner].forget()  # le jeton porte la nouvelle campagne
+        characters = {}
+        for role, pregen in zip(players, PREGENS):
+            self.call(role, 'POST', 'hub', '/api/v1/join', {'token': lobby['join_url'].rsplit('/', 1)[1]},
+                      what=f'{role} rejoint la partie')
+            self.team[role].forget()
+            seat = self.call(role, 'PUT', 'hub', f'/api/v1/games/{session}/seat', {'pregen': pregen}, what=f'siège de {role}')
+            characters[role] = seat['character_ref']
+        self.games[game] = {'session': session, 'campaign': lobby['campaign_id'], 'gm': owner, 'players': list(players),
+                            'characters': characters, 'slug': slug}
+        started = self.call(owner, 'POST', 'hub', f'/api/v1/games/{session}/start', what='démarrage de la partie')
+        self.note('partie', game=game, gm_type=gm_type, players=len(players))
+        return started
+
+    def character_id(self, game, role):
+        return self.games[game]['characters'][role].split('/', 1)[1]
+
+    # ---- exécution ----
+    def run_steps(self, steps, enabled):
+        """Joue les étapes dans l'ordre de la liste ; une mise en place en échec fait échouer les étapes qui en dépendent."""
+        done_setups = {}
+        for item in steps:
+            if not enabled.get(item['passage']):
+                continue
+            self.step = item['id']
+            check = CHECKS.get(item['id'])
+            begin = self.clock()
+            result = {'id': item['id'], 'passage': item['passage'], 'service': item['service'],
+                      'expected': item['expected']['fr']}
+            if check is None:
+                result.update(status='manuel', observed='étape sans vérification automatique : à cocher à la main')
+                self.results.append(result)
+                continue
+            setup, game, func = check
+            try:
+                if setup not in done_setups:
+                    try:
+                        SETUPS[setup](self)
+                        done_setups[setup] = None
+                    except Failed as error:
+                        done_setups[setup] = f'mise en place « {setup} » : {error}'
+                    except (RuntimeError, KeyError, TypeError, ValueError, OSError) as error:
+                        done_setups[setup] = f'mise en place « {setup} » : {type(error).__name__} : {error}'
+                if done_setups[setup]:
+                    raise Failed(done_setups[setup])
+                observed = func(self)
+                if self.broken == item['id']:
+                    raise Failed('étape volontairement cassée (--casser) ; constaté : ' + observed)
+                result.update(status='réussie', observed=observed)
+                self.note('verdict', status='réussie')
+            except Failed as error:
+                result.update(status='échouée', observed=str(error))
+                self.note('verdict', status='échouée')
+            except (RuntimeError, KeyError, TypeError, ValueError, OSError) as error:  # réponse inattendue : notée
+                result.update(status='échouée', observed=f'{type(error).__name__} : {error}')
+                self.note('verdict', status='échouée')
+            result['seconds'] = round(self.clock() - begin, 1)
+            if result['status'] == 'échouée' and self.capture and game in self.games:
+                g = self.games[game]
+                result['capture'] = self.capture(item['id'], g['players'][0], g['session'])
+            self.results.append(result)
+        return self.results
+
+
+# ------------------------------------------------------------------------------------------------ mises en place
+def setup_ai(d):
+    """Partie au MJ IA de l'hôte : scénario préparé (scènes, ambiance), partie lancée, catalogue des scènes lu."""
+    owner, slug = 'hote', d.slugs['ia']
+    status, _ = d.team[owner].api('GET', 'codex', f'/api/v1/universes/{slug}')
+    if status == 404:
+        preprod.seed_universe(d.team[owner], slug, d.demo)
+
+    def ready():
+        d.prepare()
+        progress = d.call(owner, 'GET', 'codex', f"/api/v1/universes/{slug}/preparation/progress?scenario_id={d.demo['scenario']}")
+        scene = next((s for s in progress.get('scenes') or [] if s.get('owner_id') == 'scene/le-quai'), None)
+        return scene and scene.get('state') == 'ready' and not scene.get('pending')
+    d.wait('préparation de la scène du quai', ready, timeout=240, every=3)
+    started = d.create_game('ia', owner, 'ai', ['joueur1', 'joueur2'])
+    if (started.get('table') or {}).get('ai_gm') != 'connected':
+        raise Failed(f"MJ IA non connecté au démarrage : {started.get('table')}")
+
+    def catalog():  # la table garde le catalogue des scènes 60 s par campagne
+        scenes = d.table('ia', owner, 'GET', '/scenes')
+        return any(s.get('id') == 'scene/le-quai' and s.get('state') == 'ready' for s in scenes.get('scenes') or [])
+    d.wait('scène du quai prête à la table', catalog, timeout=90, every=5)
+
+
+def setup_human(d):
+    """Partie au MJ humain (MJ simulé) : Corentin avec portrait et voix confirmés, naufrageurs jouables, indice et
+    Corentin connus des joueurs (son secret reste au MJ), partie lancée, carte et pions posés."""
+    gm, slug = 'mj', d.slugs['mj']
+    status, _ = d.team[gm].api('GET', 'codex', f'/api/v1/universes/{slug}')
+    if status == 404:
+        preprod.seed_universe(d.team[gm], slug, d.demo)
+    base = f'/api/v1/universes/{slug}'
+    for facet, body, query in (('portrait', PNG, ''), ('voice', wav(), '&transcript=Bienvenue%20au%20Noro%C3%AEt.')):
+        mime = 'image/png' if facet == 'portrait' else 'audio/wav'
+        uploaded = d.call(gm, 'POST', 'codex', f'{base}/identities/{CORENTIN}/upload?facet={facet}{query}', body,
+                          headers={'Content-Type': mime}, what=f'import du {facet} de Corentin')
+        candidates = (uploaded.get(facet) or uploaded.get('facets', {}).get(facet) or {}).get('candidates') \
+            if isinstance(uploaded, dict) else None
+        candidate = (candidates or [{}])[-1].get('id') if candidates else uploaded.get('candidate_id')
+        d.call(gm, 'POST', 'codex', f'{base}/identities/{CORENTIN}/confirm', {
+            'expected_revision': uploaded.get('revision'), 'facet': facet, 'candidate_id': candidate},
+            what=f'confirmation du {facet} de Corentin')
+    # Réplique fétiche enregistrée avec la voix confirmée : c'est ainsi qu'un PNJ parle de sa voix chez un MJ humain
+    # (la voix en direct est réservée au MJ IA).
+    identity = d.call(gm, 'GET', 'codex', f'{base}/identities/{CORENTIN}', what='identité de Corentin')
+    voice = ((identity.get('effective') or {}).get('voice') or {}).get('asset_ref')
+    d.call(gm, 'PUT', 'codex', f'{base}/identities/{CORENTIN}/lines', {'lines': [{
+        'key': 'accueil', 'text': {'fr': LINE, 'en': 'Strangers at the Northwester? Sit down, the fog will not lift.'},
+        'asset_ref': voice, 'voice_asset_ref': voice}]}, what='réplique fétiche de Corentin')
+    # Les deux naufrageurs de la rencontre (bandits du SRD) : des PNJ du codex, pour avoir un pion de combat chacun.
+    for npc in BANDITS:
+        status, _ = d.team[gm].api('POST', 'codex', f'{base}/entities', {
+            'universe_id': f'universe/{slug}', 'id': npc, 'type': 'npc', 'visibility': 'gm',
+            'name': {'fr': 'Naufrageur', 'en': 'Wrecker'},
+            'data': {'stat_block': {'base': {'ref': 'rules:monster/bandit', 'edition_id': preprod.EDITION}}}})
+        expect(status, (201, 409), f'PNJ {npc}')
+    # Corentin et l'indice deviennent montrables aux joueurs ; le corps de la fiche de Corentin (son secret) reste au MJ.
+    for entity, fields in ((CORENTIN, {'body': 'gm'}), (CLUE, {})):
+        current = d.call(gm, 'GET', 'codex', f'{base}/entities/{entity}?view=bilingual')
+        if current.get('visibility') != 'players' or current.get('field_visibility') != fields:
+            d.call(gm, 'PATCH', 'codex', f'{base}/entities/{entity}', {
+                'expected_revision': current['revision'], 'visibility': 'players', 'field_visibility': fields})
+    d.create_game('mj', gm, 'human', ['joueur1', 'joueur2'])
+    d.table('mj', gm, 'POST', '/prepare', {'operation_id': str(uuid4()), 'lang': 'fr'}, what='préparation de la table')
+    d.call(gm, 'POST', 'codex', f'{base}/revelations', {
+        'resource_id': CORENTIN, 'campaign_ref': d.games['mj']['campaign'], 'scope': 'presence'},
+        what='Corentin révélé aux joueurs')
+    d.gm_write('mj', 'PATCH', '/map', {'map': {'width': 20, 'height': 10}})
+    g = d.games['mj']
+    g['tokens'] = {}
+    for index, role in enumerate(g['players']):
+        created = d.gm_write('mj', 'POST', '/tokens', {'source_ref': g['characters'][role], 'name': {'fr': role}, 'x': 1,
+                                               'y': 4 + index, 'visibility': 'public'})
+        g['tokens'][role] = token_id(created, g['characters'][role], d, 'mj')
+    for index, npc in enumerate((GWEN, *BANDITS)):
+        created = d.gm_write('mj', 'POST', '/tokens', {'source_ref': 'codex:' + npc, 'name': {'fr': npc.split('/')[1]},
+                                               'x': 16, 'y': 3 + index, 'visibility': 'public'})
+        g['tokens'][npc] = token_id(created, 'codex:' + npc, d, 'mj')
+
+
+def token_id(created, source_ref, d, game):
+    """Identifiant `token/<uuid>` d'un pion qui vient d'être posé (réponse de la table, sinon son état)."""
+    for value in (created.get('token') or {}, created):
+        if isinstance(value, dict) and str(value.get('id', '')).startswith('token/') and value.get('source_ref') == source_ref:
+            return value['id']
+    state = d.table(game, d.games[game]['gm'], 'GET', '/state')
+    tokens = state.get('tokens') or {}
+    for token in (tokens.values() if isinstance(tokens, dict) else tokens):
+        if token.get('source_ref') == source_ref:
+            return token['id']
+    raise Failed(f'pion de {source_ref} introuvable après sa pose')
+
+
+def state_tokens(d, game, role):
+    tokens = d.table(game, role, 'GET', '/state').get('tokens') or {}
+    return list(tokens.values()) if isinstance(tokens, dict) else tokens
+
+
+SETUPS = {'ia': setup_ai, 'mj': setup_human}
+
+
+# ------------------------------------------------------------------------------------------------ étapes (PRS-13)
+def ai_action(d, role, text):
+    """Action d'un joueur à la partie au MJ IA ; rend (statut, narrations vues par le joueur pendant le tour)."""
+    g = d.games['ia']
+    after = max([0] + [e.get('seq', 0) for e in d.events('ia', role)])
+    d.present('ia')
+    d.note('action', role=role, text=text)
+    status, action = d.team[role].api('POST', 'table', f"/api/v1/sessions/{g['session']}/actions", {
+        'operation_id': str(uuid4()), 'character_ref': g['characters'][role], 'text': text, 'lang': 'fr'})
+    expect(status, (202,), 'action du joueur')
+    uuid = action['action_id'].removeprefix('action/')
+    value = d.wait('tour du MJ IA', lambda: (lambda v: v if v.get('status') in FINAL else None)(
+        d.table('ia', role, 'GET', f'/actions/{uuid}')), timeout=180, every=1)
+    texts = [((e.get('payload') or {}).get('data') or {}).get('text') or '' for e in d.events('ia', role, after)
+             if e.get('type') == 'agent.narration']
+    return value['status'], texts
+
+
+def check_scene(d):
+    after = max([0] + [e.get('seq', 0) for e in d.events('ia', 'joueur1')])
+    begin = datetime.now(timezone.utc)
+    d.table('ia', 'hote', 'POST', '/scenes/le-quai/launch', {'operation_id': str(uuid4()), 'lang': 'fr'},
+            what='lancement de la scène du quai')
+    events = d.events('ia', 'joueur1', after)
+    shown = [e for e in events if e.get('type') in ('narration.published', 'scene.stage')]
+    if {e['type'] for e in shown} != {'narration.published', 'scene.stage'}:
+        raise Failed('aucune narration préparée ni décor diffusés aux joueurs après le lancement de la scène')
+    # Délai jusqu'à la diffusion aux joueurs (horodatage des événements), sans le préchargement des médias qui la suit
+    # dans la réponse au MJ.
+    seconds = max((datetime.fromisoformat(e['created_at'].replace('Z', '+00:00')) - begin).total_seconds() for e in shown)
+    if seconds > 1.0:
+        raise Failed(f'scène affichée en {seconds:.1f} s (1 s au plus)')
+    return f'scène du quai lancée en {seconds:.2f} s ; narration préparée et décor reçus par le joueur'
+
+
+def check_ambiance(d):
+    stage = d.table('ia', 'joueur1', 'GET', '/scenes/stage')
+    music = stage.get('music') or {}
+    if not music.get('url'):
+        raise Failed(f'aucune musique sur la scène vue par le joueur : {json.dumps(stage, ensure_ascii=False)[:200]}')
+    licence = (music.get('license') or {}).get('license', 'licence inconnue')
+    return f"musique d'ambiance jouée pour les joueurs ({licence})"
+
+
+def check_narration(d):
+    role, text = AI_ACTIONS['arrivee'][0]
+    status, texts = ai_action(d, f'joueur{role + 1}', text)
+    if status != 'completed':
+        raise Failed(f'tour du MJ IA {status}')
+    if not any(re.search(r'yann|quai', t, re.I) for t in texts):
+        raise Failed('narration sans Yann ni le quai : ' + ' / '.join(t[:120] for t in texts)[:300])
+    return f'narration du MJ IA reçue ({len(texts)}), elle cite Yann ou le quai'
+
+
+def check_npc_voice(d):
+    after = max([0] + [e.get('seq', 0) for e in d.events('mj', 'joueur1')])
+    d.note('réplique', npc=CORENTIN)
+    d.table('mj', 'mj', 'POST', '/npc/say', {'operation_id': str(uuid4()), 'npc_id': CORENTIN, 'lang': 'fr',
+                                              'key': 'accueil'}, what='réplique de Corentin')
+    said = [e['payload'] for e in d.events('mj', 'joueur1', after) if e.get('type') == 'narration.published'
+            and ((e.get('payload') or {}).get('npc') or {}).get('id') == CORENTIN]
+    if not said:
+        raise Failed("le joueur n'a reçu aucune réplique de Corentin")
+    npc = said[-1]['npc']
+    if not npc.get('portrait') or npc.get('voice') in (None, 'narrator'):
+        raise Failed(f'réplique sans portrait ou sans sa voix : {json.dumps(npc, ensure_ascii=False)}')
+    return f"Corentin parle à la table avec son portrait et sa voix ({npc.get('voice')})"
+
+
+def check_clue(d):
+    g, base = d.games['mj'], f"/api/v1/universes/{d.slugs['mj']}"
+    d.note('révélation', resource=CLUE)
+    d.call('mj', 'POST', 'codex', f'{base}/revelations', {'resource_id': CLUE, 'campaign_ref': g['campaign'],
+                                                           'scope': 'all_fields'}, what="révélation de l'indice")
+    campaign = '?campaign_ref=' + g['campaign']
+    clue = d.call('joueur1', 'GET', 'codex', f'{base}/entities/{CLUE}{campaign}&lang=fr', what="lecture de l'indice")
+    if 'carte' not in json.dumps(clue, ensure_ascii=False).lower():
+        raise Failed("l'indice lu par le joueur ne contient pas la carte des récifs")
+    npc = d.call('joueur1', 'GET', 'codex', f'{base}/entities/{CORENTIN}{campaign}&lang=fr', what='lecture de Corentin')
+    if any(secret in json.dumps(npc, ensure_ascii=False) for secret in SECRETS):
+        raise Failed('le secret MJ de Corentin est lisible par un joueur')
+    return "indice « La carte des récifs » lu par le joueur ; secret MJ de Corentin absent de sa fiche"
+
+
+def check_fog(d):
+    g = d.games['mj']
+    d.gm_write('mj', 'PATCH', '/fog', {'enabled': True, 'revealed': [{'x': 0, 'y': 3, 'w': 4, 'h': 4}]})
+    before = d.table('mj', 'joueur1', 'GET', '/state')
+    fog = before.get('fog') or {}
+    if not fog.get('enabled'):
+        raise Failed('brouillard non actif vu du joueur')
+    hidden = [t for t in state_tokens(d, 'mj', 'joueur1') if t.get('source_ref') == 'codex:' + GWEN]
+    if hidden:
+        raise Failed('Gwen, hors de la zone révélée, est visible du joueur sous le brouillard')
+    role = g['players'][0]
+    x = d.face(6, 9)  # case d'arrivée du pion, tirée de la graine
+    d.gm_write('mj', 'POST', f"/tokens/{g['tokens'][role].split('/', 1)[1]}/move", {'x': x, 'y': 4, 'override_speed': True})
+    d.gm_write('mj', 'PATCH', '/fog', {'revealed': [{'x': 0, 'y': 3, 'w': 4, 'h': 4}, {'x': 4, 'y': 3, 'w': x + 2 - 4, 'h': 4}]})
+    after = (d.table('mj', 'joueur1', 'GET', '/state').get('fog') or {}).get('revealed') or []
+    cells = lambda rects: sum(r['w'] * r['h'] for r in rects)  # noqa: E731
+    if cells(after) <= cells(fog.get('revealed') or []):
+        raise Failed('le brouillard ne recule pas après le déplacement du pion')
+    return f"carte sous le brouillard ; zone révélée de {cells(fog.get('revealed') or [])} à {cells(after)} cases"
+
+
+def check_hidden_roll(d):
+    g = d.games['mj']
+    role = g['players'][0]
+    d.note('jet caché demandé', expression='1d20+2', label='Crochetage')
+    roll = d.table('mj', 'mj', 'POST', '/hidden-rolls', {
+        'operation_id': str(uuid4()), 'kind': 'requested', 'expression': '1d20+2', 'difficulty': 13,
+        'label': 'Crochetage', 'target': g['characters'][role], 'lang': 'fr'}, what='jet caché demandé')
+    ident = str(roll.get('hidden_roll_id') or '').split('/')[-1]
+    d.table('mj', role, 'POST', f'/hidden-rolls/{ident}/roll', {'operation_id': str(uuid4())}, what='jet du joueur')
+    seen = d.table('mj', role, 'GET', '/hidden-rolls')
+    items = seen.get('items') if isinstance(seen, dict) else seen
+    mine = next((i for i in items or [] if str(i.get('hidden_roll_id', '')).split('/')[-1] == ident), None)
+    if not mine:
+        raise Failed("le joueur ne voit pas son jet")
+    if mine.get('difficulty') is not None or '13' in json.dumps({k: v for k, v in mine.items() if 'diff' in k or k == 'dc'}):
+        raise Failed('la difficulté cachée est visible du joueur')
+    total = mine.get('total') if mine.get('total') is not None else (mine.get('result') or {}).get('total')
+    if total is None:
+        raise Failed(f'le joueur ne voit pas son résultat : {json.dumps(mine, ensure_ascii=False)[:200]}')
+    return 'jet du joueur contre une difficulté cachée : résultat vu, DD jamais montré'
+
+
+def check_initiative(d):
+    g = d.games['mj']
+    ids = list(g['tokens'].values())
+    d.gm_write('mj', 'PATCH', '/fog', {'enabled': False})  # l'embuscade : les naufrageurs sortent de la brume
+    d.gm_write('mj', 'POST', '/combat/start', {'token_ids': ids})
+    order = (d.table('mj', 'mj', 'GET', '/state').get('combat') or {}).get('order') or []
+    if len(order) != len(ids) or not all(isinstance(o.get('initiative'), int) for o in order):
+        raise Failed(f"initiative de {sum(isinstance(o.get('initiative'), int) for o in order)} pions sur {len(ids)}")
+    seen = (d.table('mj', 'joueur1', 'GET', '/state').get('combat') or {}).get('order') or []
+    if len(seen) != len(ids):
+        raise Failed(f"ordre des tours affiché aux joueurs avec {len(seen)} pions sur {len(ids)}")
+    return f"combat lancé : initiative de {len(ids)} pions (2 personnages, 3 naufrageurs), ordre des tours affiché"
+
+
+
+def pending(answer):
+    """Jets demandés par une réponse `roll_required` de la table (règles), où qu'elle les range."""
+    for place in (answer, answer.get('rules') or {}, answer.get('result') or {}):
+        if place.get('outcome') == 'roll_required' and place.get('rolls'):
+            return place['rolls']
+    return []
+
+
+def with_dice(d, game, role, path, body, label, ranges):
+    """Commande de règles jouée avec les dés des joueurs simulés (`dice: manual`) : chaque jet demandé reçoit des faces
+    tirées de la graine, dans la plage de `ranges` (préfixe de l'identifiant du jet) qui donne l'issue voulue."""
+    rolls = []
+    for _ in range(5):
+        version = d.table(game, d.games[game]['gm'], 'GET', '/state')['version']
+        answer = d.table(game, role, 'POST', path, body | {'operation_id': str(uuid4()), 'expected_version': version,
+                                                           'dice': 'manual', 'rolls': rolls}, what=label)
+        wanted = [w for w in pending(answer) if w.get('id') not in {r['id'] for r in rolls}]
+        if not wanted:
+            return answer
+        for item in wanted:
+            spec = item.get('dice') or {}
+            faces, count = int(spec.get('faces') or 20), int(spec.get('count') or 1)
+            low, high = ranges.get(str(item['id']).split(':')[0], (1, faces))
+            rolls.append({'id': item['id'], 'dice': [d.face(low, min(high, faces)) for _ in range(count)]})
+    raise Failed(f'{label} : dés toujours demandés après cinq envois')
+
+
+def npc_hp(d, npc):
+    token = next(t for t in state_tokens(d, 'mj', 'mj') if t.get('source_ref') == 'codex:' + npc)
+    hp = (token.get('rules') or {}).get('hit_points') or {}
+    return hp.get('current') if isinstance(hp, dict) else hp
+
+
+def check_attack(d):
+    g = d.games['mj']
+    role = g['players'][1]  # la guerrière
+    before = npc_hp(d, GWEN)
+    d.note('attaque', role=role, target=GWEN)
+    # Le dé d'attaque touche la CA 12 de Gwen sans coup critique ; les dégâts suivent la graine.
+    answer = with_dice(d, 'mj', role, '/resolve', {'lang': 'fr', 'action': {
+        'kind': 'damage', 'user': g['tokens'][role], 'targets': [g['tokens'][GWEN]], 'check': {'test': 'attack_roll', 'bonus': 5},
+        'damage': [{'dice': '1d8', 'bonus': 3, 'damage_type': 'slashing'}]}}, 'attaque', {'attack_roll': (14, 19)})
+    after = npc_hp(d, GWEN)
+    if after is None or (before is not None and after >= before):
+        data = answer.get('result') or answer
+        why = ((data.get('rules') or {}).get('referral') or data.get('referral') or {}).get('reason')
+        raise Failed(f"PV de Gwen inchangés ({before} → {after}) ; issue : {data.get('outcome')}"
+                     + (f', renvoi au MJ : {why}' if why else ''))
+    return f'attaque résolue par les règles (jet d’attaque puis dégâts) ; PV de Gwen : {before or "pleins"} → {after}'
+
+
+def check_zone(d):
+    g = d.games['mj']
+    token = next(t for t in state_tokens(d, 'mj', 'mj') if t.get('id') == g['tokens'][g['players'][0]])
+    d.note('zone', shape='cube', size_feet=10)
+    # Cube de 3 m posé contre le premier personnage (l'origine est le centre de la face de départ).
+    zone = d.table('mj', 'mj', 'POST', '/zones', {
+        'operation_id': str(uuid4()), 'placement_id': str(uuid4()), 'label': 'Fiole de gaz', 'lang': 'fr',
+        'template': {'shape': 'cube', 'size_feet': 10, 'origin': {'x': token['x'], 'y': token['y'] + 1},
+                     'direction': {'x': 1, 'y': 0}}}, what='zone de la fiole de gaz')
+    touched = [r for r in g['players'] if g['tokens'][r] in json.dumps(zone)] or [g['players'][0]]
+    # Sauvegarde de Constitution DD 12 de chaque personnage pris dans la zone : le premier rate, les autres réussissent.
+    g['poisoned'] = touched[0]
+    for index, role in enumerate(touched):
+        save = (1, 4) if index == 0 else (17, 20)
+        d.note('sauvegarde', role=role)
+        with_dice(d, 'mj', 'mj', '/conditions', {
+            'target': g['tokens'][role], 'condition': 'condition/poisoned', 'save': {'ability': 'con', 'dc': 12},
+            'source': g['tokens'][GWEN], 'lang': 'fr'}, f'sauvegarde de {role}', {'saving_throw': save})
+    return (f"zone d'effet (cube de 3 m) posée ; {len(touched)} personnage(s) touché(s), sauvegarde de Constitution "
+            "DD 12 jouée pour chacun")
+
+
+def check_condition(d):
+    g = d.games['mj']
+    role = g.get('poisoned') or g['players'][0]  # celui qui a raté la sauvegarde
+    other = next(r for r in g['players'] if r != role)
+
+    def poisoned(viewer):
+        """Les états d'une séance vivent sur le pion (la table), pas dans la fiche du service characters : l'onglet
+        « Fiche » de l'écran joueur les lit sur le pion de son personnage (rpg-table, PlayerView)."""
+        token = next((t for t in state_tokens(d, 'mj', viewer) if t.get('source_ref') == g['characters'][role]), {})
+        return 'poisoned' in json.dumps((token.get('rules') or {}).get('conditions') or [])
+    on_sheet, on_token = poisoned(role), poisoned(other)
+    if not on_token or not on_sheet:
+        raise Failed(f"état « empoisonné » : pion {'oui' if on_token else 'non'}, fiche {'oui' if on_sheet else 'non'}")
+    return "personnage empoisonné : l'état s'affiche sur sa fiche et sur son pion"
+
+
+def check_loot(d):
+    g = d.games['mj']
+    role = g['players'][0]
+    ident = d.character_id('mj', role)
+    sheet = d.call('mj', 'GET', 'characters', f'/api/v1/characters/{ident}', what='fiche lue par le MJ')
+    d.note('don', item=POTION, role=role)
+    d.call('mj', 'POST', 'characters', f'/api/v1/characters/{ident}/inventory/grants', {
+        'operation_id': str(uuid4()), 'expected_version': sheet['version'], 'kind': 'grant_item', 'ref': POTION,
+        'quantity': 1, 'reason': 'Butin de Gwen'}, what='don de la potion')
+    inventory = d.call(role, 'GET', 'characters', f'/api/v1/characters/{ident}/inventory', what='inventaire du joueur')
+    if POTION not in json.dumps(inventory):
+        raise Failed("la potion de soins n'apparaît pas dans l'inventaire de la fiche")
+    return "potion de soins remise par le MJ, visible dans l'inventaire de la fiche"
+
+
+def check_recap(d):
+    g = d.games['ia']
+    for role, text in AI_ACTIONS['fin']:
+        status, _ = ai_action(d, f'joueur{role + 1}', text)
+        if status != 'completed':
+            raise Failed(f'tour du MJ IA {status} avant la fin de séance')
+    gm = d.call('hote', 'GET', 'gm-agents', f"/api/v1/table-sessions/{g['session']}", what='séance de gm-agents')
+    g['gm_session'] = gm['id'].removeprefix('session/')
+    context = d.call('hote', 'GET', 'hub', f"/api/v1/sessions/{g['session']}/context", what='contexte de la séance')
+    d.note('clôture')
+    d.call('hote', 'PATCH', 'hub', f"/api/v1/sessions/{g['session']}", {
+        'expected_version': context['session']['version'], 'state': 'closed'}, what='clôture de la séance')
+    memory = d.wait('passage de fin de séance de la mémoire', lambda: (lambda m: m if m.get('final_done') else None)(
+        d.call('hote', 'GET', 'gm-agents', f"/api/v1/sessions/{g['gm_session']}/memory")), timeout=240, every=3)
+    items = campaign_memory(d)
+    if not any(i.get('kind') == 'summary' for i in items):
+        raise Failed('séance close sans récapitulatif dans la mémoire de la campagne')
+    g['memory'] = memory
+    return 'séance close par l’hôte ; récapitulatif de la séance écrit dans la mémoire de la campagne'
+
+
+def campaign_memory(d):
+    campaign = d.games['ia']['campaign'].removeprefix('campaign/')
+    page = d.call('hote', 'GET', 'hub', f'/api/v1/campaigns/{campaign}/memory?limit=200', what='mémoire de la campagne')
+    return page.get('items') or []
+
+
+def check_memory(d):
+    g = d.games['ia']
+    if 'gm_session' not in g:
+        raise Failed('séance non close (étape fin-recapitulatif)')
+    text = json.dumps(campaign_memory(d), ensure_ascii=False)
+    missing = [name for name in ('Maëlle', 'Corentin') if name not in text]
+    if missing:
+        raise Failed('mémoire de campagne sans ' + ' ni '.join(missing))
+    d.wait('préparation de la séance suivante', lambda: (d.call('hote', 'GET', 'gm-agents', f"/api/v1/sessions/"
+                                                                 f"{g['gm_session']}/memory").get('next_session_preparation')
+                                                          or {}).get('done'), timeout=240, every=3)
+    campaign = g['campaign'].removeprefix('campaign/')
+    planned = d.call('hote', 'POST', 'hub', f'/api/v1/campaigns/{campaign}/sessions', {
+        'names': {'fr': 'Le Phare des Brumes, séance 2', 'en': None},
+        'scheduled_at': datetime.now(timezone.utc).replace(microsecond=0).isoformat()}, what='séance suivante')
+    session, version = planned['id'].removeprefix('session/'), planned['version']
+    for state in ('open', 'running'):
+        version = d.call('hote', 'PATCH', 'hub', f'/api/v1/sessions/{session}', {
+            'expected_version': version, 'state': state}, what=f'séance suivante : {state}')['version']
+    g['session'] = session
+    d.present('ia')
+    d.table('ia', 'hote', 'POST', '/prepare', {'operation_id': str(uuid4()), 'lang': 'fr'}, what='préparation de la séance 2')
+    recap = d.wait('« Précédemment dans la campagne… »', lambda: (lambda s, v: v if s == 200 and (v or {}).get('text')
+                                                                  else None)(*d.team['joueur1'].api(
+        'GET', 'table', f'/api/v1/sessions/{session}/recap')), timeout=60, every=2)
+    if any(secret in recap['text'] for secret in SECRETS):
+        raise Failed('le résumé lu aux joueurs contient un secret du MJ')
+    return 'mémoire de campagne : Maëlle et Corentin retenus ; la séance suivante s’ouvre sur le résumé lu aux joueurs'
+
+
+# Étape de la liste de contrôle -> (mise en place, partie dont l'écran est capturé, vérification).
+CHECKS = {
+    'arrivee-scene-preparee': ('ia', 'ia', check_scene),
+    'arrivee-ambiance': ('ia', 'ia', check_ambiance),
+    'arrivee-narration': ('ia', 'ia', check_narration),
+    'taverne-pnj-voix': ('mj', 'mj', check_npc_voice),
+    'taverne-indice': ('mj', 'mj', check_clue),
+    'sentier-brouillard': ('mj', 'mj', check_fog),
+    'porte-jet-cache': ('mj', 'mj', check_hidden_roll),
+    'combat-initiative': ('mj', 'mj', check_initiative),
+    'combat-attaque': ('mj', 'mj', check_attack),
+    'combat-zone': ('mj', 'mj', check_zone),
+    'combat-etat': ('mj', 'mj', check_condition),
+    'butin-objet': ('mj', 'mj', check_loot),
+    'fin-recapitulatif': ('ia', 'ia', check_recap),
+    'fin-memoire': ('ia', 'ia', check_memory),
+}
+
+
+# ------------------------------------------------------------------------------------------------ résultat et rapport
+def checklist():
+    return json.loads(preprod.CHECKLIST.read_text(encoding='utf-8'))['steps']
+
+
+def result(*, label, mode, seed, broken, started, seconds, demo, commits):
+    steps = demo.results
+    counts = {s: sum(r['status'] == s for r in steps) for s in ('réussie', 'échouée', 'manuel')}
+    return {'label': label, 'date': started.isoformat(), 'mode': mode, 'provider': 'faux fournisseur réactif',
+            'cost': 0.0, 'seed': seed, 'broken': broken, 'seconds': round(seconds, 1), 'commits': commits,
+            'counts': counts, 'fingerprint': demo.fingerprint(), 'steps': steps, 'deroule': demo.log}
+
+
+def render(r):
+    failed = [s for s in r['steps'] if s['status'] == 'échouée']
+    c = r['counts']
+    head = (f"**Démo de recette : {'ÉCHEC' if failed else 'RÉUSSIE'}** — {c['réussie']} étapes réussies, "
+            f"{c['échouée']} échouées, {c['manuel']} à vérifier à la main")
+    lines = [f"# Démo de recette — {r['date'][:16].replace('T', ' ')} UTC", '', head, '']
+    if failed:
+        lines += ['## Étapes échouées', '']
+        for s in failed:
+            capture = f" — capture : `captures/{s['id']}.png`" if s.get('capture') else ' — capture : non disponible'
+            lines.append(f"- **{s['id']}** ({s['service']}) : {s['observed']}{capture}")
+            lines.append(f"  - attendu : {s['expected']}")
+        lines.append('')
+    lines += [f"Exécution `{r['label']}` ({r['mode']}), {r['provider']}, coût {r['cost']:.2f} $, durée "
+              f"{r['seconds'] / 60:.1f} min, graine {r['seed']}, empreinte du déroulé `{r['fingerprint']}`"
+              + (f", étape cassée volontairement : `{r['broken']}`" if r['broken'] else '') + '.', '',
+              '| Étape | Résultat | Constaté | Durée (s) |', '|---|---|---|---|']
+    for s in r['steps']:
+        lines.append(f"| {s['id']} | {s['status']} | {s['observed'].replace('|', '/')} | {s.get('seconds', '')} |")
+    if r['commits']:
+        lines += ['', 'Commits : ' + ', '.join(f'{k}@{v}' for k, v in sorted(r['commits'].items()))]
+    return redact('\n'.join(lines) + '\n')
+
+
+def redact(text):
+    """Aucun secret MJ de la démo ni lien d'invitation dans le rapport (sécurité du CDC, DOC-19)."""
+    for secret in SECRETS:
+        text = text.replace(secret, '[secret MJ retiré]')
+    return re.sub(r'https?://\S*/join/\S+', '[lien d’invitation retiré]', text)
+
+
+def write(path, data, mode=0o600):
+    """Écriture qui ne suit jamais un lien symbolique (la recette peut tourner en root sur la préprod)."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, mode)
+    with os.fdopen(fd, 'wb') as out:
+        out.write(data if isinstance(data, bytes) else data.encode('utf-8'))
+
+
+def save(out, r, captures):
+    folder = out / r['label']
+    (folder / 'captures').mkdir(mode=0o700, parents=True, exist_ok=True)
+    for step, png in captures.items():
+        write(folder / 'captures' / f'{step}.png', png)
+    write(folder / 'resultat.json', redact(json.dumps(r, ensure_ascii=False, indent=1)))
+    write(folder / 'rapport.md', render(r))
+    return folder
+
+
+def read_capture(out, label, step):
+    """Octets de `<out>/<label>/captures/<step>.png`, noms contrôlés, sans jamais suivre un lien symbolique."""
+    if not re.fullmatch(r'recette-demo-\d{8}T\d{6}Z', label) or step not in {s['id'] for s in checklist()}:
+        raise ValueError('nom refusé')
+    fd = os.open(out, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        for name in (label, 'captures'):
+            fd, parent = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd), fd
+            os.close(parent)
+        with os.fdopen(os.open(f'{step}.png', os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd), 'rb') as handle:
+            return handle.read()
+    finally:
+        os.close(fd)
+
+
+def manual_sheet(demo):
+    """PRS-16 : liste à cocher de Julien (étapes des passages activés), avec une colonne de commentaire par étape."""
+    enabled = {p['id']: p for p in demo['passages'] if p['enabled']}
+    lines = ['# Démo de recette jouée à la main', '',
+             'Préprod, comptes de test `preprod-hote` (MJ IA) ou `preprod-mj` (MJ humain) et `preprod-joueur1` à `3`. '
+             'Cocher chaque étape vue, et commenter le ressenti.', '',
+             '| Fait | Passage | Étape | Attendu | Commentaire |', '|---|---|---|---|---|']
+    for step in checklist():
+        if step['passage'] in enabled:
+            lines.append(f"| [ ] | {enabled[step['passage']]['title']['fr']} | {step['id']} | {step['expected']['fr']} | |")
+    return '\n'.join(lines) + '\n'
+
+
+# ------------------------------------------------------------------------------------------------ captures
+def docker_capture(project, domain, network, accounts, folder, runner=subprocess.run):
+    """Capture de l'écran du joueur dans un conteneur Playwright épinglé, relié au seul réseau Traefik de la préprod.
+    Rend la fonction `capture(étape, rôle, séance)` -> True si la capture est rangée. Jamais d'échec de la démo."""
+    def capture(step, role, session):
+        name, password = accounts[role]
+        job = json.dumps({'hub': f'https://hub.{domain}', 'table': f'https://table.{domain}', 'session': session,
+                          'username': name, 'password': password, 'map_to': 'traefik', 'domain': domain})
+        argv = ['docker', 'run', '--rm', '-i', '--name', f'{project}-capture-{uuid4().hex[:8]}', '--network', network,
+                '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only', '--tmpfs', '/tmp',
+                '--user', 'pwuser', '--memory', '1g', '-v', f'{CAPTURE}:/capture.py:ro', CAPTURE_IMAGE,
+                'python3', '/capture.py']
+        try:
+            done = runner(argv, input=job.encode(), capture_output=True, timeout=180)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        if done.returncode or not done.stdout.startswith(b'\x89PNG'):
+            return False
+        folder[step] = done.stdout
+        return True
+    return capture
+
+
+def local_capture(stack, folder):
+    """Pile locale : Playwright du Python de la recette s'il est installé, sinon pas de capture."""
+    try:
+        sys.path.insert(0, str(CAPTURE.parent))
+        shot = import_module('capture').screenshot
+    except ImportError:
+        return None
+
+    def capture(step, role, session):
+        try:
+            folder[step] = shot({'hub': stack.urls['hub'], 'table': stack.urls['table'], 'session': session,
+                                 'username': LOCAL_USERS[role], 'password': LOCAL_PASSWORD})
+            return True
+        except Exception:  # noqa: BLE001 - une capture manquée ne change pas le verdict de l'étape
+            return False
+    return capture
+
+
+# ------------------------------------------------------------------------------------------------ exécutions
+def play(team, demo, seed, *, slugs, prepare, broken=None, capture=None, sleep=time.sleep, clock=time.monotonic):
+    d = Demo(team, demo, seed, slugs=slugs, prepare=prepare, broken=broken, capture=capture, sleep=sleep, clock=clock)
+    enabled = {p['id']: p['enabled'] for p in demo['passages']}
+    d.run_steps(checklist(), enabled)
+    return d
+
+
+def run_preprod(root, project, domain, seed, broken, captures, runner):
+    accounts = preprod.load_secrets(root)['accounts']
+    platform = preprod.Platform(domain, preprod.Http())
+    team = {role: preprod.Member(platform, name, accounts[name]['password']) for role, name in PREPROD_USERS.items()}
+    demo = preprod.demo_package(team['mj'])
+    container = f'{project}-rpg-gm-agents-1'
+
+    def prepare():  # un passage de l'agent de préparation ; code 1 = médias encore en cours : l'avancement le dit
+        try:
+            runner(['docker', 'exec', container, 'rpg-gm-agents', 'prepare', '--limit', '50'])
+        except RuntimeError:
+            pass
+    network = os.environ.get('RPG_AGENT_PROXY_NETWORK') or 'proxy-rpg-preprod'
+    capture = docker_capture(project, domain, network, {r: (n, accounts[n]['password']) for r, n in PREPROD_USERS.items()},
+                             captures)
+    slugs = {'ia': preprod.GAMES[preprod.HOTE][0], 'mj': preprod.GAMES[preprod.MJ][0]}
+    with claude.claude_gm_agents(project, root, {}, None, runner, override=OVERRIDE):
+        d = play(team, demo, seed, slugs=slugs, prepare=prepare, broken=broken, capture=capture)
+    return d, claude.commits(root)
+
+
+def run_local(seed, broken, captures, out):
+    sys.path.insert(0, str(SCRIPTS.parent / 'recette'))
+    from support.stack import ROOT as REPOS, Stack, missing_reason
+    reason = missing_reason()
+    if reason:
+        raise Refused(reason)
+    out.mkdir(mode=0o700, parents=True, exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(prefix='pile-', dir=out))
+    # Banque de sons de la pile (catalogue de l'opérateur) : celle de la démo d'origine, dont les ambiances sont celles
+    # que la préparation du scénario choisit.
+    sounds = json.loads(preprod.DEMO.read_text(encoding='utf-8'))['sounds']
+    stack = Stack(tmp, sounds, env={'gm-agents': {'GM_AGENTS_MEMORY_SWEEP_S': '10'}})
+    try:
+        stack.start()
+        team = {role: claude.LocalMember(stack, user) for role, user in LOCAL_USERS.items()}
+        demo = preprod.demo_package(team['mj'])
+        slugs = {'ia': 'cote-des-brumes-ia', 'mj': 'cote-des-brumes'}
+        d = play(team, demo, seed, slugs=slugs, prepare=stack.prepare, broken=broken,
+                 capture=local_capture(stack, captures))
+    except BaseException:
+        print(f'pile conservée pour diagnostic : {tmp} (journaux *.log)', file=sys.stderr)
+        raise
+    finally:
+        stack.stop()
+    return d, claude.commits(REPOS)
+
+
+def main(argv=None, root=ROOT, environ=None, runner=None, now=None):
+    environ = os.environ if environ is None else environ
+    parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
+    parser.add_argument('mode', choices=['preprod', 'local', 'manuel', 'capture'])
+    parser.add_argument('capture', nargs='*', help='capture : <exécution> <étape>')
+    parser.add_argument('-p', dest='project', default=environ.get('RPG_PROJECT', ''))
+    parser.add_argument('--graine', type=int, default=DEFAULT_SEED, help='graine des dés des joueurs simulés')
+    parser.add_argument('--casser', help="étape à faire échouer volontairement (test du rapport)")
+    parser.add_argument('--out', help='dossier des résultats (défaut : RECETTE_DEMO_DIR, sinon .local/recettes-demo)')
+    args = parser.parse_args(argv)
+    ids = [s['id'] for s in checklist()]
+    if args.casser and args.casser not in ids:
+        print(f"erreur : étape inconnue : {args.casser} ; étapes : {', '.join(ids)}", file=sys.stderr)
+        return 2
+    started = now or datetime.now(timezone.utc).replace(microsecond=0)
+    out = Path(args.out or environ.get('RECETTE_DEMO_DIR') or root / '.local/recettes-demo')
+    try:
+        domain = preprod.target(root, args.project, environ) if args.mode in ('preprod', 'manuel') else None
+    except preprod.Refused as refused:
+        print(f'erreur : {refused}', file=sys.stderr)
+        return 2
+    if args.mode == 'capture':  # PNG d'une étape échouée, sur la sortie standard (pièce jointe du passage)
+        try:
+            sys.stdout.buffer.write(read_capture(out, *args.capture))
+        except (TypeError, ValueError, OSError):
+            print('erreur : capture introuvable (recette-demo-capture <exécution> <étape>)', file=sys.stderr)
+            return 1
+        return 0
+    if args.mode == 'manuel':
+        accounts = preprod.load_secrets(root)['accounts']
+        platform = preprod.Platform(domain, preprod.Http())
+        print(manual_sheet(preprod.demo_package(preprod.Member(platform, preprod.MJ, accounts[preprod.MJ]['password']))))
+        return 0
+    label = f'recette-demo-{started:%Y%m%dT%H%M%SZ}'
+    print(f'démo de recette {label} : graine {args.graine}' + (f', étape cassée {args.casser}' if args.casser else ''),
+          file=sys.stderr)
+    captures, clock = {}, time.monotonic()
+    try:
+        if args.mode == 'preprod':
+            d, found = run_preprod(root, args.project, domain, args.graine, args.casser, captures,
+                                   runner or claude.run)
+        else:
+            d, found = run_local(args.graine, args.casser, captures, out)
+    except Refused as refused:
+        print(f'erreur : {refused}', file=sys.stderr)
+        return 2
+    except Exception as error:  # noqa: BLE001 - réseau, docker, réponse inattendue : code 1, jamais de trace
+        print(f'erreur : démo interrompue ({type(error).__name__}) : {error}', file=sys.stderr)
+        return 1
+    r = result(label=label, mode=args.mode, seed=args.graine, broken=args.casser, started=started,
+               seconds=time.monotonic() - clock, demo=d, commits=found)
+    folder = save(out, r, captures)
+    print(render(r))
+    print(f'résultats : {folder}/rapport.md, resultat.json et captures/', file=sys.stderr)
+    return 1 if r['counts']['échouée'] else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

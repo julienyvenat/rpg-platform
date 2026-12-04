@@ -12,6 +12,8 @@ début de chaque passage (`JDR_GITHUB_TOKEN`, lecture seule).
 1. Relis le passage : description, commentaires des agents de préprod et de recette, liens de CI.
 2. Rédige le document `rapport` du passage :
    - **résumé en tête** (trois lignes : prêt ou échec, ce qui change, risque principal) ;
+   - juste après, la **démo de recette** (case 8) : réussie ou en échec, et chaque étape échouée avec ce qui a été
+     constaté et sa capture (pièce jointe du passage, jointe au rapport) ;
    - changements (tâches, PR, commits par dépôt) ;
    - résultats des tests (CI par dépôt, santé, sécurité par rôle) ;
    - coût de la recette Claude API (ou « non demandée ») ;

@@ -103,7 +103,7 @@ Paperclip, ou y copier un `.env`. L'accès à Docker vaut un accès administrate
 | Clé | Rôle passé à la commande | Sous-commandes autorisées |
 |---|---|---|
 | clé préprod | `preprod` | `etat`, `sauvegarder`, `deployer <dépôt>=<commit>…`, `donnees-de-test`, `sante`, `test-restauration`, `remettre <sauvegarde>` |
-| clé recette | `recette` | `etat`, `sante`, `securite-roles`, `recette-claude <modèle> <plafond>` |
+| clé recette | `recette` | `etat`, `sante`, `securite-roles`, `recette-claude <modèle> <plafond>`, `recette-demo [--graine <n>] [--casser <étape>]`, `recette-demo-capture <exécution> <étape>`, `recette-demo-manuel` |
 
 `remettre <sauvegarde>` prend un nom `rpgplat-preprod-AAAAMMJJTHHMMSS` de `$PREPROD/backups/` (aucun chemin) et
 restaure cette sauvegarde **de la préprod**, chiffrée aussi pour la paire age propre à la préprod : son identité privée
@@ -117,6 +117,11 @@ test…), sans suivre de lien ni toucher un fichier à plusieurs liens physiques
 renommage de la campagne du MJ, restauration, nom d'avant revenu, santé.
 `recette-claude <haiku|sonnet> <plafond>` refuse un plafond nul ou supérieur à 2 $ (Haiku) ou 10 $ (Sonnet) ; la clé
 arrive sur l'entrée standard, que la commande transmet telle quelle à la recette sans l'écrire nulle part.
+`recette-demo` n'accepte que `--graine <nombre>` et `--casser <étape>` (identifiant de la liste de contrôle) : aucun
+chemin, aucun projet. Il recrée gm-agents au faux fournisseur (`deploy/preprod/recette-demo.yaml`) le temps de la démo,
+puis sans cette surcharge, et range les résultats dans `$PREPROD/.local/recettes-demo/`. `recette-demo-capture` rend sur
+la sortie standard le PNG d'une étape échouée, désigné par son nom d'exécution `recette-demo-AAAAMMJJTHHMMSSZ` et son
+étape (aucun chemin, aucun lien suivi). `recette-demo-manuel` affiche la liste à cocher de Julien.
 
 La commande accède au dépôt GitHub avec un jeton fin en lecture seule (le même type que `jdr-deploiement/github-lecture`)
 rangé dans `/etc/rpg-preprod/git-credentials` (root, 600) : les origines de `$PREPROD` sont en HTTPS.

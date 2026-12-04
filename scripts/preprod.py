@@ -134,7 +134,8 @@ class Http:
     def __call__(self, user, method, url, headers, body):
         jar = self.jars.setdefault(user, http.cookiejar.CookieJar())
         opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
-        data = None if body is None else json.dumps(body).encode()
+        # Octets (image, son téléversés) envoyés tels quels, avec leur Content-Type dans `headers` ; sinon du JSON.
+        data = body if isinstance(body, bytes) else None if body is None else json.dumps(body).encode()
         request = urllib.request.Request(url, data=data, method=method,
                                          headers={'Content-Type': 'application/json', **headers})
         try:
@@ -189,8 +190,8 @@ class Member:
         """Les jetons portent les univers et campagnes du compte au moment de leur émission."""
         self.tokens = {}
 
-    def api(self, method, service, path, body=None):
-        headers = {'Authorization': 'Bearer ' + self.token('rpg-' + service)}
+    def api(self, method, service, path, body=None, headers=None):
+        headers = {'Authorization': 'Bearer ' + self.token('rpg-' + service), **(headers or {})}
         status, value, _ = self.platform.call(self.name, method, service, path, headers, body)
         return status, value
 
