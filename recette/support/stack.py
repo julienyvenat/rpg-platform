@@ -186,6 +186,8 @@ class Stack:
                         "CHARACTERS_RULES_ORIGIN": urls["rules"], "CHARACTERS_CODEX_ORIGIN": urls["codex"],
                         "CHARACTERS_HUB_TOKEN_FILE": str(members / "characters.token"),
                         "CHARACTERS_CODEX_TOKEN_FILE": str(members / "characters-codex.token"),
+                        # Comme en production : jetons émis et renouvelés par characters (campagne neuve de la démo).
+                        "CHARACTERS_HUB_SECRET_FILE": str(members / "characters.secret"),
                         "CHARACTERS_RULES_TRANSPORT": "rest", "CHARACTERS_UI_ORIGIN": urls["characters"]})
         catalog = self.tmp / "sounds"
         catalog.mkdir()
