@@ -313,16 +313,17 @@ def run(argv, env=None):
 
 
 @contextmanager
-def claude_gm_agents(project, root, env, key, runner):
-    """gm-agents de la préprod recréé avec la clé et la configuration de la recette, puis toujours recréé sans elles."""
+def claude_gm_agents(project, root, env, key, runner, override=OVERRIDE):
+    """gm-agents de la préprod recréé avec la clé et la configuration de la recette, puis toujours recréé sans elles.
+    Sans clé (`key` vide) : la seule surcharge `override` (démo de recette au faux fournisseur, scripts/recette-demo.py)."""
     files = ['-f', 'compose.yaml'] + (['-f', 'compose.override.yaml'] if (root / 'compose.override.yaml').exists() else [])
     up = ['up', '-d', '--no-deps', '--no-build', '--force-recreate', '--wait', 'rpg-gm-agents']
     shell = {'RPG_CONTEXT_ROOT': str(root / '.build'), 'COMPOSE_PROJECT_NAME': project}
-    with_key = shell | {'RECETTE_' + k: v for k, v in env.items()} | {'ANTHROPIC_API_KEY': key}
+    with_key = shell | {'RECETTE_' + k: v for k, v in env.items()} | ({'ANTHROPIC_API_KEY': key} if key else {})
     if os.environ.get('RPG_AGENT_GUARD') == '1':
         # Commande restreinte des agents (root) : surcharge de cette copie des scripts, configuration rendue par un compte
         # sans droit sur la production, contrôlée, puis lancée telle quelle (fichier de root, rien ne change entre les deux).
-        override = str(SCRIPTS.parent / OVERRIDE)
+        override = str(SCRIPTS.parent / override)
         work = Path(tempfile.mkdtemp(prefix='recette-compose-'))
         try:
             keyed = guarded_config(project, root, [*files, '-f', override], with_key, runner, work / 'avec-cle.json')
@@ -336,7 +337,7 @@ def claude_gm_agents(project, root, env, key, runner):
             shutil.rmtree(work, ignore_errors=True)
         return
     try:  # même si la recréation avec la clé échoue (santé, image), le conteneur la porte déjà : toujours la retirer
-        runner(['docker', 'compose', '-p', project, *files, '-f', OVERRIDE, *up], with_key)
+        runner(['docker', 'compose', '-p', project, *files, '-f', override, *up], with_key)
         yield
     finally:
         runner(['docker', 'compose', '-p', project, *files, *up], shell)
@@ -381,11 +382,11 @@ def guarded_config(project, root, files, env, runner, out):
 
 
 def run_preprod(root, project, domain, model_id, cap, label, key, runner):
-    demo = json.loads(preprod.DEMO.read_text(encoding='utf-8'))
     accounts = preprod.load_secrets(root)['accounts']
     platform = preprod.Platform(domain, preprod.Http())
     with claude_gm_agents(project, root, gm_env(model_id, cap, label), key, runner):
         team = {role: preprod.Member(platform, name, accounts[name]['password']) for role, name in PREPROD_USERS.items()}
+        demo = preprod.demo_package(team['hote'])  # la démo de recette du codex (CDC Parcours, PRS-15)
         universe = preprod.seed_universe(team['hote'], preprod.GAMES[preprod.HOTE][0], demo)
         played = play(team, universe, demo['scenario'])
         costs = json.loads(runner(['docker', 'exec', f'{project}-rpg-gm-agents-1', 'rpg-gm-agents', 'costs', '--run',
@@ -403,8 +404,10 @@ class LocalMember:
     def forget(self):
         self.stack.refresh_membership_tokens()
 
-    def api(self, method, service, path, body=None):
-        r = self.stack.api(service, method, path, self.stack.user_token(self.name, service), expect=None, json=body)
+    def api(self, method, service, path, body=None, headers=None):
+        payload = {'content': body} if isinstance(body, bytes) else {'json': body}
+        r = self.stack.api(service, method, path, self.stack.user_token(self.name, service), expect=None,
+                           headers=headers or {}, **payload)
         try:
             return r.status_code, r.json()
         except ValueError:
@@ -419,13 +422,14 @@ def run_local(model_id, cap, label, key, out):
         raise Refused(reason)
     for name in [n for n in os.environ if n.startswith('ANTHROPIC_')]:  # ex. en-têtes de la session de l'agent
         del os.environ[name]
-    demo = json.loads(preprod.DEMO.read_text(encoding='utf-8'))
+    sounds = json.loads(preprod.DEMO.read_text(encoding='utf-8'))['sounds']  # banque de sons de la pile locale
     env = gm_env(model_id, cap, label) | {'ANTHROPIC_API_KEY': key}
     out.mkdir(mode=0o700, parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix='pile-', dir=out))
-    stack = Stack(tmp, demo['sounds'], env={'gm-agents': env}).start()
+    stack = Stack(tmp, sounds, env={'gm-agents': env}).start()
     try:
         team = {role: LocalMember(stack, user) for role, user in LOCAL_USERS.items()}
+        demo = preprod.demo_package(team['hote'])
         universe = preprod.seed_universe(team['hote'], demo['universe']['id'].split('/', 1)[1], demo)
         played = play(team, universe, demo['scenario'])
         costs = subprocess.run([str(python('gm-agents')), '-m', 'rpg_gm_agents.cli', 'costs', '--run', label, '--json'],

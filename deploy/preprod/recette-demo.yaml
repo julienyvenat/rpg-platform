@@ -1,0 +1,14 @@
+# Démo de recette de la préprod (CDC « Parcours jusqu'à la première séance et démo de recette », lot 1, PRS-15) :
+# surcharge appliquée par `scripts/platform.sh -p rpgplat-preprod recette-demo` (scripts/recette-demo.py) au seul
+# rpg-gm-agents, le temps de la démo ; gm-agents est ensuite recréé sans elle, même en cas d'échec.
+# Faux fournisseur réactif : aucune clé, coût nul. Il n'est admis qu'en développement (FIP-4) : la démo le demande pour
+# la durée de la recette seulement, sur une préprod qui ne contient que des données de test (DOC-15).
+services:
+  rpg-gm-agents:
+    environment:
+      LLM_PROVIDER: fake
+      GM_AGENTS_ENV: dev
+      # Le .env de la préprod garde le mode « gratuit seul » (OpenRouter) : il refuserait le faux fournisseur.
+      GM_AGENTS_FREE_ONLY: "false"
+      # Passage de fin de séance de la mémoire relevé toutes les 10 s (120 s par défaut) : la démo l'attend.
+      GM_AGENTS_MEMORY_SWEEP_S: "10"
