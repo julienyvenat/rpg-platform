@@ -24,7 +24,21 @@ Une étape par comportement attendu, lisible par un humain et vérifiable par l'
 - `service` : où se voit le résultat (`hub`, `codex`, `characters`, `table`, `gm-agents`, `rules`, `media`).
 - `expected` : ce qui doit se passer, en français et en anglais. On vérifie le résultat, pas le texte exact de l'IA.
 
-`preprod verify` échoue si un passage activé de la démo n'a aucune étape, ou si une étape vise un passage inconnu.
+Le CDC d'origine d'une étape est celui de son passage (`passages[].cdc` du paquet de démo) : il n'est pas recopié ici.
+`preprod verify` échoue si un passage activé de la démo n'a aucune étape, si une étape vise un passage inconnu, ou si le
+codex déployé ne sert pas la démo.
+
+## Mise en place avant de jouer
+
+Le paquet de démo ne contient que des fiches. Trois étapes demandent une mise en place faite une fois par partie de
+démo, à la main par le MJ ou l'hôte (puis par l'agent de recette au lot 1) :
+
+- `arrivee-ambiance` : préparer le scénario (préparation en amont : scènes préparées, musique de la banque de sons) ;
+- `taverne-pnj-voix` : confirmer dans le Studio le portrait et la voix de Corentin proposés par l'architecte ;
+- `sentier-brouillard`, `combat-zone` : poser la carte du sentier (brouillard activé) et la battlemap de l'embuscade.
+
+Le paquet est lisible par tout utilisateur connecté (`GET /api/v1/demo`), secrets MJ compris : un joueur qui
+l'appelle connaît le DD de la porte. C'est assumé pour une démo fictive ; l'écran de jeu, lui, ne montre jamais le DD.
 
 ## Jouer la démo à la main (en attendant le lot 1)
 

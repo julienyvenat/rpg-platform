@@ -355,7 +355,12 @@ def verify(root, platform, query, out=print):
     if len(data.get('games', {})) != len(GAMES):
         report.check('parties de démo créées (lancer `preprod seed`)', False)
     if members.get(ADMIN) is not None:
-        check_checklist(report, demo_package(members[ADMIN]))
+        try:
+            demo = demo_package(members[ADMIN])
+        except RuntimeError:  # codex déployé sans la démo de recette
+            report.check('liste de contrôle : démo de recette lue dans le codex (GET /api/v1/demo)', False)
+        else:
+            check_checklist(report, demo)
     return report.fails
 
 

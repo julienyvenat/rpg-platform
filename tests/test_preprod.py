@@ -339,6 +339,18 @@ def test_verify_fails_when_a_checklist_step_aims_at_a_passage_missing_from_the_d
         'FAIL  liste de contrôle : chaque étape vise un passage de la démo ; passages inconnus : porte']
 
 
+def test_verify_reports_a_codex_without_the_demo_instead_of_stopping(tmp_path):
+    stack = seeded(tmp_path)
+    stack.package = None  # codex déployé sans GET /api/v1/demo
+    real = stack.route
+    stack.route = lambda who, method, service, path, body: (404, None, None) if path == '/api/v1/demo' else \
+        real(who, method, service, path, body)
+    lines = []
+    assert preprod.verify(tmp_path, preprod.Platform(DOMAIN, stack), query_for(stack), out=lines.append) == 1
+    assert [line for line in lines if line.startswith('FAIL')] == [
+        'FAIL  liste de contrôle : démo de recette lue dans le codex (GET /api/v1/demo)']
+
+
 def test_checklist_steps_are_bilingual_and_unique():
     steps = CHECKLIST['steps']
     assert CHECKLIST['version'] == 1 and len({s['id'] for s in steps}) == len(steps) >= 10
