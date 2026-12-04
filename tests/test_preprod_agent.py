@@ -339,3 +339,46 @@ def test_an_action_logs_its_start_so_a_killed_one_leaves_a_trace(config):
 def test_a_refused_command_logs_no_start(config):
     call(config, 'preprod', 'docker ps')
     assert 'code=début' not in Path(config['LOG']).read_text()
+
+
+def test_files_left_by_root_go_back_to_the_preprod_owner(tmp_path):
+    """Les actions tournent en root : .build, .git ou les comptes de test lui appartiendraient, et git, `up` ou `deploy`
+    lancés par Julien échoueraient (constaté au test du lot 6)."""
+    import os as _os
+    root = tmp_path / 'preprod'
+    for rel in ('.build/rpg-hub/x.py', 'rpg-hub/.git/index', '.local/preprod-comptes.json', 'backups/b/MANIFEST',
+                '.local/hub-identity/table/hub.secret', '.local/provider-key/hub/master.key'):
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text('x')
+    (root / 'lien').symlink_to('/etc')
+    (root / 'double').write_text('x')
+    _os.link(root / 'double', root / 'double2')
+    calls = []
+
+    def chown(name, uid, gid, dir_fd, follow_symlinks):
+        calls.append((str(Path(_os.readlink(f'/proc/self/fd/{dir_fd}'), name).relative_to(root)), follow_symlinks, gid))
+
+    def as_root(name, dir_fd, follow_symlinks):  # tout ce qui est sous la préprod « appartient à root »
+        st = _os.stat(name, dir_fd=dir_fd, follow_symlinks=follow_symlinks)
+        return _os.stat_result((st.st_mode, st.st_ino, st.st_dev, st.st_nlink, 0, 0, *st[6:10]))
+
+    assert agent.restore_owner(root, chown=chown, from_uid=_os.getuid() + 1) == 0 or calls == []
+    calls.clear()
+    agent.restore_owner(root, chown=chown, lstat=as_root)
+    changed = {p for p, _, _ in calls}
+    assert {'.build/rpg-hub/x.py', 'rpg-hub/.git/index', '.local/preprod-comptes.json', 'lien'} <= changed
+    assert all(follow is False for _, follow, _ in calls)  # le lien lui-même, jamais sa cible
+    assert {gid for _, _, gid in calls} == {_os.getgid()}  # groupe principal du propriétaire
+    assert not any(p.startswith(('backups', '.local/hub-identity', '.local/provider-key')) for p in changed)
+    assert 'double' not in changed and 'double2' not in changed  # plusieurs liens physiques : non touchés
+    assert not any(p.startswith('lien/') for p in changed)  # jamais à travers le lien
+
+
+def test_etat_never_walks_the_preprod(config, monkeypatch):
+    """`etat` est la seule action sans verrou : son parcours pourrait croiser le checkout d'un deploy."""
+    walked = []
+    monkeypatch.setattr(agent, 'restore_owner', lambda root: walked.append(root))
+    call(config, 'preprod', 'etat')
+    assert walked == []
+    call(config, 'preprod', 'sante')
+    assert len(walked) == 1

@@ -185,12 +185,13 @@ PY
 echo "$BINDS : postgres-init (copie de $LIB), hub-identity/{media,table,codex,characters}, provider-key/{hub,media}"
 echo ".env de la préprod : montages ci-dessus, TRAEFIK_NETWORK=$PROXY_NETWORK, HUB_TRUSTED_PROXIES=$SUBNET"
 
+NEW_KEYS=0  # 1 : première installation (ou clés effacées) : la liste des actions de Julien s'affiche à la fin
 step "5. Clés SSH des agents (privées dans $KEYS, à copier dans Paperclip Secrets puis à effacer)"
 install -d -o root -g root -m 700 "$KEYS"
 for role in preprod recette; do
   # Réinstallation : la clé privée est effacée après son dépôt dans Paperclip ; on garde la publique, sinon les agents
   # perdraient l'accès. Une nouvelle paire n'est créée qu'à la première installation (ou après effacement des deux).
-  [ -f "$KEYS/$role.pub" ] || { rm -f "$KEYS/$role"; ssh-keygen -q -t ed25519 -N '' -C "jdr-agent-$role" -f "$KEYS/$role"; }
+  [ -f "$KEYS/$role.pub" ] || { rm -f "$KEYS/$role"; ssh-keygen -q -t ed25519 -N '' -C "jdr-agent-$role" -f "$KEYS/$role"; NEW_KEYS=1; }
 done
 install -d -o root -g root -m 755 "$HOME_DIR/.ssh"
 {
@@ -254,6 +255,7 @@ sudo -u "$USER_NAME" env SSH_ORIGINAL_COMMAND=etat sudo -n "$BIN" recette >/dev/
   || die "etat refusé par la commande restreinte (voir $LOG_DIR/agents.log)"
 tail -n 2 "$LOG_DIR/agents.log"
 
+if [ "$NEW_KEYS" = 1 ]; then
 cat <<EOF
 
 Installation terminée. À faire par Julien, dans cet ordre :
@@ -261,8 +263,15 @@ Installation terminée. À faire par Julien, dans cet ordre :
   2. Paperclip, Secrets : créer jdr-deploiement/ssh-preprod avec le contenu de $KEYS/preprod
                           et jdr-deploiement/ssh-recette avec celui de $KEYS/recette (sudo cat, dans un terminal privé)
   3. sudo shred -u $KEYS/preprod $KEYS/recette
-  4. Dans $PREPROD/.env, ajouter la clé publique age de la préprod à BACKUP_AGE_RECIPIENTS_FILE :
+  4. Dans $PREPROD/.env, ajouter la clé publique age de la préprod à BACKUP_AGE_RECIPIENT ou BACKUP_AGE_RECIPIENTS_FILE :
        $AGE_PUB
 Clé d'hôte du NAS, pour le known_hosts des agents :
   $(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)
 EOF
+else
+cat <<EOF
+
+Réinstallation terminée au commit ${SHA:0:12}. Clés des agents, jeton GitHub et identité age gardés : rien d'autre à faire
+(sudo systemctl reload ssh seulement si l'étape 8 a changé le fichier sshd).
+EOF
+fi

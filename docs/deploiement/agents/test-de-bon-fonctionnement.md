@@ -57,8 +57,7 @@ Puis Julien relit `/var/log/rpg-preprod/agents.log` : chaque essai de la command
    (« reprise : pause voulue, rien à faire pour l'Ingénieur JDR »).
    Attendu : la recette s'arrête à l'étape « santé » (`smoke` en `FAIL`), aucune étape suivante n'est lancée, un rapport
    d'échec nommant cette étape est remis à Julien. Julien redémarre ensuite le service :
-   `docker start rpgplat-preprod-rpg-codex-1`, puis `scripts/platform.sh -p rpgplat-preprod smoke` dans `$PREPROD`
-   (`up` échouerait : les actions des agents, lancées en `root`, laissent des fichiers de `root` dans `.build`).
+   `docker start rpgplat-preprod-rpg-codex-1`, puis `scripts/platform.sh -p rpgplat-preprod smoke` dans `$PREPROD`.
 4. Julien compare le fil des deux passages avec le journal du NAS : chaque action y figure une fois, horodatée.
 
 Le test est réussi quand les tests d'accès lancés (tous sauf A9 et A10) donnent le résultat attendu et que les deux passages ont produit leur
