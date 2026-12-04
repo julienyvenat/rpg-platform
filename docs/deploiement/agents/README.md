@@ -4,11 +4,11 @@ Trois agents de l'équipe Paperclip de Julien amènent chaque mise à jour **jus
 suivant [la documentation de déploiement](../README.md), sans jamais pouvoir atteindre la production (CDC « Agents de
 déploiement » v1.0, validé le 01/12/2026, AGD-1 à AGD-15). Ce dossier permet de **recréer l'équipe de zéro**.
 
-> **État au 03/12/2026** : lots 0 (cette documentation) et 1 (commande restreinte, liste d'autorisations et installation
-> des accès, [Accès et révocation](acces.md)). Les agents n'existent pas encore dans Paperclip : leur création
-> passe par une demande d'embauche soumise par le Chief of Staff et **approuvée par Julien**. Le compte de préprod et les
-> accès (lot 1), les agents (lots 2 à 4), l'enchaînement et le journal (lot 5) et la mise en préprod à blanc (lot 6)
-> complètent ces pages : toute différence constatée en les suivant est corrigée ici dans la même tâche.
+> **État au 04/12/2026** : lots 0 à 6 livrés. Commande restreinte installée sur le NAS, trois agents créés dans Paperclip
+> (consignes identiques à [consignes/](consignes/), à l'adresse et à la clé d'hôte du NAS près), test de bon
+> fonctionnement réussi (YVE-217 : tests d'accès, passage à blanc YVE-272, échec volontaire YVE-273, journal conforme),
+> déclencheur ajouté le 04/12/2026 aux consignes du Développeur JDR et de l'Ingénieur JDR ([Déclenchement](enchainement.md#déclenchement)).
+> Toute différence constatée en suivant ces pages est corrigée ici dans la même tâche.
 
 ## Les trois agents
 

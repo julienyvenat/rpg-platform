@@ -4,7 +4,8 @@
 CDC). Deux parties : les tests d'accès, puis une mise en préprod à blanc. Résultat consigné dans une tâche Paperclip
 « Test des agents de déploiement — <date> ».
 
-> **État au 01/12/2026** : à exécuter au lot 6, une fois les lots 1 à 5 livrés.
+> **État au 04/12/2026** : réussi les 03 et 04/12/2026 (YVE-217). À repasser après toute recréation de l'équipe ou tout
+> changement d'accès.
 
 ## 1. Tests d'accès
 
