@@ -44,7 +44,9 @@ l'appelle connaît le DD de la porte. C'est assumé pour une démo fictive ; l'�
 
 Après `preprod seed`, se connecter au hub de la préprod avec `preprod-hote` (partie au MJ IA) ou `preprod-mj` (MJ humain)
 et un à trois comptes `preprod-joueur*`, choisir un personnage prêt, jouer les scènes dans l'ordre et cocher les étapes
-de la liste des passages activés. Joueurs simulés, exécution automatique par l'agent de recette et résultats dans le
+de la liste des passages activés. Un débutant seul la joue aussi en deux clics, sans clé : « Essayer une démo » sur
+l'accueil du hub, puis un personnage prêt (étapes `arrivee-deux-clics` et `arrivee-faux-fournisseur`, partie hébergée par
+le compte système `@demo` du hub, mise en place ci-dessus non faite). Joueurs simulés, exécution automatique par l'agent de recette et résultats dans le
 rapport de mise en production : lot 1.
 
 ## Ajouter un passage (PRS-14)
