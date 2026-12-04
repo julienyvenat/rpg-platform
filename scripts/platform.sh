@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Pilote le compose global de la plateforme.
 #   scripts/platform.sh [--local] [-p <projet>] <commande> [args compose...]
-# Commandes : env-init | prepare | build | up | run | down | ps | logs | config | smoke | backup | restore | preprod | recette-claude
+# Commandes : env-init | prepare | build | up | run | down | ps | logs | config | smoke | backup | restore | preprod | recette-claude | recette-demo
 #             | deploy [--yes] <dépôt>=<commit>… | rollback <sauvegarde> [--identity <fichier>] [--yes]
 #   --local : ajoute compose.local.yaml (Traefik de test sur 127.0.0.1:${LOCAL_HTTPS_PORT}, CA locale + bundle système, réseau propre).
 #   -p      : nom de projet compose (défaut rpgplat ; utiliser rpgplat-test pour un essai à côté d'une vraie pile).
@@ -496,5 +496,9 @@ case "$CMD" in
   rollback) cmd_rollback "$@" ;;
   # Recette Claude API (préprod seulement) : recette-claude <haiku|sonnet> <plafond $>, clé sur l'entrée standard.
   recette-claude) exec python3 "$SCRIPTS/recette-claude.py" preprod -p "$PROJECT" "$@" ;;
+  # Démo de recette (préprod seulement) : joueurs simulés, faux fournisseur ; rapport sur la sortie standard.
+  recette-demo) exec python3 "$SCRIPTS/recette-demo.py" preprod -p "$PROJECT" "$@" ;;
+  recette-demo-capture) exec python3 "$SCRIPTS/recette-demo.py" capture -p "$PROJECT" "$@" ;;
+  recette-demo-manuel) exec python3 "$SCRIPTS/recette-demo.py" manuel -p "$PROJECT" "$@" ;;
   *) sed -n 2,10p "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

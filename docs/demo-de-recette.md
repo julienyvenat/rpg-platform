@@ -1,6 +1,6 @@
 # Démo de recette
 
-CDC « Parcours jusqu'à la première séance et démo de recette » (v1.0), lot 0. La démo « Le Phare des Brumes » est la
+CDC « Parcours jusqu'à la première séance et démo de recette » (v1.0), lots 0 et 1. La démo « Le Phare des Brumes » est la
 recette de référence de chaque nouvelle version en préprod (PRS-11) : environ 30 minutes, quatre personnages prêts, MJ
 IA, une fonctionnalité livrée par passage.
 
@@ -28,32 +28,58 @@ Le CDC d'origine d'une étape est celui de son passage (`passages[].cdc` du paqu
 `preprod verify` échoue si un passage activé de la démo n'a aucune étape, si une étape vise un passage inconnu, ou si le
 codex déployé ne sert pas la démo.
 
-## Mise en place avant de jouer
+## Joueurs simulés (lot 1, PRS-15 à PRS-18)
 
-Le paquet de démo ne contient que des fiches. Trois étapes demandent une mise en place faite une fois par partie de
-démo, à la main par le MJ ou l'hôte (puis par l'agent de recette au lot 1) :
+`scripts/recette-demo.py` joue la démo sur les vrais services avec des joueurs simulés et le faux fournisseur réactif
+(aucune clé, coût nul), et vérifie chaque étape des passages activés. Deux parties, comme celles de `preprod seed` :
 
-- `arrivee-ambiance` : préparer le scénario (préparation en amont : scènes préparées, musique de la banque de sons) ;
-- `taverne-pnj-voix` : confirmer dans le Studio le portrait et la voix de Corentin proposés par l'architecte ;
-- `sentier-brouillard`, `combat-zone` : poser la carte du sentier (brouillard activé) et la battlemap de l'embuscade.
+- **MJ IA** (`preprod-hote`) : scène préparée du quai, ambiance, narration, fin de séance, mémoire de campagne ;
+- **MJ humain** (`preprod-mj`, ici un MJ simulé) : réplique de Corentin avec sa voix, indice, brouillard, jet caché,
+  combat (initiative, attaque, zone, état), butin. Les commandes de règles sont celles d'un MJ humain : le faux
+  fournisseur ne fait aucune mécanique.
 
-Le paquet est lisible par tout utilisateur connecté (`GET /api/v1/demo`), secrets MJ compris : un joueur qui
-l'appelle connaît le DD de la porte. C'est assumé pour une démo fictive ; l'écran de jeu, lui, ne montre jamais le DD.
+La mise en place est automatique : préparation du scénario, portrait et voix de Corentin confirmés (réplique fétiche
+enregistrée), naufrageurs du codex, carte et pions. Le script est tolérant : une étape échouée est notée avec ce qui a
+été constaté et une capture de l'écran du joueur (390 px), puis la démo continue. Les dés des joueurs simulés viennent
+d'une **graine** (`--graine`, 1 par défaut) : la même version et la même graine donnent le même déroulé, résumé par son
+empreinte dans le rapport. Les dés que la table tire elle-même (jet caché, initiative) ne changent aucun verdict.
 
-## Jouer la démo à la main (en attendant le lot 1)
+| Où | Commande | Résultats |
+|---|---|---|
+| Préprod (agent de recette) | `scripts/platform.sh -p rpgplat-preprod recette-demo [--graine N]` | `.local/recettes-demo/<exécution>/` : `rapport.md`, `resultat.json`, `captures/<étape>.png` |
+| Préprod avec Claude API (sur demande, recette hebdomadaire en Sonnet) | `… \| scripts/platform.sh -p rpgplat-preprod recette-demo --claude <haiku\|sonnet> <plafond>`, clé sur l'entrée standard | idem, avec le coût réel ; dépense ajoutée à `.local/recettes-claude/historique.jsonl` |
+| Capture d'une étape échouée | `scripts/platform.sh -p rpgplat-preprod recette-demo-capture <exécution> <étape>` | PNG sur la sortie standard |
+| Pile locale (développement) | `scripts/recette-demo.py local --out <dossier>` (pile de [`recette/`](recette-preparation.md)) | même forme ; captures si Playwright est installé |
 
-Après `preprod seed`, se connecter au hub de la préprod avec `preprod-hote` (partie au MJ IA) ou `preprod-mj` (MJ humain)
-et un à trois comptes `preprod-joueur*`, choisir un personnage prêt, jouer les scènes dans l'ordre et cocher les étapes
-de la liste des passages activés. Un débutant seul la joue aussi en deux clics, sans clé : « Essayer une démo » sur
-l'accueil du hub, puis un personnage prêt (étapes `arrivee-deux-clics` et `arrivee-faux-fournisseur`, partie hébergée par
-le compte système `@demo` du hub, mise en place ci-dessus non faite). Joueurs simulés, exécution automatique par l'agent de recette et résultats dans le
-rapport de mise en production : lot 1.
+En préprod, gm-agents est recréé au faux fournisseur (`deploy/preprod/recette-demo.yaml`) le temps de la démo, puis
+sans cette surcharge, même en cas d'échec. La capture tourne dans un conteneur Playwright épinglé par empreinte, sur le
+seul réseau Traefik de la préprod ; le joueur s'y connecte avec son compte de test, comme dans un navigateur.
+
+Le rapport met les étapes échouées **en tête**, avec leur capture ; code 1 s'il y en a, 0 sinon, 2 si le lancement est
+refusé. Il ne contient ni secret MJ de la démo ni lien d'invitation. `--casser <étape>` fait échouer une étape
+volontairement, pour vérifier le rapport. Durée mesurée sur la pile locale : environ 2 minutes pour les 14 étapes.
+
+## Jouer la démo à la main (PRS-16)
+
+`scripts/platform.sh -p rpgplat-preprod recette-demo-manuel` affiche la liste à cocher des passages activés, avec une
+colonne de commentaire. Après `preprod seed`, se connecter au hub de la préprod avec `preprod-hote` (partie au MJ IA) ou
+`preprod-mj` (MJ humain) et un à trois comptes `preprod-joueur*`, choisir un personnage prêt, jouer les scènes dans
+l'ordre, cocher et commenter. Avant de jouer la partie au MJ humain à la main, confirmer dans le Studio le portrait et la
+voix de Corentin, si l'exécution automatique ne l'a pas déjà fait. La liste remplie rejoint le rapport de mise en
+production.
+
+Un débutant seul joue aussi la démo en deux clics, sans clé : « Essayer une démo » sur l'accueil du hub, puis un
+personnage prêt (étapes `arrivee-deux-clics` et `arrivee-faux-fournisseur`). La partie est hébergée par le compte
+système `@demo` du hub, sans la mise en place automatique ci-dessus.
+
+Avec `--claude`, la même démo est jouée par Claude API : mêmes plafonds que la recette Claude (2 $ par lancement en
+Haiku, 10 $ en Sonnet, 20 $ par jour, historique de dépense commun), gm-agents recréé avec la clé le temps de la démo
+(`deploy/preprod/recette-claude.yaml`), puis sans. Le rapport donne alors le coût réel (`rpg-gm-agents costs`). La
+recette Claude seule (`scripts/recette-claude.py`, partie au MJ IA et mesure des tours) lit aussi la démo du codex.
 
 ## Ajouter un passage (PRS-14)
 
 Une tâche n'est terminée que lorsque la démo est à jour : passage dans le paquet du codex (ou `enabled` passé à `true`),
-puis ses étapes ici, dans la même livraison. Sinon, le CDC l'indique « sans objet » avec une raison. Détails et durées :
+puis ses étapes ici et leur vérification automatique (`CHECKS` de `scripts/recette-demo.py`, exigé par
+`tests/test_recette_demo.py`), dans la même livraison. Sinon, le CDC l'indique « sans objet » avec une raison. Détails et durées :
 `docs/demo.md` du codex.
-
-La recette Claude (`scripts/recette-claude.py`) sème encore l'ancien fichier `recette/phare-des-brumes.json` ; toutes
-ses fiches existent dans la démo du codex, qu'elle ne réécrit donc jamais. Elle passera sur la démo au lot 1 (PRS-15).
