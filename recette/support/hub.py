@@ -12,6 +12,7 @@ commandes JSON, une par ligne :
       Le hub n'a pas de route pour nommer un co-MJ : comme ses tests, la recette écrit l'appartenance en base.
 """
 import json
+import os
 import sys
 import threading
 import time
@@ -52,6 +53,9 @@ MEMBERS = {
 secrets = {name: issuer.register_service(admin.id, cookies["admin"], name, grants, {}) for name, grants in CLIENTS.items()}
 secrets |= {name: issuer.register_service(admin.id, cookies["admin"], name, grants, {}, True)
             for name, grants in MEMBERS.items()}
+# Navigateur d'un membre à la table (consentement SSO de la table), pour les captures d'écran de la démo de recette.
+for name, path in (("table", "/auth/callback"), ("table-presence", "/auth/presence/callback")):
+    issuer.register_ui(admin.id, cookies["admin"], name, os.environ["HUB_TABLE_ORIGIN"] + path)
 
 
 def write(path, value):
@@ -66,7 +70,7 @@ def membership_files():
         write(members / f"{name}.token", issuer.service_token(name, secrets[name], "rpg-hub", grants["rpg-hub"])["access_token"])
     write(members / "characters-codex.token",
           issuer.service_token("characters", secrets["characters"], "rpg-codex", ["codex:read"])["access_token"])
-    for name in ("table", "codex"):
+    for name in ("table", "codex", "characters"):
         write(members / f"{name}.secret", secrets[name])
 
 

@@ -12,6 +12,14 @@ ni mot de passe, ni clé, ni jeton, ni lien d'invitation ; seulement des noms, d
 **Préparé par** : `<agent ou personne>`, sur la préprod `preprod.jdr.yvenat.eu`.
 **Décision** : Julien seul. Ce rapport ne déclenche rien.
 
+**Démo de recette** : `RÉUSSIE` / `ÉCHEC` — `<n>` étapes réussies, `<n>` échouées (exécution `recette-demo-<horodatage>`,
+graine `<n>`, empreinte du déroulé `<empreinte>`). Chaque étape échouée ici, en tête, avec ce qui a été constaté et sa
+capture d'écran jointe au document (PRS-17) :
+
+- `<étape>` (`<service>`) : `<constaté>` — capture `<étape>.png`
+
+Recette manuelle de Julien, s'il l'a jouée : étapes non cochées et commentaires.
+
 ### 1. Versions
 
 | Dépôt | En production | Proposé (testé en préprod) | Change |
@@ -47,7 +55,8 @@ joueurs ou l'exploitation. Nouveaux services, secrets (noms seulement) et variab
 | 5 | Sécurité par rôle (`preprod roles`) | PASS / FAIL | `14 PASS` ou les lignes `FAIL` |
 | 6 | Recette Claude API | PASS / FAIL / non demandée | nom de la recette |
 | 7 | Retour arrière prêt | PASS / FAIL | date du dernier test de restauration en préprod |
-| 8 | Fournisseurs d'IA en production | PASS / FAIL | propriétaires et modes des deux `master.key`, aucune variable interdite |
+| 8 | Démo de recette | PASS / FAIL | nombre d'étapes réussies et échouées, durée (détail en tête du rapport) |
+| 9 | Fournisseurs d'IA en production | PASS / FAIL | propriétaires et modes des trois `master.key`, aucune variable interdite |
 
 ### 5. Coût de la recette Claude API
 

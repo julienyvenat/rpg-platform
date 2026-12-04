@@ -23,8 +23,9 @@ Julien. **Julien seul décide et déclenche la production** (DOC-20).
    `python3 scripts/check-deploiement-doc.py` → `documentation de déploiement à jour`, code 0.
    Et pour chaque tâche livrée depuis la dernière production qui ajoute un service, un secret ou une migration : son
    commit touche `docs/deploiement/` (`git log --oneline <commit de prod>..HEAD -- docs/deploiement/`).
-Les agents de déploiement passent les cases 2, 4 et 7 selon leur consigne ([agents/consignes/recette.md](agents/consignes/recette.md)) :
-CI lue par l'API GitHub, migrations jugées sur l'étape `deployer`, test de restauration lancé par l'agent de préprod.
+Les agents de déploiement passent les cases 2, 4, 7 et 8 selon leur consigne ([agents/consignes/recette.md](agents/consignes/recette.md)) :
+CI lue par l'API GitHub, migrations jugées sur l'étape `deployer`, test de restauration lancé par l'agent de préprod,
+démo de recette jouée par l'agent de recette.
 
 2. **Tests automatiques** : pour chaque dépôt qui change, la CI GitHub Actions est verte sur le commit déployé
    (`gh run list -R julienyvenat/<dépôt> --commit <sha complet> --json conclusion -q '.[0].conclusion'` → `success`).
@@ -59,7 +60,12 @@ CI lue par l'API GitHub, migrations jugées sur l'étape `deployer`, test de res
    ([9. Sauvegardes](09-sauvegardes-restauration.md#test-de-restauration-régulier)) ; la version proposée a été déployée
    en préprod par `deploy` ; le rapport donne la commande de mise en production et celle du retour arrière
    ([8. Retour arrière](08-retour-arriere.md)), dont le dossier de sauvegarde sera affiché par `deploy`.
-8. **Fournisseurs d'IA en production** (CDC Fournisseurs d'IA, lot 6), par Julien dans le dossier de production, sans
+8. **Démo de recette** ([démo de recette](../demo-de-recette.md), CDC « Parcours », PRS-15 à PRS-18) :
+   `scripts/platform.sh -p rpgplat-preprod recette-demo` → `Démo de recette : RÉUSSIE`, code 0. Les joueurs simulés
+   jouent « Le Phare des Brumes » au faux fournisseur (aucune clé, coût nul) et cochent chaque étape de la liste de
+   contrôle ; code 1 : au moins une étape échouée, recopiée **en tête du rapport** avec ce qui a été constaté et sa
+   capture (`recette-demo-capture <exécution> <étape>`).
+9. **Fournisseurs d'IA en production** (CDC Fournisseurs d'IA, lot 6), par Julien dans le dossier de production, sans
    rien démarrer ni afficher de valeur :
    ```bash
    ( export COMPOSE_ENV_FILES=.env.production; v() { python3 scripts/env-value.py "$1"; }
@@ -74,7 +80,7 @@ CI lue par l'API GitHub, migrations jugées sur l'étape `deployer`, test de res
    refusera de démarrer (code 2, [contrôles au démarrage](04-secrets.md#contrôles-au-démarrage-de-la-production)) :
    retirer `ANTHROPIC_API_KEY`, `LLM_PROVIDER=fake` ou `GM_AGENTS_ENV=dev`, et poser `LLM_PROVIDER=none` et
    `GM_AGENTS_FREE_ONLY=false`, avant la mise en production.
-9. **Rapport** : remplir [le modèle](modele-rapport-production.md) et le remettre à Julien (document de la tâche
-   Paperclip). Aucun mot de passe, clé, jeton ni lien d'invitation dans le rapport : seulement des noms et des résultats.
+10. **Rapport** : remplir [le modèle](modele-rapport-production.md) et le remettre à Julien (document de la tâche
+    Paperclip). Aucun mot de passe, clé, jeton ni lien d'invitation dans le rapport : seulement des noms et des résultats.
 
 Julien lit le rapport, puis déclenche lui-même la [migration en production](07-migration-production.md).

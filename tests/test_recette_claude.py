@@ -87,6 +87,8 @@ class FakeWorld:
         if (method, service, path) == ('POST', 'hub', '/api/v1/games'):
             assert body['gm_type'] == 'ai' and body['lang'] == 'fr' and body['universe_ref'].startswith('codex:universe/')
             return 201, {'session_id': 'session/s1', 'campaign_id': 'campaign/c1', 'join_url': 'https://hub/join/T0K'}
+        if (method, service, path) == ('GET', 'codex', '/api/v1/demo'):  # démo de recette servie par le codex (PRS-15)
+            return 200, json.loads((ROOT / 'recette/phare-des-brumes.json').read_text(encoding='utf-8'))
         if service == 'codex' and method == 'GET' and path.startswith('/api/v1/universes/'):
             return 200, {}  # univers de démo déjà en place (preprod seed)
         if service == 'codex' and method == 'POST' and path.endswith('/entities'):
@@ -286,6 +288,7 @@ def test_preprod_de_bout_en_bout_resultat_et_historique(tmp_path, monkeypatch, c
     history = [json.loads(line) for line in (root / '.local/recettes-claude/historique.jsonl').read_text().splitlines()]
     assert [(h['label'], h.get('provisional')) for h in history] == [(label, None)]
     assert KEY not in capsys.readouterr().out
+    assert ('hote', 'GET', 'codex', '/api/v1/demo') in world.calls  # la même démo que la démo de recette (PRS-15)
 
 
 def test_une_recette_interrompue_compte_son_plafond_dans_le_total_du_jour(tmp_path, capsys):
