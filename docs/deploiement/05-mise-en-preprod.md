@@ -137,9 +137,9 @@ s'arrêter et le signaler, ne pas contourner.
     ```
     compte preprod-admin : créé
     … (un compte par ligne, jusqu'à preprod-joueur3)
-    univers universe/cote-des-brumes : « La Côte des Brumes », 24 fiches (propriétaire preprod-mj)
+    univers universe/cote-des-brumes : « La Côte des Brumes », 10 fiches (propriétaire preprod-mj)
     partie « Le Phare des Brumes » (MJ humain) : campaign/…, hôte preprod-mj, 3 joueurs
-    univers universe/cote-des-brumes-ia : « La Côte des Brumes », 24 fiches (propriétaire preprod-hote)
+    univers universe/cote-des-brumes-ia : « La Côte des Brumes », 10 fiches (propriétaire preprod-hote)
     partie « Le Phare des Brumes » (MJ IA) : campaign/…, hôte preprod-hote, 3 joueurs
     données de test en place ; mots de passe et liens d'invitation : .local/preprod-comptes.json (mode 600, jamais affichés)
     ```
