@@ -2,7 +2,7 @@
 """Données et contrôles de la préprod (CDC « Documentation de mise en préprod et en production », lots 1 et 3).
 
     scripts/platform.sh -p rpgplat-preprod preprod seed     # comptes de test, univers et parties « Le Phare des Brumes »
-    scripts/platform.sh -p rpgplat-preprod preprod verify   # la préprod ne contient que ces données de test (DOC-15, DOC-16)
+    scripts/platform.sh -p rpgplat-preprod preprod verify   # que des données de test (DOC-15, DOC-16) ; liste de contrôle
     scripts/platform.sh -p rpgplat-preprod preprod roles    # tests de sécurité par rôle de la checklist (DOC-9)
     scripts/platform.sh -p rpgplat-preprod preprod restore-test --identity <fichier>   # test de restauration (DOC-12)
     scripts/platform.sh -p rpgplat-preprod preprod doc-en-retard   # répétition : doc en retard => deploy refusé (DOC-25)
@@ -39,7 +39,9 @@ from importlib import import_module  # noqa: E402
 read_value = import_module('env-value').read_value
 
 EDITION = 'dnd5e-srd-5.2.1'
-DEMO = SCRIPTS.parent / 'recette/phare-des-brumes.json'
+DEMO = SCRIPTS.parent / 'recette/phare-des-brumes.json'  # ancienne démo, encore semée par la recette Claude
+# Démo de recette (CDC « Parcours jusqu'à la première séance », lot 0) : contenu servi par le codex, liste de contrôle ici.
+CHECKLIST = SCRIPTS.parent / 'recette/demo/liste-de-controle.json'
 ADMIN = 'preprod-admin'
 MJ, HOTE = 'preprod-mj', 'preprod-hote'
 JOUEURS = ['preprod-joueur1', 'preprod-joueur2', 'preprod-joueur3']
@@ -210,7 +212,39 @@ def expect(status, accepted, what):
         raise RuntimeError(f'{what} : HTTP {status}')
 
 
-def seed_universe(member, slug, demo):
+def demo_package(member):
+    """Paquet de la démo de recette servi par le codex déployé (univers, fiches, passages, personnages prêts)."""
+    status, demo = member.api('GET', 'codex', '/api/v1/demo')
+    expect(status, (200,), 'lecture de la démo de recette du codex')
+    return demo
+
+
+def contains(stored, wanted):
+    """Le codex enregistre aussi les valeurs par défaut de `data` (listes vides, `overrides`…) : seul compte ce que la
+    démo fixe."""
+    if isinstance(wanted, dict):
+        return isinstance(stored, dict) and all(contains(stored.get(key), value) for key, value in wanted.items())
+    if isinstance(wanted, list) and wanted:
+        return isinstance(stored, list) and len(stored) == len(wanted) and all(map(contains, stored, wanted))
+    return stored == wanted
+
+
+def update_entity(member, slug, entity):
+    """Fiche déjà semée : remise au contenu de la démo si elle a changé depuis (passage ajouté ou modifié)."""
+    path = f"/api/v1/universes/{slug}/entities/{entity['id']}"
+    status, current = member.api('GET', 'codex', path + '?view=bilingual')
+    expect(status, (200,), f"lecture de la fiche {entity['id']}")
+    wanted = {'visibility': 'gm', 'field_visibility': {}, 'data': {}, 'body': None, **entity}
+    changes = {key: wanted[key] for key in ('name', 'body', 'visibility', 'field_visibility') if current.get(key) != wanted[key]}
+    if not contains(current.get('data'), wanted['data']):
+        changes['data'] = wanted['data']
+    if changes:
+        status, _ = member.api('PATCH', 'codex', path, {'expected_revision': current['revision'], **changes})
+        expect(status, (200,), f"mise à jour de la fiche {entity['id']}")
+
+
+def seed_universe(member, slug, demo, update=False):
+    """Univers et fiches de la démo ; `update` remet à jour les fiches déjà présentes (sinon elles restent telles quelles)."""
     universe = 'universe/' + slug
     status, _ = member.api('GET', 'codex', f'/api/v1/universes/{slug}')
     if status == 404:
@@ -225,11 +259,12 @@ def seed_universe(member, slug, demo):
         status, _ = member.api('POST', 'codex', f'/api/v1/universes/{slug}/entities',
                                {'universe_id': universe, 'visibility': 'gm', 'data': {}, **entity})
         expect(status, (201, 409), f"fiche {entity['id']} de {universe}")  # 409 : déjà là (relance)
+        if status == 409 and update:
+            update_entity(member, slug, entity)
     return universe
 
 
 def seed(root, platform, create, out=print):
-    demo = json.loads(DEMO.read_text(encoding='utf-8'))
     data = load_secrets(root)
     accounts = data.setdefault('accounts', {})
     for name in ACCOUNTS:
@@ -244,10 +279,11 @@ def seed(root, platform, create, out=print):
         save_secrets(root, data)
         out(f'compte {name} : créé')
     members = {name: Member(platform, name, accounts[name]['password']) for name in ACCOUNTS}
+    demo = demo_package(members[MJ])
     games = data.setdefault('games', {})
     for owner, (slug, gm_type) in GAMES.items():
         member = members[owner]
-        universe = seed_universe(member, slug, demo)
+        universe = seed_universe(member, slug, demo, update=True)
         out(f"univers {universe} : « {demo['universe']['name']['fr']} », {len(demo['entities'])} fiches (propriétaire {owner})")
         if slug not in games:
             status, lobby = member.api('POST', 'hub', '/api/v1/games', {
@@ -318,7 +354,27 @@ def verify(root, platform, query, out=print):
             report.check(f'{name} voit la campagne de {slug}', ok)
     if len(data.get('games', {})) != len(GAMES):
         report.check('parties de démo créées (lancer `preprod seed`)', False)
+    if members.get(ADMIN) is not None:
+        try:
+            demo = demo_package(members[ADMIN])
+        except RuntimeError:  # codex déployé sans la démo de recette
+            report.check('liste de contrôle : démo de recette lue dans le codex (GET /api/v1/demo)', False)
+        else:
+            check_checklist(report, demo)
     return report.fails
+
+
+def check_checklist(report, demo):
+    """PRS-13/14 : chaque passage activé de la démo a ses étapes, et chaque étape vise un passage de la démo."""
+    steps = json.loads(CHECKLIST.read_text(encoding='utf-8'))['steps']
+    passages = {passage['id']: passage['enabled'] for passage in demo['passages']}
+    covered = {step['passage'] for step in steps}
+    missing = sorted(p for p, enabled in passages.items() if enabled and p not in covered)
+    unknown = sorted(covered - set(passages))
+    report.check('liste de contrôle : des étapes pour chaque passage activé de la démo'
+                 + (f" ; sans étape : {', '.join(missing)}" if missing else ''), not missing)
+    report.check('liste de contrôle : chaque étape vise un passage de la démo'
+                 + (f" ; passages inconnus : {', '.join(unknown)}" if unknown else ''), not unknown)
 
 
 def roles(root, platform, out=print):

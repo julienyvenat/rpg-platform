@@ -22,13 +22,21 @@ preprod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(preprod)
 
 DOMAIN = 'preprod.jdr.example'
+CHECKLIST = json.loads((ROOT / 'recette/demo/liste-de-controle.json').read_text())
+# Paquet de démo servi par le faux codex (GET /api/v1/demo) : fiches de l'ancienne démo, passages de la liste de contrôle
+# activés, plus un passage désactivé sans étape.
+LEGACY = json.loads((ROOT / 'recette/phare-des-brumes.json').read_text())
+PACKAGE = {'version': 1, 'universe': LEGACY['universe'], 'scenario': LEGACY['scenario'], 'entities': LEGACY['entities'],
+           'passages': [{'id': passage, 'enabled': True} for passage in sorted({s['passage'] for s in CHECKLIST['steps']})]
+           + [{'id': 'xp', 'enabled': False}], 'characters': []}
 
 
 class FakeStack:
     """Hub et codex réduits aux règles d'accès qu'exercent seed, verify et roles."""
 
     def __init__(self):
-        self.passwords, self.universes, self.entities, self.campaigns, self.calls = {}, {}, set(), {}, []
+        self.passwords, self.universes, self.entities, self.campaigns, self.calls = {}, {}, {}, {}, []
+        self.package = copy.deepcopy(PACKAGE)
         self.versions = {}  # version de campagne -> univers de base : le hub lie chaque partie avec version_from='base'
         self.leak = False  # vrai : le codex laisse un joueur lire une fiche « MJ seul »
 
@@ -55,6 +63,8 @@ class FakeStack:
 
     def route(self, who, method, service, path, body):
         parts = path.split('/')
+        if service == 'codex' and method == 'GET' and path == '/api/v1/demo':
+            return 200, copy.deepcopy(self.package), None
         if service == 'codex' and method == 'POST' and path == '/api/v1/universes':
             self.universes[body['id']] = who
             return 201, body, None
@@ -66,11 +76,18 @@ class FakeStack:
                 key = (universe, body['id'])
                 if key in self.entities:
                     return 409, None, None
-                assert body['visibility'] == 'gm' and body['universe_id'] == universe
-                self.entities.add(key)
+                assert body['visibility'] in ('gm', 'players') and body['universe_id'] == universe
+                self.entities[key] = {'body': None, 'field_visibility': {}, **body, 'revision': 1}  # défauts du codex
                 return 201, body, None
+            key = (universe, '/'.join(parts[6:8]).split('?')[0])
             if method == 'GET' and '/entities/' in path:
-                return (200, {}, None) if (universe, '/'.join(parts[6:8])) in self.entities else (404, None, None)
+                return (200, copy.deepcopy(self.entities[key]), None) if key in self.entities else (404, None, None)
+            if method == 'PATCH' and '/entities/' in path:
+                current = self.entities[key]
+                if body.pop('expected_revision') != current['revision']:
+                    return 409, None, None
+                current.update(body, revision=current['revision'] + 1)
+                return 200, current, None
             return 200, {'id': universe}, None
         if service == 'hub' and method == 'POST' and path == '/api/v1/games':
             ident = f'{len(self.campaigns)}'
@@ -190,9 +207,8 @@ def test_seed_creates_test_accounts_demo_universes_and_games(tmp_path, capsys):
     output = capsys.readouterr().out
     assert created == [('preprod-admin', True), ('preprod-mj', False), ('preprod-hote', False),
                        ('preprod-joueur1', False), ('preprod-joueur2', False), ('preprod-joueur3', False)]
-    demo = json.loads((ROOT / 'recette/phare-des-brumes.json').read_text())
     assert stack.universes == {'universe/cote-des-brumes': 'preprod-mj', 'universe/cote-des-brumes-ia': 'preprod-hote'}
-    assert len(stack.entities) == 2 * len(demo['entities'])
+    assert len(stack.entities) == 2 * len(PACKAGE['entities'])  # le contenu vient du codex (GET /api/v1/demo)
     assert all(c['members'] == {c['owner'], 'preprod-joueur1', 'preprod-joueur2', 'preprod-joueur3'}
                for c in stack.campaigns.values())
     games = (('hub', '/api/v1/games'),)
@@ -211,13 +227,53 @@ def test_seed_creates_test_accounts_demo_universes_and_games(tmp_path, capsys):
 
 def test_seed_can_be_run_again_without_creating_anything_twice(tmp_path):
     stack = seeded(tmp_path)
-    before = (dict(stack.passwords), set(stack.entities), dict(stack.campaigns))
+    before = (dict(stack.passwords), copy.deepcopy(stack.entities), dict(stack.campaigns))
     stack.calls.clear()
     preprod.seed(tmp_path, preprod.Platform(DOMAIN, stack), lambda *a: pytest.fail('compte recréé'), out=lambda l: None)
     assert (stack.passwords, stack.entities, stack.campaigns) == before
     posts = {(c[2], c[3]) for c in stack.calls if c[1] == 'POST'}
     assert ('hub', '/api/v1/games') not in posts and ('hub', '/api/v1/join') not in posts
     assert ('codex', '/api/v1/universes') not in posts
+    assert not [c for c in stack.calls if c[1] == 'PATCH']  # fiches inchangées : aucune nouvelle révision
+
+
+def test_seed_brings_the_demo_of_an_existing_preprod_up_to_date(tmp_path):
+    """Un passage ajouté ou modifié dans le codex arrive dans les univers déjà semés (PRS-14)."""
+    stack = seeded(tmp_path)
+    scene = next(e for e in stack.package['entities'] if e['id'] == 'scene/le-quai')
+    scene['body'] = {'fr': 'Nouveau texte du quai.', 'en': 'New quay text.'}
+    stack.package['entities'].append({'id': 'npc/gwen-la-naufrageuse', 'type': 'npc', 'name': {'fr': 'Gwen', 'en': 'Gwen'}})
+    preprod.seed(tmp_path, preprod.Platform(DOMAIN, stack), stack.create, out=lambda line: None)
+    for universe in ('universe/cote-des-brumes', 'universe/cote-des-brumes-ia'):
+        assert stack.entities[(universe, 'scene/le-quai')]['body'] == scene['body']
+        assert stack.entities[(universe, 'scene/le-quai')]['revision'] == 2
+        assert (universe, 'npc/gwen-la-naufrageuse') in stack.entities
+    assert len([c for c in stack.calls if c[1] == 'PATCH']) == 2
+
+
+def test_seed_ignores_the_defaults_the_codex_adds_to_stored_entities(tmp_path):
+    stack = seeded(tmp_path)
+    for entity in stack.entities.values():
+        entity['data'] = {'npc_ids': [], 'issues': [], 'overrides': {}, **entity['data']}
+    stack.calls.clear()
+    preprod.seed(tmp_path, preprod.Platform(DOMAIN, stack), stack.create, out=lambda line: None)
+    assert not [c for c in stack.calls if c[1] == 'PATCH']
+    assert preprod.contains({'a': [{'b': 1, 'c': None}], 'd': {}}, {'a': [{'b': 1}]})
+    assert not preprod.contains({'a': [{'b': 1}, {'b': 2}]}, {'a': [{'b': 1}]})
+    assert not preprod.contains({'fr': 'Ancien', 'en': None}, {'fr': 'Nouveau', 'en': None})
+    assert not preprod.contains({'issues': [{'id': 'a'}]}, {'issues': []})
+
+
+def test_recette_claude_seeding_never_rewrites_the_demo(tmp_path):
+    """La recette Claude sème encore l'ancien fichier dans l'univers de l'hôte : elle ne remplace pas la démo."""
+    stack = seeded(tmp_path)
+    before = copy.deepcopy(stack.entities)
+    member = preprod.Member(preprod.Platform(DOMAIN, stack), 'preprod-hote',
+                            json.loads((tmp_path / '.local/preprod-comptes.json').read_text())['accounts']['preprod-hote']['password'])
+    old = copy.deepcopy(LEGACY)
+    old['entities'][0]['body'] = {'fr': 'Ancien texte.', 'en': None}
+    preprod.seed_universe(member, 'cote-des-brumes-ia', old)
+    assert stack.entities == before
 
 
 def test_seed_resumes_after_an_interruption_with_the_saved_passwords(tmp_path):
@@ -263,6 +319,45 @@ def test_verify_fails_when_a_real_account_or_universe_is_present(tmp_path):
         'preprod-joueur3 (aucun vrai compte)',
         'FAIL  univers du codex = universe/cote-des-brumes, universe/cote-des-brumes-ia (aucun vrai univers) ; '
         'trouvés : universe/cote-des-brumes, universe/cote-des-brumes-ia, universe/mon-vrai-monde']
+
+
+def test_verify_fails_when_an_enabled_passage_has_no_checklist_step(tmp_path):
+    stack = seeded(tmp_path)
+    stack.package['passages'] += [{'id': 'tables-aleatoires', 'enabled': True}, {'id': 'pupitre', 'enabled': False}]
+    lines = []
+    assert preprod.verify(tmp_path, preprod.Platform(DOMAIN, stack), query_for(stack), out=lines.append) == 1
+    assert [line for line in lines if line.startswith('FAIL')] == [
+        'FAIL  liste de contrôle : des étapes pour chaque passage activé de la démo ; sans étape : tables-aleatoires']
+
+
+def test_verify_fails_when_a_checklist_step_aims_at_a_passage_missing_from_the_demo(tmp_path):
+    stack = seeded(tmp_path)
+    stack.package['passages'] = [p for p in stack.package['passages'] if p['id'] != 'porte']
+    lines = []
+    assert preprod.verify(tmp_path, preprod.Platform(DOMAIN, stack), query_for(stack), out=lines.append) == 1
+    assert [line for line in lines if line.startswith('FAIL')] == [
+        'FAIL  liste de contrôle : chaque étape vise un passage de la démo ; passages inconnus : porte']
+
+
+def test_verify_reports_a_codex_without_the_demo_instead_of_stopping(tmp_path):
+    stack = seeded(tmp_path)
+    stack.package = None  # codex déployé sans GET /api/v1/demo
+    real = stack.route
+    stack.route = lambda who, method, service, path, body: (404, None, None) if path == '/api/v1/demo' else \
+        real(who, method, service, path, body)
+    lines = []
+    assert preprod.verify(tmp_path, preprod.Platform(DOMAIN, stack), query_for(stack), out=lines.append) == 1
+    assert [line for line in lines if line.startswith('FAIL')] == [
+        'FAIL  liste de contrôle : démo de recette lue dans le codex (GET /api/v1/demo)']
+
+
+def test_checklist_steps_are_bilingual_and_unique():
+    steps = CHECKLIST['steps']
+    assert CHECKLIST['version'] == 1 and len({s['id'] for s in steps}) == len(steps) >= 10
+    for step in steps:
+        assert set(step) == {'id', 'passage', 'service', 'expected'}
+        assert step['service'] in ('hub', 'codex', 'characters', 'table', 'gm-agents', 'rules', 'media')
+        assert step['expected']['fr'] and step['expected']['en']
 
 
 def test_verify_fails_before_seeding(tmp_path):
