@@ -144,9 +144,15 @@ echo "$PROXY_NETWORK : $SUBNET, membres : $members"
 step "4 quater. Montages des conteneurs : copies de root hors de la préprod ($BINDS)"
 # Aucun conteneur ne monte un chemin de \$PREPROD (un commit de main pourrait le remplacer par un lien que Docker suivrait).
 install -d -o root -g root -m 755 "$BINDS" "$BINDS/hub-identity" "$BINDS/provider-key"
-rm -rf "$BINDS/postgres-init.new"; cp -r "$LIB/deploy/postgres/init" "$BINDS/postgres-init.new"
-chown -R root:root "$BINDS/postgres-init.new"; chmod -R go-w,a+rX "$BINDS/postgres-init.new"
-rm -rf "$BINDS/postgres-init"; mv "$BINDS/postgres-init.new" "$BINDS/postgres-init"
+# postgres-init : début
+# Mis à jour sur place : le Postgres en marche monte ce dossier. Le remplacer (rm puis mv) lui laissait un dossier
+# supprimé, vide, et `remettre` ne trouvait plus 10-roles.sh avant la recréation du conteneur (YVE-280).
+rm -rf "$BINDS/postgres-init.new"
+install -d -o root -g root -m 755 "$BINDS/postgres-init"
+find "$BINDS/postgres-init" -mindepth 1 -delete
+cp -r "$LIB/deploy/postgres/init/." "$BINDS/postgres-init/"
+chown -R root:root "$BINDS/postgres-init"; chmod -R go-w,a+rX "$BINDS/postgres-init"
+# postgres-init : fin
 for svc in media table codex characters; do
   if [ ! -d "$BINDS/hub-identity/$svc" ]; then
     src="$PREPROD/.local/hub-identity/$svc"

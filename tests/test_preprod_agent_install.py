@@ -76,3 +76,21 @@ def test_a_traefik_network_of_its_own_is_required():
 def test_reinstall_keeps_the_public_keys_once_the_private_ones_are_shredded():
     assert '[ -f "$KEYS/$role.pub" ] || {' in TEXT
     assert '[ -f "$KEYS/$role" ] || ssh-keygen' not in TEXT
+
+
+def test_postgres_init_is_updated_in_place_for_the_running_postgres(tmp_path):
+    # Postgres en marche monte ce dossier : le remplacer (rm puis mv) lui laisse un dossier supprimé, vide, et
+    # `remettre` ne trouve plus 10-roles.sh (YVE-280). Le bloc est rejoué tel quel, chown retiré (tests sans root).
+    block = re.search(r'# postgres-init : début\n(.*?)# postgres-init : fin\n', TEXT, re.S).group(1)
+    binds, lib = tmp_path / 'binds', tmp_path / 'lib'
+    (lib / 'deploy/postgres/init').mkdir(parents=True)
+    (lib / 'deploy/postgres/init/10-roles.sh').write_text('nouveau\n')
+    (binds / 'postgres-init').mkdir(parents=True)
+    (binds / 'postgres-init/ancien.sh').write_text('ancien\n')
+    inode = (binds / 'postgres-init').stat().st_ino
+    script = re.sub(r'chown -R root:root "[^"]*"; ', '', block.replace('-o root -g root ', ''))
+    subprocess.run(['bash', '-euc', script], check=True, env={'BINDS': str(binds), 'LIB': str(lib), 'PATH': '/usr/bin:/bin'})
+    assert (binds / 'postgres-init').stat().st_ino == inode
+    assert sorted(p.name for p in (binds / 'postgres-init').iterdir()) == ['10-roles.sh']
+    assert (binds / 'postgres-init/10-roles.sh').read_text() == 'nouveau\n'
+    assert 'chown -R root:root "$BINDS/postgres-init"' in block

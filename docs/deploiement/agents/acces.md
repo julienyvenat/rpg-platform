@@ -139,7 +139,8 @@ git fetch && sudo bash deploy/preprod/agent/install.sh --preprod <dossier de la 
 L'installation copie `deploy/postgres/init` du commit installé et les dossiers `.local/hub-identity/*` de la préprod
 (propriétaires conservés) dans `/var/lib/rpg-preprod/binds/`, et règle `POSTGRES_INIT_DIRECTORY`,
 `MEDIA_HUB_TOKEN_DIRECTORY` et `*_HUB_SECRET_DIRECTORY` du `.env` de la préprod vers eux ; les conteneurs les montent à leur
-prochaine recréation (le prochain `deployer`). De même pour la clé maître des fournisseurs d'IA : `.local/provider-key/{hub,media}`
+prochaine recréation (le prochain `deployer`). `postgres-init` est mis à jour sur place : le Postgres en marche y voit
+tout de suite le nouveau `10-roles.sh`, dont `remettre` a besoin. De même pour la clé maître des fournisseurs d'IA : `.local/provider-key/{hub,media}`
 s'il existe, sinon un dossier vide (700, `HUB_UID` / `MEDIA_UID`), monté par `HUB_PROVIDER_KEY_DIRECTORY` et
 `MEDIA_PROVIDER_KEY_DIRECTORY` ; sans `master.key`, l'enregistrement des clés d'IA reste désactivé en préprod. Pour
 l'activer, Julien y place la clé (`sudo install -o <UID> -m 600 …/master.key`, [4. Secrets](../04-secrets.md)). Attendu : neuf étapes `== …`, l'essai local (`docker ps` refusé, `etat` accepté, deux lignes du journal), puis la liste
