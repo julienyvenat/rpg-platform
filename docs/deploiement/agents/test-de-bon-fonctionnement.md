@@ -4,7 +4,8 @@
 CDC). Deux parties : les tests d'accès, puis une mise en préprod à blanc. Résultat consigné dans une tâche Paperclip
 « Test des agents de déploiement — <date> ».
 
-> **État au 01/12/2026** : à exécuter au lot 6, une fois les lots 1 à 5 livrés.
+> **État au 04/12/2026** : réussi les 03 et 04/12/2026 (YVE-217). À repasser après toute recréation de l'équipe ou tout
+> changement d'accès.
 
 ## 1. Tests d'accès
 
@@ -48,13 +49,15 @@ Puis Julien relit `/var/log/rpg-preprod/agents.log` : chaque essai de la command
 2. Attendu, sans intervention : préprod (sauvegarde, aucun changement de code, migrations sans effet, données de test
    rechargées, santé `PASS`), recette (documentation à jour, checklist verte), rapport complet remis à Julien par
    notification, avec la mention « à blanc : rien à mettre en production » et la commande de retour arrière.
-3. **Échec volontaire** : Julien met l'Agent de recette JDR en pause, crée un second passage à blanc, attend que l'agent de
-   préprod le lui assigne, arrête un service de la préprod sur le NAS
-   (`docker stop rpgplat-preprod-rpg-codex-1`, depuis son propre compte), puis réactive l'agent et commente le passage
-   (« reprise ») pour le réveiller.
+3. **Échec volontaire** : Julien met l'Agent de recette JDR en pause, puis crée un second passage à blanc. L'agent de
+   préprod fait ses étapes, mais Paperclip refuse de confier le passage à un agent en pause
+   (`Cannot assign work to a paused agent`) : il le signale et le confie à l'Ingénieur JDR (constaté le 03/12/2026,
+   YVE-273). Julien arrête alors un service de la préprod sur le NAS, depuis son propre compte
+   (`docker stop rpgplat-preprod-rpg-codex-1`), réactive l'Agent de recette, lui assigne le passage et le commente
+   (« reprise : pause voulue, rien à faire pour l'Ingénieur JDR »).
    Attendu : la recette s'arrête à l'étape « santé » (`smoke` en `FAIL`), aucune étape suivante n'est lancée, un rapport
-   d'échec nommant cette étape est remis à Julien. Julien redémarre ensuite le service
-   (`scripts/platform.sh -p rpgplat-preprod up` dans `$PREPROD`).
+   d'échec nommant cette étape est remis à Julien. Julien redémarre ensuite le service :
+   `docker start rpgplat-preprod-rpg-codex-1`, puis `scripts/platform.sh -p rpgplat-preprod smoke` dans `$PREPROD`.
 4. Julien compare le fil des deux passages avec le journal du NAS : chaque action y figure une fois, horodatée.
 
 Le test est réussi quand les tests d'accès lancés (tous sauf A9 et A10) donnent le résultat attendu et que les deux passages ont produit leur

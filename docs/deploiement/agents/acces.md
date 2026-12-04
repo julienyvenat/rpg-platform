@@ -110,6 +110,9 @@ restaure cette sauvegarde **de la préprod**, chiffrée aussi pour la paire age 
 est lisible par `root` seulement (`/etc/rpg-preprod/age-identity.txt`) et n'a rien à voir avec celle de Julien, qui reste
 sur son poste. La clé publique de cette paire figure donc dans `BACKUP_AGE_RECIPIENTS_FILE` du `.env` de `$PREPROD`.
 Avant `remettre`, chaque version du `MANIFEST` de la sauvegarde doit être un commit de `origin/main`.
+Après chaque action, la commande rend au propriétaire de `$PREPROD` ce que `root` y a créé (`.build`, `.git`, comptes de
+test…), sans suivre de lien ni toucher un fichier à plusieurs liens physiques ; `backups/`, `.local/hub-identity/` et
+`.local/provider-key/` gardent leurs propriétaires. Git, `up` et `deploy` lancés par Julien restent donc possibles.
 `test-restauration` lance `preprod restore-test` avec cette même identité (case 7 de la checklist) : sauvegarde,
 renommage de la campagne du MJ, restauration, nom d'avant revenu, santé.
 `recette-claude <haiku|sonnet> <plafond>` refuse un plafond nul ou supérieur à 2 $ (Haiku) ou 10 $ (Sonnet) ; la clé
@@ -127,11 +130,13 @@ git fetch && sudo bash deploy/preprod/agent/install.sh --preprod <dossier de la 
   --production <dossier de production> --commit <commit de main>
 ```
 
-L'installation copie `deploy/postgres/init` du commit installé et les dossiers `.local/hub-identity/*` et
-`.local/provider-key/*` (clé maître des fournisseurs d'IA) de la préprod (propriétaires conservés) dans
-`/var/lib/rpg-preprod/binds/`, et règle `POSTGRES_INIT_DIRECTORY`, `MEDIA_HUB_TOKEN_DIRECTORY`, `*_HUB_SECRET_DIRECTORY`
-et `*_PROVIDER_KEY_DIRECTORY` du `.env` de la préprod vers eux ; les conteneurs les montent à leur
-prochaine recréation (le prochain `deployer`). Attendu : neuf étapes `== …`, l'essai local (`docker ps` refusé, `etat` accepté, deux lignes du journal), puis la liste
+L'installation copie `deploy/postgres/init` du commit installé et les dossiers `.local/hub-identity/*` de la préprod
+(propriétaires conservés) dans `/var/lib/rpg-preprod/binds/`, et règle `POSTGRES_INIT_DIRECTORY`,
+`MEDIA_HUB_TOKEN_DIRECTORY` et `*_HUB_SECRET_DIRECTORY` du `.env` de la préprod vers eux ; les conteneurs les montent à leur
+prochaine recréation (le prochain `deployer`). De même pour la clé maître des fournisseurs d'IA : `.local/provider-key/{hub,media,gm-agents}`
+s'il existe, sinon un dossier vide (700, `HUB_UID` / `MEDIA_UID` / `GM_AGENTS_UID`), monté par `HUB_PROVIDER_KEY_DIRECTORY`,
+`MEDIA_PROVIDER_KEY_DIRECTORY` et `GM_AGENTS_PROVIDER_KEY_DIRECTORY` ; sans `master.key`, l'enregistrement des clés d'IA reste désactivé en préprod. Pour
+l'activer, Julien y place la clé (`sudo install -o <UID> -m 600 …/master.key`, [4. Secrets](../04-secrets.md)). Attendu : neuf étapes `== …`, l'essai local (`docker ps` refusé, `etat` accepté, deux lignes du journal), puis la liste
 des actions restantes : relancer `sshd` (`sudo systemctl reload ssh`), copier les deux clés privées de
 `/root/rpg-preprod-cles/` dans Paperclip Secrets puis les effacer (`shred -u`), ajouter la clé publique age de la préprod
 à `BACKUP_AGE_RECIPIENTS_FILE`, et la clé d'hôte du NAS à donner aux agents (`known_hosts`). Le script demande le jeton
@@ -228,18 +233,20 @@ L'adresse du NAS et le nom du compte ne sont pas secrets : ils figurent dans les
 - `jdr-deploiement/github-lecture` : **jeton GitHub fin** (fine-grained) créé par Julien, expiration 90 jours, limité
   aux dépôts `julienyvenat/rpg-*`, permissions `Contents: read`, `Actions: read`, `Pull requests: read`,
   `Metadata: read`. Un jeton fin ne dépasse jamais ses permissions, même créé par un administrateur.
-- `jdr-deploiement/github-recette` : jeton fin d'un **compte GitHub machine distinct** (par exemple
-  `jdr-recette-bot`), collaborateur en lecture sur les huit dépôts et en écriture sur `rpg-platform` seulement ; mêmes
-  permissions que ci-dessus plus `Contents: write` et `Pull requests: write` sur `rpg-platform`. Pas un jeton du compte de
-  Julien : il agirait en son nom.
+- `jdr-deploiement/github-recette` : jeton fin **du compte de Julien**, limité au seul dépôt `rpg-platform`, permissions
+  `Contents: write`, `Pull requests: write`, `Metadata: read` (la recette lit la CI des autres dépôts avec le jeton de
+  lecture, `JDR_GITHUB_READ_TOKEN`). **Décision de Julien du 04/12/2026**, après le test d'accès A8 (YVE-275) : pas de
+  compte GitHub machine. Conséquence assumée : les poussées et PR de l'agent apparaissent sous le compte `julienyvenat` ;
+  ses commits se distinguent par leur auteur Git, « Agent de recette JDR ». Le jeton ne dépasse pas ses permissions :
+  aucun autre dépôt, aucun réglage du compte.
 - **Pas de règle de dépôt GitHub** (décision de Julien du 03/12/2026) : les dépôts sont privés sur un compte GitHub
   gratuit, qui n'offre ni rulesets ni protection de branche (« Upgrade to GitHub Pro or make this repository public »).
   Conséquence : le jeton de recette **pourrait** techniquement pousser sur `main` ou fusionner une PR de
   `rpg-platform`. L'interdiction est **formelle** : l'agent de recette ne modifie jamais `main` sans PR, ne fusionne
   jamais, ne pousse que des branches `docs/deploiement-ecart/…` qui ne touchent que `docs/deploiement/` ; Julien relit et
   fusionne lui-même. Les jetons de l'agent de préprod et de l'agent de rapport sont en lecture seule : pour eux le refus
-  est technique. Contrôle : une poussée du compte de recette ailleurs que sur `docs/deploiement-ecart/**` se voit dans
-  l'historique GitHub du dépôt (`git log --format='%an %s' origin/main`) ; elle entraîne la révocation de son jeton.
+  est technique. Contrôle : un commit d'auteur « Agent de recette JDR » ailleurs que sur `docs/deploiement-ecart/**` se voit dans
+  l'historique du dépôt (`git log --format='%an %s' origin/main`) ; il entraîne la révocation de son jeton.
 - L'identité GitHub gérée par Paperclip (celle des agents de développement) **n'est pas** donnée aux trois agents : leurs
   consignes n'utilisent que `JDR_GITHUB_TOKEN`. Le lot 2 vérifie qu'elle est bien désactivée pour eux.
 - Limite connue : GitHub ne restreint pas une branche à un dossier, et sans offre payante il ne protège pas `main`. Le
@@ -253,9 +260,10 @@ Deux traces, consultables par Julien (AGD-11) :
 1. **Le passage dans Paperclip** : chaque agent y commente chaque étape (commande, résultat attendu, résultat obtenu,
    horodatage UTC). Les exécutions Paperclip gardent en plus la transcription complète de chaque session.
 2. **Le journal du NAS** `/var/log/rpg-preprod/agents.log`, écrit par la commande restreinte (écriture par `root`,
-   lecture par le groupe `rpg-preprod`) : une ligne par appel, par exemple
+   lecture par le groupe `rpg-preprod`) : une ligne `code=début` au lancement d'une action acceptée, puis une ligne de
+   fin, par exemple
    `2026-12-03T10:15:02Z role=preprod user=rpg-preprod client=172.18.0.5 code=0 commande='deployer rpg-hub=1a2b3c4'`, et
-   `note='…'` pour un refus (code 64). L'entrée standard (la clé Claude API) n'y figure jamais.
+   `note='…'` pour un refus (code 64, une seule ligne). Un début sans fin est une action tuée ou encore en cours. L'entrée standard (la clé Claude API) n'y figure jamais.
 
 ## Révoquer
 
@@ -265,7 +273,7 @@ Deux traces, consultables par Julien (AGD-11) :
 | Compte de préprod entier | `sudo bash deploy/preprod/agent/install.sh --revoquer` (compte verrouillé, règle `sudo` et `authorized_keys` supprimés) | Immédiat, pour les deux clés |
 | Secret Paperclip | Retirer son lien sur l'agent (Paperclip, agent, Secrets), puis supprimer le secret | Dès la prochaine exécution |
 | Clé Claude API | La révoquer dans la console Anthropic, puis supprimer `jdr-deploiement/claude-api-preprod` | Immédiat |
-| Jeton GitHub | Le révoquer dans GitHub (Settings, Developer settings, Fine-grained tokens), puis supprimer le secret Paperclip ; pour la recette, retirer aussi le compte machine des collaborateurs | Immédiat |
+| Jeton GitHub | Le révoquer dans GitHub (Settings, Developer settings, Fine-grained tokens), puis supprimer le secret Paperclip | Immédiat |
 | Agent | Le mettre en pause dans Paperclip ; le supprimer après avoir révoqué ses accès | Immédiat |
 
 **Tout couper en urgence**, dans cet ordre : mettre les trois agents en pause, verrouiller `rpg-preprod`, révoquer la clé

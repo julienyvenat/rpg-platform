@@ -17,6 +17,7 @@ import pwd
 from pathlib import Path
 import re
 import shlex
+import stat
 import subprocess
 import sys
 
@@ -184,6 +185,38 @@ def check_paths(root):
         raise Refused('dépôt absent de la préprod : ' + ', '.join(missing))
 
 
+# Propriétaires voulus, que root ne rend pas à Julien : sauvegardes (700, root) et dossiers d'identité des services.
+KEEP_OWNER = ('backups', '.local/hub-identity', '.local/provider-key')
+
+
+def restore_owner(root, chown=os.chown, from_uid=0, lstat=os.stat):
+    """Rend au propriétaire de la préprod ce que root y a créé (.build, .git, fichiers extraits, comptes de test) : sinon
+    git, `up` et `deploy` lancés par Julien échouent. Parcours par descripteurs de dossier (os.fwalk) : un dossier remplacé
+    par un lien pendant le parcours n'est jamais suivi. Jamais un autre système de fichiers ni un fichier à plusieurs liens
+    physiques (qui pourrait être un fichier de root d'ailleurs) ; KEEP_OWNER n'est pas touché. Groupe : celui du
+    compte propriétaire, pas celui du dossier."""
+    top = os.stat(root, follow_symlinks=False)
+    if top.st_uid == from_uid or not stat.S_ISDIR(top.st_mode):
+        return 0
+    gid = pwd.getpwuid(top.st_uid).pw_gid
+    changed = 0
+    for current, dirs, files, dirfd in os.fwalk(root, follow_symlinks=False):
+        rel = Path(current).relative_to(root)
+        dirs[:] = [d for d in dirs if str(rel / d).removeprefix('./') not in KEEP_OWNER]
+        if os.fstat(dirfd).st_dev != top.st_dev:
+            dirs[:] = []
+            continue
+        for name in dirs + files:
+            st = lstat(name, dir_fd=dirfd, follow_symlinks=False)
+            if st.st_uid != from_uid or st.st_dev != top.st_dev:
+                continue
+            if stat.S_ISREG(st.st_mode) and st.st_nlink > 1:
+                continue
+            chown(name, top.st_uid, gid, dir_fd=dirfd, follow_symlinks=False)
+            changed += 1
+    return changed
+
+
 def check_network(config, env, run):
     """Le réseau Traefik de la préprod ne relie que traefik et la préprod (un conteneur de la production ajouté plus tard
     serait joignable en direct par le code de main)."""
@@ -275,6 +308,7 @@ def run_command(argv, env, capture=False, cwd=None):
 
 
 def log(config, role, command, code, note=''):
+    """Une ligne par événement ; code='début' au lancement d'une action, pour qu'une action tuée ou bloquée laisse une trace."""
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
     who = os.environ.get('SUDO_USER') or os.environ.get('USER') or '?'
     client = (os.environ.get('SSH_CLIENT') or '').split(' ')[0]
@@ -310,12 +344,19 @@ def main(argv=None, environ=None, config=None, run=run_command, stderr=sys.stder
             except BlockingIOError:
                 raise Refused('préprod occupée par une autre commande : réessayer quand elle est finie')
         code = 0
-        for action in actions(config, sub, args, root, env, run):
+        todo = actions(config, sub, args, root, env, run)
+        log(config, role, command, 'début')
+        for action in todo:
             code = run(action, env, cwd=str(root)).returncode
             if code:
                 break
         try:  # après l'action aussi : un lien posé par le code déployé est signalé tout de suite
             check_paths(root)
+            try:
+                if sub != 'etat':  # seule action sans verrou : elle ne doit pas parcourir la préprod pendant un deploy
+                    restore_owner(root)
+            except OSError as exc:  # l'action a eu lieu : on le signale sans changer son code
+                print(f'alerte : propriétaires de la préprod non rendus à Julien : {exc}', file=stderr)
         except Refused as exc:
             print(f'alerte : {exc}', file=stderr)
             log(config, role, command, code or 70, f'alerte : {exc}')

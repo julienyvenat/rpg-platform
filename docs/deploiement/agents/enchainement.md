@@ -4,8 +4,9 @@ Un **passage** est une tâche Paperclip qui porte une mise à jour de la prépro
 (préprod, puis recette, puis rapport, puis Julien) : son fil de commentaires est le journal du passage, son document
 `rapport` est le rapport daté et conservé (AGD-11 à AGD-14).
 
-> **État au 01/12/2026** : cible du lot 5. Le modèle de rapport et la checklist complète viennent du lot 3 du CDC
-> « Documentation de mise en préprod et en production » ([6. Checklist](../06-checklist-production.md)).
+> **État au 04/12/2026** : en service. Le déclencheur ci-dessous figure dans les consignes du Développeur JDR et de
+> l'Ingénieur JDR depuis le 04/12/2026. Le modèle de rapport et la checklist viennent du lot 3 du CDC « Documentation de
+> mise en préprod et en production » ([6. Checklist](../06-checklist-production.md)).
 
 ```
 tâche de développement livrée (PR fusionnée, docs/deploiement/ à jour : DOC-23)
