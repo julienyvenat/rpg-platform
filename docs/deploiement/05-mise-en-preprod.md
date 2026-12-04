@@ -137,21 +137,24 @@ s'arrêter et le signaler, ne pas contourner.
     ```
     compte preprod-admin : créé
     … (un compte par ligne, jusqu'à preprod-joueur3)
-    univers universe/cote-des-brumes : « La Côte des Brumes », 10 fiches (propriétaire preprod-mj)
+    univers universe/cote-des-brumes : « La Côte des Brumes », 24 fiches (propriétaire preprod-mj)
     partie « Le Phare des Brumes » (MJ humain) : campaign/…, hôte preprod-mj, 3 joueurs
-    univers universe/cote-des-brumes-ia : « La Côte des Brumes », 10 fiches (propriétaire preprod-hote)
+    univers universe/cote-des-brumes-ia : « La Côte des Brumes », 24 fiches (propriétaire preprod-hote)
     partie « Le Phare des Brumes » (MJ IA) : campaign/…, hôte preprod-hote, 3 joueurs
     données de test en place ; mots de passe et liens d'invitation : .local/preprod-comptes.json (mode 600, jamais affichés)
     ```
     Les comptes sont créés par `rpg-hub bootstrap-admin` / `create-user` dans le conteneur du hub (le script répond à leurs
     invites dans un terminal) ; les univers, parties et invitations par l'API, comme le ferait un navigateur. Relancer la
-    commande ne recrée rien. Les fiches du scénario sont « MJ seul » ; le MJ et l'hôte les révèlent depuis le Studio.
+    commande ne recrée rien. Le contenu est la [démo de recette](../demo-de-recette.md), lu dans le codex déployé
+    (`GET /api/v1/demo`) : une fiche modifiée depuis le dernier `seed` est remise à jour, sans nouvelle révision si rien
+    n'a changé. Lieux et noms des PNJ visibles des joueurs après révélation ; secrets du scénario « MJ seul ».
 13. **Contrôle de la préprod** :
     ```bash
     scripts/platform.sh -p rpgplat-preprod preprod verify
     ```
-    Attendu : que des `PASS`, code 0, dont `comptes du hub = preprod-admin, preprod-mj, … (aucun vrai compte)` et
-    `univers du codex = universe/cote-des-brumes, universe/cote-des-brumes-ia (aucun vrai univers)`.
+    Attendu : que des `PASS`, code 0, dont `comptes du hub = preprod-admin, preprod-mj, … (aucun vrai compte)`,
+    `univers du codex = universe/cote-des-brumes, universe/cote-des-brumes-ia (aucun vrai univers)` et les deux lignes
+    `liste de contrôle : …` (chaque passage activé de la démo a ses étapes, chaque étape vise un passage de la démo).
 14. **Accès humain** : ouvrir `https://hub.preprod.jdr.yvenat.eu`, se connecter avec un compte de test. Les mots de passe
     se lisent sur le NAS, dans un terminal privé, avec
     `python3 -c "import json; print(json.load(open('.local/preprod-comptes.json'))['accounts']['preprod-mj']['password'])"` ;
