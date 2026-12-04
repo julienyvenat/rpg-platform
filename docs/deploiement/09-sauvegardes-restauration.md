@@ -40,7 +40,8 @@ scripts/platform.sh smoke
 ```
 
 Attendu : sommes de contrôle vérifiées, tout est déchiffré dans un dossier temporaire 700 avant d'arrêter quoi que ce soit,
-puis bases et volumes remplacés ; après `up`, tous les services `Healthy` ; `smoke` que des `PASS`.
+puis chaque base supprimée, recréée vide par `deploy/postgres/init/10-roles.sh` et remplie depuis la sauvegarde (les tables
+ajoutées depuis par une migration disparaissent avec elle), puis volumes remplacés ; après `up`, tous les services `Healthy` ; `smoke` que des `PASS`.
 
 ## Test de restauration régulier
 

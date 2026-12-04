@@ -26,8 +26,8 @@ Prérequis :
       chaque dépôt (`version_<dépôt>=<sha>`), ces commits sont présents, aucun dépôt n'a de modification non commitée.
       Sinon : code 1 et rien n'est fait.
    2. **Données** (`restore`) : sommes de contrôle, déchiffrement et validation de toutes les archives **avant** d'arrêter
-      quoi que ce soit, puis arrêt des services applicatifs (Postgres reste démarré) et remplacement des six bases et des
-      volumes. Si la restauration échoue (code 1), la commande s'arrête avant de toucher au code ; si l'échec survient après
+      quoi que ce soit, puis arrêt des services applicatifs (Postgres reste démarré) et remplacement des six bases (chacune
+      supprimée puis recréée, les tables des migrations postérieures à la sauvegarde comprises) et des volumes. Si la restauration échoue (code 1), la commande s'arrête avant de toucher au code ; si l'échec survient après
       l'arrêt des services, ils restent arrêtés et des bases peuvent être à moitié remplacées : corriger la cause (message
       affiché) et relancer la même commande `rollback`.
    3. **Code** : chaque service puis `rpg-platform` reviennent au commit noté. Attendu : une ligne `<dépôt> → <sha court>`
