@@ -84,6 +84,11 @@ def call(config, role, command, run=None):
     ('recette', 'recette-demo --casser ../etc'),
     ('recette', 'recette-demo --out /tmp'),
     ('recette', 'recette-demo -p rpgplat'),
+    ('recette', 'recette-demo --claude opus 1'),
+    ('recette', 'recette-demo --claude sonnet 50'),          # plafond de 10 $ en Sonnet
+    ('recette', 'recette-demo --claude haiku 0'),
+    ('recette', 'recette-demo --claude haiku'),
+    ('recette', 'recette-demo --graine'),
     ('recette', 'recette-demo-capture recette-demo-20261204T101500Z ../../.env'),
     ('recette', 'recette-demo-capture ../preprod-comptes porte-jet-cache'),
     ('recette', 'recette-demo-capture recette-demo-20261204T101500Z'),
@@ -112,6 +117,8 @@ def test_allowed_commands_use_the_installed_scripts_on_the_preprod(config):
         ('recette', 'recette-demo'): [[lib, '-p', 'rpgplat-preprod', 'recette-demo']],
         ('recette', 'recette-demo --graine 42 --casser porte-jet-cache'): [
             [lib, '-p', 'rpgplat-preprod', 'recette-demo', '--graine', '42', '--casser', 'porte-jet-cache']],
+        ('recette', 'recette-demo --claude sonnet 10 --graine 3'): [
+            [lib, '-p', 'rpgplat-preprod', 'recette-demo', '--claude', 'sonnet', '10', '--graine', '3']],
         ('recette', 'recette-demo-capture recette-demo-20261204T101500Z porte-jet-cache'): [
             [lib, '-p', 'rpgplat-preprod', 'recette-demo-capture', 'recette-demo-20261204T101500Z', 'porte-jet-cache']],
         ('recette', 'recette-demo-manuel'): [[lib, '-p', 'rpgplat-preprod', 'recette-demo-manuel']],

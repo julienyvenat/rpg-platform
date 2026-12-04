@@ -3,11 +3,13 @@
 PRS-15 à PRS-18).
 
     scripts/platform.sh -p rpgplat-preprod recette-demo [--graine N] [--casser <étape>]   # préprod (agent de recette)
+    … | scripts/platform.sh -p rpgplat-preprod recette-demo --claude <haiku|sonnet> <plafond> # Claude API sur demande
     scripts/recette-demo.py local [--graine N] [--casser <étape>] --out <dossier>          # pile de recette locale
     scripts/recette-demo.py manuel                                                           # liste à cocher de Julien
 
 Les joueurs simulés jouent « Le Phare des Brumes » sur les vrais services, avec le faux fournisseur réactif (aucune
-clé, coût nul), et vérifient chaque étape de la liste de contrôle (`recette/demo/liste-de-controle.json`) dont le
+clé, coût nul), ou avec Claude API sur demande (`--claude`, clé sur l'entrée standard, plafonds et historique de
+dépense de la recette Claude, scripts/recette-claude.py), et vérifient chaque étape de la liste de contrôle (`recette/demo/liste-de-controle.json`) dont le
 passage est activé dans le codex. Deux parties, comme en préprod (`preprod seed`) :
 
 - la partie au **MJ IA** de `preprod-hote` : scène préparée, ambiance, narration, fin de séance et mémoire ;
@@ -676,11 +678,13 @@ def checklist():
     return json.loads(preprod.CHECKLIST.read_text(encoding='utf-8'))['steps']
 
 
-def result(*, label, mode, seed, broken, started, seconds, demo, commits):
+def result(*, label, mode, seed, broken, started, seconds, demo, commits, model=None, cap=None, costs=None):
     steps = demo.results
     counts = {s: sum(r['status'] == s for r in steps) for s in ('réussie', 'échouée', 'manuel')}
-    return {'label': label, 'date': started.isoformat(), 'mode': mode, 'provider': 'faux fournisseur réactif',
-            'cost': 0.0, 'seed': seed, 'broken': broken, 'seconds': round(seconds, 1), 'commits': commits,
+    test = next((t for t in (costs or {}).get('tests', []) if t['run'] == label), {})
+    provider = f'Claude API ({claude.MODELS[model]}, plafond {cap:g} $)' if model else 'faux fournisseur réactif'
+    return {'label': label, 'date': started.isoformat(), 'mode': mode, 'provider': provider, 'model': model, 'cap': cap,
+            'cost': test.get('cost', 0.0), 'calls': test.get('calls', 0), 'seed': seed, 'broken': broken, 'seconds': round(seconds, 1), 'commits': commits,
             'counts': counts, 'fingerprint': demo.fingerprint(), 'steps': steps, 'deroule': demo.log}
 
 
@@ -697,7 +701,7 @@ def render(r):
             lines.append(f"- **{s['id']}** ({s['service']}) : {s['observed']}{capture}")
             lines.append(f"  - attendu : {s['expected']}")
         lines.append('')
-    lines += [f"Exécution `{r['label']}` ({r['mode']}), {r['provider']}, coût {r['cost']:.2f} $, durée "
+    lines += [f"Exécution `{r['label']}` ({r['mode']}), {r['provider']}, coût {r['cost']:.{4 if r.get('model') else 2}f} $, durée "
               f"{r['seconds'] / 60:.1f} min, graine {r['seed']}, empreinte du déroulé `{r['fingerprint']}`"
               + (f", étape cassée volontairement : `{r['broken']}`" if r['broken'] else '') + '.', '',
               '| Étape | Résultat | Constaté | Durée (s) |', '|---|---|---|---|']
@@ -725,6 +729,8 @@ def write(path, data, mode=0o600):
 def save(out, r, captures):
     folder = out / r['label']
     (folder / 'captures').mkdir(mode=0o700, parents=True, exist_ok=True)
+    if folder.is_symlink() or (folder / 'captures').is_symlink():  # jamais d'écriture à travers un lien (root en préprod)
+        raise OSError(f'{folder} : lien symbolique refusé')
     for step, png in captures.items():
         write(folder / 'captures' / f'{step}.png', png)
     write(folder / 'resultat.json', redact(json.dumps(r, ensure_ascii=False, indent=1)))
@@ -770,8 +776,8 @@ def docker_capture(project, domain, network, accounts, folder, runner=subprocess
                           'username': name, 'password': password, 'map_to': 'traefik', 'domain': domain})
         argv = ['docker', 'run', '--rm', '-i', '--name', f'{project}-capture-{uuid4().hex[:8]}', '--network', network,
                 '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only', '--tmpfs', '/tmp',
-                '--user', 'pwuser', '--memory', '1g', '-v', f'{CAPTURE}:/capture.py:ro', CAPTURE_IMAGE,
-                'python3', '/capture.py']
+                '--user', 'pwuser', '-e', 'HOME=/tmp', '--memory', '1g', '--pids-limit', '512',
+                '-v', f'{CAPTURE}:/capture.py:ro', CAPTURE_IMAGE, 'python3', '/capture.py']
         try:
             done = runner(argv, input=job.encode(), capture_output=True, timeout=180)
         except (OSError, subprocess.TimeoutExpired):
@@ -809,7 +815,8 @@ def play(team, demo, seed, *, slugs, prepare, broken=None, capture=None, sleep=t
     return d
 
 
-def run_preprod(root, project, domain, seed, broken, captures, runner):
+def run_preprod(root, project, domain, seed, broken, captures, runner, paid=None):
+    """`paid` : (modèle Claude, plafond, clé, nom d'exécution) pour jouer avec Claude API, sinon le faux fournisseur."""
     accounts = preprod.load_secrets(root)['accounts']
     platform = preprod.Platform(domain, preprod.Http())
     team = {role: preprod.Member(platform, name, accounts[name]['password']) for role, name in PREPROD_USERS.items()}
@@ -825,23 +832,38 @@ def run_preprod(root, project, domain, seed, broken, captures, runner):
     capture = docker_capture(project, domain, network, {r: (n, accounts[n]['password']) for r, n in PREPROD_USERS.items()},
                              captures)
     slugs = {'ia': preprod.GAMES[preprod.HOTE][0], 'mj': preprod.GAMES[preprod.MJ][0]}
-    with claude.claude_gm_agents(project, root, {}, None, runner, override=OVERRIDE):
+    try:  # image de la capture tirée d'avance : son téléchargement ne compte pas dans le délai d'une capture
+        runner(['docker', 'pull', CAPTURE_IMAGE])
+    except RuntimeError:
+        pass
+    gm = claude.claude_gm_agents(project, root, claude.gm_env(*paid[:2], paid[3]), paid[2], runner) if paid else \
+        claude.claude_gm_agents(project, root, {}, None, runner, override=OVERRIDE)
+    costs = None
+    with gm:
         d = play(team, demo, seed, slugs=slugs, prepare=prepare, broken=broken, capture=capture)
-    return d, claude.commits(root)
+        if paid:
+            costs = json.loads(runner(['docker', 'exec', container, 'rpg-gm-agents', 'costs', '--run', paid[3], '--json']))
+    return d, claude.commits(root), costs
 
 
-def run_local(seed, broken, captures, out):
+def run_local(seed, broken, captures, out, paid=None):
     sys.path.insert(0, str(SCRIPTS.parent / 'recette'))
-    from support.stack import ROOT as REPOS, Stack, missing_reason
+    from support.stack import ROOT as REPOS, Stack, missing_reason, python
     reason = missing_reason()
     if reason:
         raise Refused(reason)
+    env = {'GM_AGENTS_MEMORY_SWEEP_S': '10'}
+    if paid:
+        for name in [n for n in os.environ if n.startswith('ANTHROPIC_')]:  # ex. en-têtes de la session de l'agent
+            del os.environ[name]
+        env = claude.gm_env(*paid[:2], paid[3]) | {'ANTHROPIC_API_KEY': paid[2]}
     out.mkdir(mode=0o700, parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix='pile-', dir=out))
     # Banque de sons de la pile (catalogue de l'opérateur) : celle de la démo d'origine, dont les ambiances sont celles
     # que la préparation du scénario choisit.
     sounds = json.loads(preprod.DEMO.read_text(encoding='utf-8'))['sounds']
-    stack = Stack(tmp, sounds, env={'gm-agents': {'GM_AGENTS_MEMORY_SWEEP_S': '10'}})
+    stack = Stack(tmp, sounds, env={'gm-agents': env})
+    costs = None
     try:
         stack.start()
         team = {role: claude.LocalMember(stack, user) for role, user in LOCAL_USERS.items()}
@@ -849,15 +871,21 @@ def run_local(seed, broken, captures, out):
         slugs = {'ia': 'cote-des-brumes-ia', 'mj': 'cote-des-brumes'}
         d = play(team, demo, seed, slugs=slugs, prepare=stack.prepare, broken=broken,
                  capture=local_capture(stack, captures))
+        if paid:
+            costs = json.loads(subprocess.run(
+                [str(python('gm-agents')), '-m', 'rpg_gm_agents.cli', 'costs', '--run', paid[3], '--json'],
+                capture_output=True, text=True, cwd=str(tmp / 'gm-agents'), check=True,
+                env={k: v for k, v in os.environ.items() if not k.startswith(('PYTHONPATH', 'VIRTUAL_ENV'))}
+                | stack.gm_env | env).stdout)
     except BaseException:
         print(f'pile conservée pour diagnostic : {tmp} (journaux *.log)', file=sys.stderr)
         raise
     finally:
         stack.stop()
-    return d, claude.commits(REPOS)
+    return d, claude.commits(REPOS), costs
 
 
-def main(argv=None, root=ROOT, environ=None, runner=None, now=None):
+def main(argv=None, root=ROOT, environ=None, runner=None, now=None, stdin=sys.stdin):
     environ = os.environ if environ is None else environ
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     parser.add_argument('mode', choices=['preprod', 'local', 'manuel', 'capture'])
@@ -865,6 +893,8 @@ def main(argv=None, root=ROOT, environ=None, runner=None, now=None):
     parser.add_argument('-p', dest='project', default=environ.get('RPG_PROJECT', ''))
     parser.add_argument('--graine', type=int, default=DEFAULT_SEED, help='graine des dés des joueurs simulés')
     parser.add_argument('--casser', help="étape à faire échouer volontairement (test du rapport)")
+    parser.add_argument('--claude', nargs=2, metavar=('MODÈLE', 'PLAFOND'),
+                        help='Claude API sur demande : haiku ou sonnet, plafond en $ ; clé sur l’entrée standard')
     parser.add_argument('--out', help='dossier des résultats (défaut : RECETTE_DEMO_DIR, sinon .local/recettes-demo)')
     args = parser.parse_args(argv)
     ids = [s['id'] for s in checklist()]
@@ -891,23 +921,40 @@ def main(argv=None, root=ROOT, environ=None, runner=None, now=None):
         print(manual_sheet(preprod.demo_package(preprod.Member(platform, preprod.MJ, accounts[preprod.MJ]['password']))))
         return 0
     label = f'recette-demo-{started:%Y%m%dT%H%M%SZ}'
-    print(f'démo de recette {label} : graine {args.graine}' + (f', étape cassée {args.casser}' if args.casser else ''),
-          file=sys.stderr)
+    paid, history = None, Path(environ.get('RECETTE_CLAUDE_DIR') or root / '.local/recettes-claude')
+    if args.claude:  # plafonds du CDC Claude API et dépense du jour, communs avec la recette Claude
+        try:
+            model_id, cap = claude.check_launch(args.claude[0], args.claude[1], claude.spent(history, started)[0])
+            paid = (model_id, cap, claude.read_key(stdin), label)
+        except (claude.Refused, ValueError) as refused:
+            print(f'erreur : {refused}', file=sys.stderr)
+            return 2
+    print(f'démo de recette {label} : graine {args.graine}' + (f', étape cassée {args.casser}' if args.casser else '')
+          + (f', Claude API {paid[0]} plafond {paid[1]:g} $' if paid else ''), file=sys.stderr)
+    if paid:  # avant toute dépense : une démo interrompue compte pour son plafond dans le total du jour
+        claude.remember(history, {'date': started.isoformat(), 'mode': args.mode, 'model': args.claude[0],
+                                  'cap': paid[1], 'label': label, 'cost': paid[1], 'provisional': True})
     captures, clock = {}, time.monotonic()
     try:
         if args.mode == 'preprod':
-            d, found = run_preprod(root, args.project, domain, args.graine, args.casser, captures,
-                                   runner or claude.run)
+            d, found, costs = run_preprod(root, args.project, domain, args.graine, args.casser, captures,
+                                          runner or claude.run, paid)
         else:
-            d, found = run_local(args.graine, args.casser, captures, out)
+            d, found, costs = run_local(args.graine, args.casser, captures, out, paid)
     except Refused as refused:
+        if paid:  # refus avant la partie : rien n'a été dépensé
+            claude.forget(history, label)
         print(f'erreur : {refused}', file=sys.stderr)
         return 2
     except Exception as error:  # noqa: BLE001 - réseau, docker, réponse inattendue : code 1, jamais de trace
         print(f'erreur : démo interrompue ({type(error).__name__}) : {error}', file=sys.stderr)
         return 1
     r = result(label=label, mode=args.mode, seed=args.graine, broken=args.casser, started=started,
-               seconds=time.monotonic() - clock, demo=d, commits=found)
+               seconds=time.monotonic() - clock, demo=d, commits=found, model=args.claude and args.claude[0],
+               cap=paid and paid[1], costs=costs)
+    if paid:  # la ligne provisoire (coût = plafond) cède la place au coût mesuré
+        claude.forget(history, label)
+        claude.remember(history, {k: r[k] for k in ('date', 'mode', 'model', 'cap', 'label', 'cost')})
     folder = save(out, r, captures)
     print(render(r))
     print(f'résultats : {folder}/rapport.md, resultat.json et captures/', file=sys.stderr)

@@ -103,7 +103,7 @@ Paperclip, ou y copier un `.env`. L'accès à Docker vaut un accès administrate
 | Clé | Rôle passé à la commande | Sous-commandes autorisées |
 |---|---|---|
 | clé préprod | `preprod` | `etat`, `sauvegarder`, `deployer <dépôt>=<commit>…`, `donnees-de-test`, `sante`, `test-restauration`, `remettre <sauvegarde>` |
-| clé recette | `recette` | `etat`, `sante`, `securite-roles`, `recette-claude <modèle> <plafond>`, `recette-demo [--graine <n>] [--casser <étape>]`, `recette-demo-capture <exécution> <étape>`, `recette-demo-manuel` |
+| clé recette | `recette` | `etat`, `sante`, `securite-roles`, `recette-claude <modèle> <plafond>`, `recette-demo [--graine <n>] [--casser <étape>] [--claude <modèle> <plafond>]`, `recette-demo-capture <exécution> <étape>`, `recette-demo-manuel` |
 
 `remettre <sauvegarde>` prend un nom `rpgplat-preprod-AAAAMMJJTHHMMSS` de `$PREPROD/backups/` (aucun chemin) et
 restaure cette sauvegarde **de la préprod**, chiffrée aussi pour la paire age propre à la préprod : son identité privée
@@ -117,8 +117,9 @@ test…), sans suivre de lien ni toucher un fichier à plusieurs liens physiques
 renommage de la campagne du MJ, restauration, nom d'avant revenu, santé.
 `recette-claude <haiku|sonnet> <plafond>` refuse un plafond nul ou supérieur à 2 $ (Haiku) ou 10 $ (Sonnet) ; la clé
 arrive sur l'entrée standard, que la commande transmet telle quelle à la recette sans l'écrire nulle part.
-`recette-demo` n'accepte que `--graine <nombre>` et `--casser <étape>` (identifiant de la liste de contrôle) : aucun
-chemin, aucun projet. Il recrée gm-agents au faux fournisseur (`deploy/preprod/recette-demo.yaml`) le temps de la démo,
+`recette-demo` n'accepte que `--graine <nombre>`, `--casser <étape>` (identifiant de la liste de contrôle) et
+`--claude <haiku|sonnet> <plafond>` (mêmes plafonds que `recette-claude`, clé sur l'entrée standard) : aucun chemin,
+aucun projet. Il recrée gm-agents au faux fournisseur (`deploy/preprod/recette-demo.yaml`) le temps de la démo,
 puis sans cette surcharge, et range les résultats dans `$PREPROD/.local/recettes-demo/`. `recette-demo-capture` rend sur
 la sortie standard le PNG d'une étape échouée, désigné par son nom d'exécution `recette-demo-AAAAMMJJTHHMMSSZ` et son
 étape (aucun chemin, aucun lien suivi). `recette-demo-manuel` affiche la liste à cocher de Julien.
@@ -222,6 +223,8 @@ L'adresse du NAS et le nom du compte ne sont pas secrets : ils figurent dans les
     "$PAPERCLIP_API_BASE/api/agents/me/secrets/claude_api_preprod/value" | jq -r .value \
     | ssh -i "$CLE" rpg-preprod@<NAS> recette-claude <modèle> <plafond>
   ```
+  La démo de recette jouée par Claude API se lance de la même façon, en remplaçant la fin par
+  `recette-demo --claude <modèle> <plafond>`.
   `recette-claude` transmet son entrée standard à `scripts/platform.sh -p rpgplat-preprod recette-claude <modèle>
   <plafond>` (sa copie de `/usr/local/lib/rpg-preprod/`), qui recrée gm-agents avec la clé le temps de la recette puis
   sans elle ([`../../recette-claude-api.md`](../../recette-claude-api.md)).

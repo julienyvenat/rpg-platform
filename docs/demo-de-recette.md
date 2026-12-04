@@ -47,6 +47,7 @@ empreinte dans le rapport. Les dés que la table tire elle-même (jet caché, in
 | Où | Commande | Résultats |
 |---|---|---|
 | Préprod (agent de recette) | `scripts/platform.sh -p rpgplat-preprod recette-demo [--graine N]` | `.local/recettes-demo/<exécution>/` : `rapport.md`, `resultat.json`, `captures/<étape>.png` |
+| Préprod avec Claude API (sur demande, recette hebdomadaire en Sonnet) | `… \| scripts/platform.sh -p rpgplat-preprod recette-demo --claude <haiku\|sonnet> <plafond>`, clé sur l'entrée standard | idem, avec le coût réel ; dépense ajoutée à `.local/recettes-claude/historique.jsonl` |
 | Capture d'une étape échouée | `scripts/platform.sh -p rpgplat-preprod recette-demo-capture <exécution> <étape>` | PNG sur la sortie standard |
 | Pile locale (développement) | `scripts/recette-demo.py local --out <dossier>` (pile de [`recette/`](recette-preparation.md)) | même forme ; captures si Playwright est installé |
 
@@ -67,7 +68,10 @@ l'ordre, cocher et commenter. Avant de jouer la partie au MJ humain à la main, 
 voix de Corentin, si l'exécution automatique ne l'a pas déjà fait. La liste remplie rejoint le rapport de mise en
 production.
 
-La recette Claude API (`scripts/recette-claude.py`) joue la même démo, lue dans le codex (`GET /api/v1/demo`).
+Avec `--claude`, la même démo est jouée par Claude API : mêmes plafonds que la recette Claude (2 $ par lancement en
+Haiku, 10 $ en Sonnet, 20 $ par jour, historique de dépense commun), gm-agents recréé avec la clé le temps de la démo
+(`deploy/preprod/recette-claude.yaml`), puis sans. Le rapport donne alors le coût réel (`rpg-gm-agents costs`). La
+recette Claude seule (`scripts/recette-claude.py`, partie au MJ IA et mesure des tours) lit aussi la démo du codex.
 
 ## Ajouter un passage (PRS-14)
 

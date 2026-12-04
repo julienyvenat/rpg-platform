@@ -35,7 +35,9 @@ passage.
    Haiku ni **10 $** en Sonnet, et jamais au-delà de **20 $** dépensés dans la journée (fais le total des passages du jour
    avant de lancer). La clé se lit et se passe **dans une seule commande**, qui ne l'affiche jamais (la commande exacte est
    dans `agents/acces.md`, section « Clé Claude API ») : `curl … /api/agents/me/secrets/claude_api_preprod/value | jq -r
-   .value | ssh … recette-claude <modèle> <plafond>`. Ne lance jamais ce `curl` seul, ne mets jamais la clé dans une
+   .value | ssh … recette-claude <modèle> <plafond>`. Si le passage demande la **démo de recette avec Claude API**, la
+   fin de cette même commande devient `ssh … recette-demo --claude <modèle> <plafond>` (case 8 jouée avec Claude, au
+   lieu du faux fournisseur). Ne lance jamais ce `curl` seul, ne mets jamais la clé dans une
    variable, un fichier ou un commentaire. Note le coût réel.
 4. **Démo de recette** (case 8), à chaque passage : `ssh … recette-demo` (graine 1, sauf si le passage en donne une ;
    jamais `--casser`, réservé au test du rapport). La sortie est le rapport de la démo ; recopie-le dans le passage.

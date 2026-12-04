@@ -5,6 +5,7 @@ des dés, docker par un faux exécuteur. Le jeu réel des 14 étapes se rejoue s
 `scripts/recette-demo.py local` (docs/demo-de-recette.md).
 """
 import importlib.util
+import io
 import json
 import os
 import sys
@@ -277,3 +278,91 @@ def test_preprod_gm_agents_au_faux_fournisseur_le_temps_de_la_demo_puis_remis(tm
     report = (root / '.local/recettes-demo/recette-demo-20261204T150000Z/rapport.md').read_text()
     assert report.startswith('# Démo de recette') and 'graine 3' in report and 'porte-jet-cache' in report
     assert report in capsys.readouterr().out
+
+
+def test_deux_executions_de_la_liste_avec_la_meme_graine_donnent_le_meme_deroule(monkeypatch):
+    """PRS-18 sur le déroulé entier : dés d'une commande de règles et case tirée, verdicts, dans l'ordre de la liste."""
+    def attack(d):
+        rd.with_dice(d, 'mj', 'joueur2', '/resolve', {'action': {}}, 'attaque', {'attack_roll': (14, 19)})
+        return 'touché'
+
+    def move(d):
+        return f'case {d.face(6, 9)}'
+    monkeypatch.setattr(rd, 'CHECKS', {'combat-attaque': ('mj', 'mj', attack), 'sentier-brouillard': ('mj', 'mj', move)})
+    monkeypatch.setattr(rd, 'SETUPS', {'mj': lambda d: d.games.update(mj={'gm': 'mj', 'players': ['joueur1']})})
+
+    def run(seed):
+        d = demo(seed=seed)
+        d.table = FakeTable()
+        d.run_steps(STEPS, {p['id']: p['enabled'] for p in DEMO['passages']})
+        return d.log, d.fingerprint()
+    first, second = run(11), run(11)
+    assert first == second
+    assert [e['what'] for e in first[0]].count('dé') == 4  # case, attaque, deux dés de dégâts
+    assert run(12)[1] != first[1]
+
+
+# ------------------------------------------------------------------------------------------------ Claude API sur demande
+def claude_world(monkeypatch, calls, envs):
+    def runner(argv, env=None):
+        calls.append(argv)
+        envs.append(env or {})
+        if argv[-3:-1] == ['--run', 'recette-demo-20261204T150000Z'] or 'costs' in argv:
+            return json.dumps({'tests': [{'run': 'recette-demo-20261204T150000Z', 'cost': 0.4321, 'calls': 12}]})
+        return ''
+    monkeypatch.setattr(rd.preprod, 'Member', lambda platform, name, password: name)
+    monkeypatch.setattr(rd.preprod, 'demo_package', lambda member: DEMO)
+    return runner
+
+
+def test_avec_claude_la_demo_prend_la_cle_sur_l_entree_standard_et_rapporte_le_cout(tmp_path, monkeypatch, capsys):
+    calls, envs = [], []
+    runner = claude_world(monkeypatch, calls, envs)
+
+    def play(team, demo, seed, **kw):
+        up = next(argv for argv in calls if 'up' in argv)
+        assert 'deploy/preprod/recette-claude.yaml' in up and 'deploy/preprod/recette-demo.yaml' not in up
+        return rd.Demo(team, demo, seed, slugs=kw['slugs'], prepare=kw['prepare'])
+    monkeypatch.setattr(rd, 'play', play)
+    root = preprod_root(tmp_path)
+    code = rd.main(['preprod', '-p', 'rpgplat-preprod', '--claude', 'haiku', '1.5'], root=root, environ={},
+                   runner=runner, now=NOW, stdin=io.StringIO('sk-ant-cle-de-test\n'))
+    assert code == 0
+    keyed = envs[next(i for i, argv in enumerate(calls) if 'up' in argv)]
+    assert keyed['ANTHROPIC_API_KEY'] == 'sk-ant-cle-de-test' and keyed['RECETTE_LLM_RUN_BUDGET'] == '1.5'
+    assert keyed['RECETTE_LLM_COST_RUN'] == 'recette-demo-20261204T150000Z'
+    ups = [argv for argv in calls if 'up' in argv]
+    assert len(ups) == 2 and not any('.yaml' in a and 'recette' in a for a in ups[1])  # remis sans la clé
+    out = capsys.readouterr().out
+    assert 'Claude API (claude-haiku-5-5, plafond 1.5 $), coût 0.4321 $' in out and 'sk-ant' not in out
+    history = [json.loads(line) for line in (root / '.local/recettes-claude/historique.jsonl').read_text().splitlines()]
+    assert [(h['label'], h['cost'], h.get('provisional')) for h in history] == [
+        ('recette-demo-20261204T150000Z', 0.4321, None)]
+
+
+def test_avec_claude_les_plafonds_de_la_recette_claude_s_appliquent(tmp_path, monkeypatch, capsys):
+    calls, envs = [], []
+    runner = claude_world(monkeypatch, calls, envs)
+    root = preprod_root(tmp_path)
+    run = lambda argv, key='sk\n': rd.main(['preprod', '-p', 'rpgplat-preprod', *argv], root=root,  # noqa: E731
+                                           environ={}, runner=runner, now=NOW, stdin=io.StringIO(key))
+    assert run(['--claude', 'sonnet', '11']) == 2 and 'plafond 11 $ refusé' in capsys.readouterr().err
+    assert run(['--claude', 'haiku', '1'], key='') == 2 and 'clé Claude API absente' in capsys.readouterr().err
+    (root / '.local/recettes-claude').mkdir(parents=True)
+    (root / '.local/recettes-claude/historique.jsonl').write_text(json.dumps(
+        {'date': NOW.isoformat(), 'label': 'recette-claude-sonnet-x', 'cost': 15.0}) + '\n')
+    assert run(['--claude', 'sonnet', '10']) == 2 and 'plafond du jour' in capsys.readouterr().err
+    assert calls == []  # rien lancé
+
+
+def test_gm_agents_est_remis_meme_quand_la_demo_s_interrompt(tmp_path, monkeypatch, capsys):
+    calls, envs = [], []
+    runner = claude_world(monkeypatch, calls, envs)
+
+    def play(team, demo, seed, **kw):
+        raise ConnectionError('hub injoignable')
+    monkeypatch.setattr(rd, 'play', play)
+    code = rd.main(['preprod', '-p', 'rpgplat-preprod'], root=preprod_root(tmp_path), environ={}, runner=runner, now=NOW)
+    assert code == 1 and 'démo interrompue (ConnectionError)' in capsys.readouterr().err
+    ups = [argv for argv in calls if 'up' in argv]
+    assert len(ups) == 2 and 'deploy/preprod/recette-demo.yaml' in ups[0] and 'deploy/preprod/recette-demo.yaml' not in ups[1]
