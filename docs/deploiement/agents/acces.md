@@ -110,6 +110,9 @@ restaure cette sauvegarde **de la préprod**, chiffrée aussi pour la paire age 
 est lisible par `root` seulement (`/etc/rpg-preprod/age-identity.txt`) et n'a rien à voir avec celle de Julien, qui reste
 sur son poste. La clé publique de cette paire figure donc dans `BACKUP_AGE_RECIPIENTS_FILE` du `.env` de `$PREPROD`.
 Avant `remettre`, chaque version du `MANIFEST` de la sauvegarde doit être un commit de `origin/main`.
+Après chaque action, la commande rend au propriétaire de `$PREPROD` ce que `root` y a créé (`.build`, `.git`, comptes de
+test…), sans suivre de lien ni toucher un fichier à plusieurs liens physiques ; `backups/`, `.local/hub-identity/` et
+`.local/provider-key/` gardent leurs propriétaires. Git, `up` et `deploy` lancés par Julien restent donc possibles.
 `test-restauration` lance `preprod restore-test` avec cette même identité (case 7 de la checklist) : sauvegarde,
 renommage de la campagne du MJ, restauration, nom d'avant revenu, santé.
 `recette-claude <haiku|sonnet> <plafond>` refuse un plafond nul ou supérieur à 2 $ (Haiku) ou 10 $ (Sonnet) ; la clé
