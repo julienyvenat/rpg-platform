@@ -222,9 +222,11 @@ class Stack:
         self._ready_line("gm-agents")
 
     # ---- agent de préparation (rpg-gm-agents prepare, un passage) ----
-    def prepare(self) -> dict:
-        """Un passage de `rpg-gm-agents prepare`, la commande que `--watch` répète en production."""
-        run = subprocess.run([str(python("gm-agents")), "-m", "rpg_gm_agents.cli", "prepare", "--limit", "50"],
+    def prepare(self, owners=()) -> dict:
+        """Un passage de `rpg-gm-agents prepare`, la commande que `--watch` répète en production ; `owners`
+        (`universe/x:scene/y`) : ces scènes seulement, sinon la file du codex."""
+        run = subprocess.run([str(python("gm-agents")), "-m", "rpg_gm_agents.cli", "prepare", "--limit", "50",
+                              *[arg for owner in owners for arg in ("--scene", owner)]],
                              capture_output=True, text=True, cwd=str(self.tmp / "gm-agents"), timeout=300,
                              env={k: v for k, v in os.environ.items() if not k.startswith(("PYTHONPATH", "VIRTUAL_ENV"))}
                              | self.gm_env | {"GM_AGENTS_DATABASE_URL": "sqlite:///" + str(self.tmp / "preparer.sqlite")})

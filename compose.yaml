@@ -412,6 +412,9 @@ services:
     environment:
       <<: *codex-env
       CODEX_HUB_SECRET_FILE: /run/hub-identity/hub.secret
+      # Imports de portraits et voix des PNJ, médias du Studio, cartes générées : relayés vers rpg-media avec le jeton de
+      # service du codex (media:read, media:prepare, media:generate). Absent, tout import répond 503.
+      CODEX_MEDIA_ORIGIN: https://media.${PLATFORM_DOMAIN}
     depends_on:
       rpg-codex-migrate:
         condition: service_completed_successfully

@@ -319,7 +319,7 @@ def test_preprod_gm_agents_au_faux_fournisseur_le_temps_de_la_demo_puis_remis(tm
                           'status': 'échouée', 'observed': 'volontairement cassée', 'capture': True})
         kw['capture'].__self__ if hasattr(kw['capture'], '__self__') else None
         assert kw['slugs'] == {'ia': 'cote-des-brumes-ia', 'mj': 'cote-des-brumes'} and kw['broken'] == 'porte-jet-cache'
-        kw['prepare']()
+        kw['prepare'](['universe/cote-des-brumes-ia:scene/le-quai'])
         return d
     monkeypatch.setattr(rd, 'play', play)
     root = preprod_root(tmp_path)
@@ -328,10 +328,31 @@ def test_preprod_gm_agents_au_faux_fournisseur_le_temps_de_la_demo_puis_remis(tm
     assert code == 1  # une étape échouée : code 1, rapport rangé
     ups = [argv for argv in calls if 'up' in argv]
     assert len(ups) == 2 and 'deploy/preprod/recette-demo.yaml' in ups[0] and 'deploy/preprod/recette-demo.yaml' not in ups[1]
-    assert ['docker', 'exec', 'rpgplat-preprod-rpg-gm-agents-1', 'rpg-gm-agents', 'prepare', '--limit', '50'] in calls
+    assert ['docker', 'exec', 'rpgplat-preprod-rpg-gm-agents-1', 'rpg-gm-agents', 'prepare', '--limit', '50',
+            '--scene', 'universe/cote-des-brumes-ia:scene/le-quai'] in calls
     report = (root / '.local/recettes-demo/recette-demo-20261204T150000Z/rapport.md').read_text()
     assert report.startswith('# Démo de recette') and 'graine 3' in report and 'porte-jet-cache' in report
     assert report in capsys.readouterr().out
+
+
+def test_la_mise_en_place_ia_ne_prepare_que_la_scene_attendue_et_le_stock_de_l_univers():
+    """YVE-282 : en préprod, la file du codex (tous les univers, du plus ancien au plus récent) faisait attendre la scène
+    du quai plus de 240 s derrière les autres. La démo prépare la scène qu'elle attend, quelle que soit la file."""
+    asked = []
+
+    class Hote:
+        def api(self, method, service, path, body=None):
+            return 200, {}
+
+    def stop(*args, **kw):
+        raise rd.Failed('arrêt du test après la préparation')
+    d = rd.Demo({'hote': Hote()}, DEMO, 7, slugs={'ia': 'cote-ia'}, prepare=lambda owners: asked.append(owners),
+                sleep=lambda s: None)
+    d.call = lambda *a, **kw: {'scenes': [{'owner_id': 'scene/le-quai', 'state': 'ready', 'pending': False}]}
+    d.create_game = stop
+    with pytest.raises(rd.Failed, match='arrêt du test'):
+        rd.setup_ai(d)
+    assert asked == [['universe/cote-ia:scene/le-quai', 'universe/cote-ia:universe/cote-ia']]
 
 
 def test_deux_executions_de_la_liste_avec_la_meme_graine_donnent_le_meme_deroule(monkeypatch):

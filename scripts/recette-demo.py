@@ -258,8 +258,13 @@ def setup_ai(d):
     if status == 404:
         preprod.seed_universe(d.team[owner], slug, d.demo)
 
+    # La scène attendue et le stock de l'univers seulement : la file du codex (tous les univers de la préprod, du plus
+    # ancien au plus récent) la ferait attendre derrière les autres (YVE-282).
+    universe = 'universe/' + slug
+    owners = [f'{universe}:scene/le-quai', f'{universe}:{universe}']
+
     def ready():
-        d.prepare()
+        d.prepare(owners)
         progress = d.call(owner, 'GET', 'codex', f"/api/v1/universes/{slug}/preparation/progress?scenario_id={d.demo['scenario']}")
         scene = next((s for s in progress.get('scenes') or [] if s.get('owner_id') == 'scene/le-quai'), None)
         return scene and scene.get('state') == 'ready' and not scene.get('pending')
@@ -860,9 +865,10 @@ def run_preprod(root, project, domain, seed, broken, captures, runner, paid=None
     demo = preprod.demo_package(team['mj'])
     container = f'{project}-rpg-gm-agents-1'
 
-    def prepare():  # un passage de l'agent de préparation ; code 1 = médias encore en cours : l'avancement le dit
+    def prepare(owners):  # un passage de l'agent de préparation ; code 1 = médias encore en cours : l'avancement le dit
         try:
-            runner(['docker', 'exec', container, 'rpg-gm-agents', 'prepare', '--limit', '50'])
+            runner(['docker', 'exec', container, 'rpg-gm-agents', 'prepare', '--limit', '50',
+                    *[arg for owner in owners for arg in ('--scene', owner)]])
         except RuntimeError:
             pass
     network = os.environ.get('RPG_AGENT_PROXY_NETWORK') or 'proxy-rpg-preprod'
