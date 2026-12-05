@@ -84,3 +84,22 @@ def test_provider_master_key_folders_are_copied_out_of_the_preprod():
     for key, sub in (('HUB_PROVIDER_KEY_DIRECTORY', 'hub'), ('MEDIA_PROVIDER_KEY_DIRECTORY', 'media'),
                      ('GM_AGENTS_PROVIDER_KEY_DIRECTORY', 'gm-agents')):
         assert f"'{key}': f'{{binds}}/provider-key/{sub}'" in TEXT
+
+
+def test_postgres_init_is_refreshed_in_place_for_a_running_postgres(tmp_path):
+    """Un Postgres démarré garde le montage du dossier d'origine : le dossier doit survivre à la réinstallation (YVE-279)."""
+    block = TEXT.split('# début postgres-init\n', 1)[1].split('# fin postgres-init', 1)[0]
+    block = block.replace('-o root -g root ', '').replace('chown -R root:root "$BINDS/postgres-init.new"; ', '')
+    lib, binds = tmp_path / 'lib', tmp_path / 'binds'
+    (lib / 'deploy/postgres/init').mkdir(parents=True)
+    (lib / 'deploy/postgres/init/10-roles.sh').write_text('nouveau\n')
+    (binds / 'postgres-init').mkdir(parents=True)
+    (binds / 'postgres-init/10-roles.sh').write_text('ancien\n')
+    (binds / 'postgres-init/retire.sh').write_text('x\n')
+    before = (binds / 'postgres-init').stat().st_ino
+    script = 'set -euo pipefail\ndie() { echo "erreur : $*" >&2; exit 1; }\n' + block
+    subprocess.run(['bash', '-c', script], check=True, env={'LIB': str(lib), 'BINDS': str(binds), 'PATH': '/usr/bin:/bin'})
+    assert (binds / 'postgres-init').stat().st_ino == before
+    assert sorted(p.name for p in (binds / 'postgres-init').iterdir()) == ['10-roles.sh']
+    assert (binds / 'postgres-init/10-roles.sh').read_text() == 'nouveau\n'
+    assert not (binds / 'postgres-init.new').exists()
