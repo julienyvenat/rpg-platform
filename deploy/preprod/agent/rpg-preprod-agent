@@ -69,7 +69,8 @@ MASKS = [
     (re.compile(r'(?i)(://[^/\s:@]+:)[^@\s/]+@'), r'\1«masqué»@'),                              # URL avec mot de passe
     (re.compile(r'(?i)(/invitations?/)[\w.~-]{8,}'), r'\1«masqué»'),                            # jeton d'invitation
 ]
-RANDOM = re.compile(r'[A-Za-z0-9_+/=-]{24,}')  # chaîne longue d'aspect aléatoire : masquée si elle mêle maj., min. et chiffres
+RANDOM = re.compile(r'[A-Za-z0-9_+=-]{24,}')  # segment long d'aspect aléatoire (un chemin est découpé sur « / »)
+HEX = re.compile(r'\b[0-9a-fA-F]{32,}\b')  # suite hexadécimale longue (jeton token_hex, clé) : masquée
 CONTROL = re.compile(r'\x1b\[[0-9;?]*[ -/]*[@-~]|[\x00-\x08\x0b-\x1f\x7f]')
 FENCE = '`' * 3
 SECRET_FILES = ('.local/hub-identity', '.local/provider-key', '.local/preprod-comptes.json')  # sous $PREPROD
@@ -352,8 +353,12 @@ def _file_secrets(path, found, depth=0):
         for name in names:
             _file_secrets(os.path.join(path, name), found, depth + 1)
     elif stat.S_ISREG(st.st_mode) and st.st_size <= 65536:
-        try:
-            text = Path(path).read_text(errors='replace')
+        try:  # jamais de lien suivi, même remplacé entre lstat et l'ouverture
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, 'rb') as handle:
+                if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                    return
+                text = handle.read(65536).decode(errors='replace')
         except OSError:
             return
         try:
@@ -394,8 +399,6 @@ def secret_values(root, binds_root=None):
 
 def _random_like(match):
     s = match.group(0)
-    if s.startswith('/'):  # chemin de fichier ou d'URL
-        return s
     return '«masqué»' if re.search(r'[A-Z]', s) and re.search(r'[a-z]', s) and re.search(r'\d', s) else s
 
 
@@ -406,7 +409,7 @@ def mask(line, secrets):
         line = line.replace(value, '«masqué»')
     for pattern, replacement in MASKS:
         line = pattern.sub(replacement, line)
-    return RANDOM.sub(_random_like, line)
+    return HEX.sub('«masqué»', RANDOM.sub(_random_like, line))
 
 
 def stream_command(argv, env, timeout=60):
@@ -414,11 +417,12 @@ def stream_command(argv, env, timeout=60):
     `timeout` secondes."""
     import threading
     proc = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            text=True, errors='replace')
+                            )  # binaire : seul « \n » coupe une ligne (un \r ne fabrique pas de fausse ligne)
     timer = threading.Timer(timeout, proc.kill)
     timer.start()
     try:
-        yield from proc.stdout
+        for raw in proc.stdout:
+            yield raw.decode('utf-8', errors='replace')
     finally:
         timer.cancel()
         proc.stdout.close()
@@ -450,7 +454,7 @@ def service_logs(root, args, env, run, out, stream=stream_command, binds_root=No
                 kept.append(mask(line.rstrip('\n'), secrets)[:LOG_WIDTH])
         print(f'\n== {service} ({mask(status, secrets)}) : {total} lignes, {count} retenues', file=out)
         for line in kept:
-            print(line, file=out)
+            print('| ' + line, file=out)  # chaque ligne de journal préfixée : elle ne peut pas imiter le cadre
         if count > LOG_LINES:
             print(f'… {count - LOG_LINES} lignes plus anciennes omises', file=out)
     print('----- fin des journaux -----', file=out)
