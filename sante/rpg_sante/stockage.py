@@ -13,7 +13,7 @@ TYPES_MEDIA = ('image', 'speech', 'sound')
 CHAMPS_IA = ('provider', 'kind', 'session_id', 'calls', 'errors', 'slow', 'relays', 'last_error_at')
 CHAMPS_SESSION = ('session_id', 'connections', 'latency_ms_p50')
 TEXTE_SUR = re.compile(r'^[A-Za-z0-9_.:/+@-]{1,100}$')
-CLE_SENSIBLE = re.compile(r'(api_?key|secret|password|passwd|authorization|cookie|cost|eur|usd|amount|price|montant)',
+CLE_SENSIBLE = re.compile(r'(api_?key|secret|password|passwd|authorization|cookie|cost|eur|usd|amount|price|montant|spent|limit|budget)',
                           re.I)
 MAX_LIGNES_IA = 200
 GRAVITES = {'DEBUG': 10, 'INFO': 20, 'WARNING': 30, 'WARN': 30, 'ERROR': 40, 'CRITICAL': 50}

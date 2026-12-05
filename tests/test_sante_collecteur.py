@@ -17,7 +17,7 @@ from rpg_sante import __main__ as cli  # noqa: E402
 from rpg_sante import etat  # noqa: E402
 from rpg_sante.api import creer_serveur  # noqa: E402
 from rpg_sante.collecte import Cible, Collecteur, lire_cibles  # noqa: E402
-from rpg_sante.stockage import Stockage  # noqa: E402
+from rpg_sante.stockage import Stockage, nettoyer_ligne  # noqa: E402
 
 JETON = 'jeton-sonde-test'
 T0 = datetime(2026, 12, 5, 21, 0, tzinfo=timezone.utc)
@@ -219,6 +219,14 @@ def test_aucune_cle_ni_montant_dans_les_mesures(stockage):
     assert mesure['metrics']['ai_providers'][0]['provider'] is None
     assert mesure['metrics']['ai_providers'][0]['calls'] == 3
 
+
+def test_aucun_montant_dans_les_journaux_releves():
+    """Filet du collecteur : les lignes de budget de rpg-gm-agents (`spent`, `limit`) perdent leurs montants."""
+    alerte = {'event': 'llm.budget.alert', 'level': 'warning', 'scope': 'month', 'unit': 'eur', 'spent': 40.12,
+              'limit': 50.0, 'cost_eur': 0.3, 'error_type': 'ConnectError'}
+    assert nettoyer_ligne(alerte) == {'event': 'llm.budget.alert', 'level': 'warning', 'scope': 'month',
+                                      'unit': 'eur', 'error_type': 'ConnectError'}
+    assert nettoyer_ligne({'event': 'budget.exceeded', 'budget_eur': 5, 'spent': 7.5}) == {'event': 'budget.exceeded'}
 
 def test_journaux_releves_filtrables_et_reprise_apres_redemarrage(stockage):
     lignes = [
