@@ -2,6 +2,7 @@
 
 Les services ne poussent rien : si le collecteur s'arrête, ils continuent sans rien attendre (CDC, robustesse).
 """
+import http.client
 import json
 import threading
 import time
@@ -79,7 +80,7 @@ class Collecteur:
             statut, corps = self.ouvrir(cible.url + '/healthz', self._entetes(cible), self.delai)
             mesure['latency_ms'] = round((time.monotonic() - debut) * 1000)
             corps = json.loads(corps) if statut == 200 else None
-        except (OSError, ValueError):
+        except (OSError, ValueError, http.client.HTTPException):
             return mesure
         if isinstance(corps, dict) and corps.get('status') in ('ok', 'degraded'):
             mesure.update(ok=True, status=corps['status'], version=corps.get('version'),
@@ -104,7 +105,7 @@ class Collecteur:
             try:
                 statut, corps = self.ouvrir(url, self._entetes(cible), self.delai)
                 corps = json.loads(corps) if statut == 200 else None
-            except (OSError, ValueError):
+            except (OSError, ValueError, http.client.HTTPException):
                 return 0
             if not isinstance(corps, dict) or not isinstance(corps.get('lines'), list):
                 return 0

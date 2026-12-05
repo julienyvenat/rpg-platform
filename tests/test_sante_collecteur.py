@@ -306,3 +306,19 @@ def test_sauvegarde_enregistree_par_la_commande(tmp_path, monkeypatch, api):
     assert derniere['ok'] is True and derniere['size_bytes'] == 123456 and derniere['at'].endswith('Z')
     with pytest.raises(SystemExit):
         cli.main(['backup', 'peut-etre'])
+
+
+def test_une_reponse_http_invalide_ne_bloque_pas_la_passe(stockage):
+    """Un service qui répond n'importe quoi est compté en échec ; les autres sont mesurés et la passe est notée."""
+    import http.client
+
+    def ouvrir(url, entetes, delai):
+        if url.startswith('http://rpg-table'):
+            raise http.client.BadStatusLine('n importe quoi')
+        return 200, json.dumps(corps_sante('rpg-hub')).encode()
+
+    c = collecteur(stockage, ouvrir, Horloge(), cibles=('rpg-hub', 'rpg-table'))
+    c.mesurer()
+    assert c.derniere_passe is not None
+    assert stockage.mesures('rpg-hub')[0]['ok'] and not stockage.mesures('rpg-table')[0]['ok']
+    assert c.relever_tout() == 0

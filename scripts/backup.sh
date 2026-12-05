@@ -56,7 +56,7 @@ mkdir -p "$DEST/db" "$DEST/volumes"; chmod 700 "$DEST"
 # Ne change jamais le résultat de la sauvegarde.
 note_sante() {
   local c
-  c="$(docker ps -q --filter "label=com.docker.compose.project=$PROJECT" --filter "label=com.docker.compose.service=rpg-sante" --filter status=running | head -1)"
+  c="$(docker ps -q --filter "label=com.docker.compose.project=$PROJECT" --filter "label=com.docker.compose.service=rpg-sante" --filter status=running 2>/dev/null | head -1 || true)"
   [ -n "$c" ] && docker exec "$c" python -m rpg_sante backup "$@" >/dev/null 2>&1 || true
 }
 trap 'rc=$?; [ $rc -eq 0 ] || { echo "échec : sauvegarde partielle supprimée ($DEST)" >&2; rm -rf "$DEST"; note_sante failed; }' EXIT
