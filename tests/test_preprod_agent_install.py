@@ -78,6 +78,14 @@ def test_reinstall_keeps_the_public_keys_once_the_private_ones_are_shredded():
     assert '[ -f "$KEYS/$role" ] || ssh-keygen' not in TEXT
 
 
+def test_provider_master_key_folders_are_copied_out_of_the_preprod():
+    """Clé maître des fournisseurs d'IA (lot 6) : montée depuis binds, jamais depuis $PREPROD (liste d'autorisations)."""
+    assert 'for svc in hub media gm-agents' in TEXT and '$PREPROD/.local/provider-key/$svc' in TEXT
+    for key, sub in (('HUB_PROVIDER_KEY_DIRECTORY', 'hub'), ('MEDIA_PROVIDER_KEY_DIRECTORY', 'media'),
+                     ('GM_AGENTS_PROVIDER_KEY_DIRECTORY', 'gm-agents')):
+        assert f"'{key}': f'{{binds}}/provider-key/{sub}'" in TEXT
+
+
 def test_postgres_init_is_refreshed_in_place_for_a_running_postgres(tmp_path):
     """Un Postgres démarré garde le montage du dossier d'origine : le dossier doit survivre à la réinstallation (YVE-279)."""
     block = TEXT.split('# début postgres-init\n', 1)[1].split('# fin postgres-init', 1)[0]

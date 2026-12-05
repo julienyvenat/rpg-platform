@@ -161,13 +161,14 @@ for svc in media table codex characters; do
     else install -d -m 700 "$BINDS/hub-identity/$svc"; fi
   fi
 done
-# Clé maître des fournisseurs d'IA (hub, media) : master.key placée par Julien ; absente = fonction désactivée en préprod.
-for svc in hub media; do
+# Clé maître des fournisseurs d'IA (hub, media, gm-agents) : master.key placée par Julien ; absente = fonction désactivée en préprod.
+for svc in hub media gm-agents; do
   if [ ! -d "$BINDS/provider-key/$svc" ]; then
     src="$PREPROD/.local/provider-key/$svc"
-    if [ -d "$src" ] && [ ! -L "$src" ]; then cp -a "$src" "$BINDS/provider-key/$svc"
+    if [ -d "$src" ] && [ ! -L "$src" ] && [ ! -L "$PREPROD/.local" ] && [ ! -L "$PREPROD/.local/provider-key" ]; then
+      cp -a "$src" "$BINDS/provider-key/$svc"
     else
-      prefix="$(echo "$svc" | tr a-z A-Z)"
+      prefix="$(echo "$svc" | tr a-z- A-Z_)"
       uid="$(sed -n "s/^${prefix}_UID=\([0-9][0-9]*\)$/\1/p" "$PREPROD/.env" | tail -1)"
       install -d -o "${uid:-10001}" -m 700 "$BINDS/provider-key/$svc"
     fi
@@ -180,6 +181,7 @@ want = {'POSTGRES_INIT_DIRECTORY': f'{binds}/postgres-init', 'MEDIA_HUB_TOKEN_DI
         'TABLE_HUB_SECRET_DIRECTORY': f'{binds}/hub-identity/table', 'CODEX_HUB_SECRET_DIRECTORY': f'{binds}/hub-identity/codex',
         'CHARACTERS_HUB_SECRET_DIRECTORY': f'{binds}/hub-identity/characters',
         'HUB_PROVIDER_KEY_DIRECTORY': f'{binds}/provider-key/hub', 'MEDIA_PROVIDER_KEY_DIRECTORY': f'{binds}/provider-key/media',
+        'GM_AGENTS_PROVIDER_KEY_DIRECTORY': f'{binds}/provider-key/gm-agents',
         'TRAEFIK_NETWORK': sys.argv[3], 'HUB_TRUSTED_PROXIES': sys.argv[4]}
 text = env.read_text()
 for key, value in want.items():
@@ -189,7 +191,7 @@ for key, value in want.items():
         text = text.rstrip('\n') + '\n' + line + '\n'
 env.write_text(text)
 PY
-echo "$BINDS : postgres-init (copie de $LIB), hub-identity/{media,table,codex,characters}, provider-key/{hub,media}"
+echo "$BINDS : postgres-init (copie de $LIB), hub-identity/{media,table,codex,characters}, provider-key/{hub,media,gm-agents}"
 echo ".env de la préprod : montages ci-dessus, TRAEFIK_NETWORK=$PROXY_NETWORK, HUB_TRUSTED_PROXIES=$SUBNET"
 
 NEW_KEYS=0  # 1 : première installation (ou clés effacées) : la liste des actions de Julien s'affiche à la fin

@@ -106,8 +106,8 @@ Réglages : [`rpg-gm-agents/docs/claude-api.md`](https://github.com/julienyvenat
 
 En production, la plateforme ne fournit aucune IA : chaque membre enregistre ses clés Claude API ou OpenRouter dans
 « Mes fournisseurs d'IA » du hub ([`rpg-hub/docs/ai-providers.md`](https://github.com/julienyvenat/rpg-hub/blob/main/docs/ai-providers.md)).
-Le hub les chiffre avec une **clé maître Fernet** hors base ; media (et plus tard gm-agents) reçoit le texte chiffré et le
-déchiffre au moment de l'appel avec **la même clé maître**. Aucune route ne renvoie une clé en clair.
+Le hub les chiffre avec une **clé maître Fernet** hors base ; media et gm-agents reçoivent le texte chiffré et le
+déchiffrent au moment de l'appel avec **la même clé maître**. Aucune route ne renvoie une clé en clair.
 
 | Secret | Emplacement | Fournisseur |
 |---|---|---|
@@ -115,23 +115,77 @@ déchiffre au moment de l'appel avec **la même clé maître**. Aucune route ne 
 | `HUB_PROVIDER_KEY_DIRECTORY` | `.env` (chemin du dossier, pas de valeur secrète) | — |
 | `MEDIA_CREDENTIAL_KEY_FILE` | `/run/provider-key/master.key` ← `MEDIA_PROVIDER_KEY_DIRECTORY` (défaut `./.local/provider-key/media`), même contenu que celui du hub, propriétaire `MEDIA_UID` | copie de la clé maître du hub |
 | `MEDIA_PROVIDER_KEY_DIRECTORY` | `.env` (chemin) | — |
+| `GM_AGENTS_PROVIDER_KEY_FILE` | `/run/provider-key/master.key` ← `GM_AGENTS_PROVIDER_KEY_DIRECTORY` (défaut `./.local/provider-key/gm-agents`), même contenu que celui du hub, propriétaire `GM_AGENTS_UID` | copie de la clé maître du hub |
+| `GM_AGENTS_PROVIDER_KEY_DIRECTORY` | `.env` (chemin) | — |
 
-Création (une fois, dans le dossier de l'environnement ; `scripts/platform.sh prepare` crée les deux dossiers vides en 700) :
+Création (une fois, dans le dossier de l'environnement ; `scripts/platform.sh prepare` crée les trois dossiers vides en 700) :
 
 ```
 python3 -c 'from cryptography.fernet import Fernet; import os, sys; os.umask(0o077); open(sys.argv[1], "xb").write(Fernet.generate_key())' .local/provider-key/hub/master.key
 cp --preserve=mode .local/provider-key/hub/master.key .local/provider-key/media/master.key
+cp --preserve=mode .local/provider-key/hub/master.key .local/provider-key/gm-agents/master.key
 sudo chown -R <HUB_UID>:<HUB_GID> .local/provider-key/hub
 sudo chown -R <MEDIA_UID>:<MEDIA_GID> .local/provider-key/media
+sudo chown -R <GM_AGENTS_UID>:<GM_AGENTS_GID> .local/provider-key/gm-agents
 ```
 
-La valeur n'est jamais affichée ni copiée ailleurs que dans ces deux fichiers et la sauvegarde hors site de Julien (comme
+Un environnement déjà en place (hub et media déjà dotés) n'ajoute que la copie de gm-agents (`prepare`, puis les lignes
+`cp` et `chown` de gm-agents) avant de recréer gm-agents.
+
+La valeur n'est jamais affichée ni copiée ailleurs que dans ces trois fichiers et la sauvegarde hors site de Julien (comme
 l'identité age) : **sans elle, les clés enregistrées sont perdues** (les membres les ressaisissent). Clé maître absente :
-le hub démarre, la page s'affiche mais refuse d'enregistrer une clé ; media refuse les modèles personnels. Une clé maître
+le hub démarre, la page s'affiche mais refuse d'enregistrer une clé ; media refuse les modèles personnels ; gm-agents
+refuse les appels des parties dont l'hôte a choisi la clé d'un membre (`provider_keys_disabled`). Fichier présent mais
+illisible ou mal formé : gm-agents refuse de démarrer (`provider_key_file`). Une clé maître
 différente par environnement (local, préprod, production). Rotation : non prévue en v1 (changer la clé maître oblige les
 membres à ressaisir leurs clés).
 
 Migration de la clé OpenRouter déjà enregistrée dans media : [7. Mise en production](07-migration-production.md#clés-openrouter-de-media-vers-le-hub).
+
+La clé maître est un **secret de production** au même titre que l'identité age : elle n'est ni dans une base, ni dans
+un `.env`, ni dans une sauvegarde de `scripts/platform.sh backup` (qui ne copie que les volumes). Emplacement par
+environnement : tableau [Où sont les secrets](#où-sont-les-secrets-selon-lenvironnement). En préprod, une fois les accès
+des agents installés, les trois dossiers sont copiés par root sous `/var/lib/rpg-preprod/binds/provider-key/` et le
+`.env` pointe vers eux (`HUB_PROVIDER_KEY_DIRECTORY`, `MEDIA_PROVIDER_KEY_DIRECTORY`, `GM_AGENTS_PROVIDER_KEY_DIRECTORY`,
+[5. Mise en préprod](05-mise-en-preprod.md)).
+
+### MJ IA avec la clé d'un membre (lots 2 et 3)
+
+Quand l'hôte choisit au hub la clé Claude API ou OpenRouter d'un membre, gm-agents demande au hub, **avant chaque appel**,
+le texte chiffré de cette clé avec une réservation de l'estimation de l'appel sous les plafonds du membre (5 $ par séance
+et 20 $ par mois par défaut), puis lui renvoie le coût réel ; aucune nouvelle variable secrète : jeton machine de
+gm-agents (`hub:membership`, déjà enregistré) et clé maître ci-dessus. Tables du hub `providerlimit`, `provideruse`,
+`provideralert` (migration Alembic `0011`, appliquée au démarrage du hub). Détail :
+[`rpg-gm-agents/docs/member-providers.md`](https://github.com/julienyvenat/rpg-gm-agents/blob/main/docs/member-providers.md).
+
+Production (FIP-3, aucun fournisseur de la plateforme) : `.env` avec **`LLM_PROVIDER=none`** (gm-agents démarre sans
+aucune clé du serveur) et **`GM_AGENTS_FREE_ONLY=false`** (le mode gratuit exige OpenRouter et refuserait `none`) :
+sans elles, `scripts/platform.sh up`, `run` et `deploy` refusent de démarrer (code 2), et gm-agents refuse lui-même tout
+fournisseur du serveur en production hors préprod (`server_provider_in_production`). La pile locale (`--local`) tourne aussi en
+mode production : `env-init --local` y écrit `LLM_PROVIDER=none` ; un `.env` local plus ancien (`LLM_PROVIDER=openrouter`
+avec une clé factice) doit passer à `LLM_PROVIDER=none` avant le prochain redémarrage de gm-agents. Une
+partie sans fournisseur choisi et accepté n'appelle alors aucun modèle. En préprod, une partie sans choix de l'hôte garde
+le fournisseur du serveur (crédit de test), une partie avec un choix n'utilise que la clé du membre.
+`scripts/check-deploiement-doc.py` refuse toute valeur au format d'une clé Fernet dans `docs/`.
+
+### Contrôles au démarrage de la production
+
+En production, la plateforme ne fournit aucun fournisseur d'IA (CDC Fournisseurs d'IA, FIP-3). `scripts/platform.sh up`,
+`run` et `deploy` hors projet `rpgplat-preprod*` et sans `--local` refusent de démarrer (code 2, rien n'est lancé ni
+sauvegardé, valeur jamais affichée ; `rollback` repasse par `up`) si le shell ou le fichier d'environnement (`.env`, ou `COMPOSE_ENV_FILES=.env.production`) contient :
+
+| Variable | Refusée quand | Pourquoi |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | non vide | clé Claude API de test, réservée à la préprod ([ci-dessus](#gm-agents-mj-ia), CA-16) |
+| `LLM_PROVIDER` | `fake` (toute casse) | faux fournisseur réactif de gm-agents : il répondrait à la place du MJ IA, réservé aux tests |
+| `GM_AGENTS_ENV` | non vide et autre que `production` | `GM_AGENTS_ENV=dev` lèverait le refus du faux fournisseur par gm-agents (`fake_in_production`) |
+| `LLM_PROVIDER` | autre que `none` (vide compris : `openrouter` par défaut) | aucun fournisseur payé par la plateforme : seules les clés des membres servent (lots 2 et 3) |
+| `GM_AGENTS_FREE_ONLY` | autre que `false` (vide compris : `true` par défaut) | le mode gratuit exige OpenRouter : gm-agents refuserait `LLM_PROVIDER=none` |
+
+gm-agents garde ses propres refus (`claude_test_key_in_production` ; `fake_in_production` pour `LLM_PROVIDER=fake` avec
+`GM_AGENTS_ENV=production` ; code 2), mais seul le contrôle de `platform.sh` voit `GM_AGENTS_ENV=dev` : ne jamais poser
+ces variables par `run -e` ni dans `compose.override.yaml`. Vérifier sans toucher à la production :
+`python3 -m pytest -q tests/test_preprod.py -k "claude or fake"` dans rpg-platform.
 
 ## codex
 
@@ -151,6 +205,7 @@ Clés de fournisseurs d'images et de voix : `OPENROUTER_API_KEY`, `OPENAI_API_KE
 | Mots de passe Postgres | `.env` généré, jetable | `.env` de la préprod, générés, distincts de la production | `.env.production` |
 | Secrets de clients machine | `.local/hub-identity/` du dossier de test | `.local/hub-identity/` du dossier de préprod (clients créés dans le hub de préprod) | `.local/hub-identity/` et `secrets-prod/` |
 | Clés d'IA | valeurs factices (`env-init --local`) | clés de test, plafonds bas ; clé Claude API de test **hors** `.env`, fournie à chaque recette par l'agent de recette ([agents](agents/acces.md#clé-claude-api)) | clés de production |
+| Clé maître des fournisseurs d'IA (`master.key`) | `.local/provider-key/{hub,media}/` du dossier de test, jetable | `/var/lib/rpg-preprod/binds/provider-key/{hub,media}/` (copie de root), propre à la préprod | `.local/provider-key/{hub,media}/` du dossier de production, plus la copie hors site de Julien |
 | Identité age privée | jetable | poste de Julien, plus la paire propre à la préprod, lisible par `root` seulement ([agents](agents/acces.md#compte-de-préprod-sur-le-nas)) | poste de Julien |
 
 ## Rotation

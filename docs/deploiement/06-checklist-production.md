@@ -65,7 +65,22 @@ démo de recette jouée par l'agent de recette.
    jouent « Le Phare des Brumes » au faux fournisseur (aucune clé, coût nul) et cochent chaque étape de la liste de
    contrôle ; code 1 : au moins une étape échouée, recopiée **en tête du rapport** avec ce qui a été constaté et sa
    capture (`recette-demo-capture <exécution> <étape>`).
-9. **Rapport** : remplir [le modèle](modele-rapport-production.md) et le remettre à Julien (document de la tâche
-   Paperclip). Aucun mot de passe, clé, jeton ni lien d'invitation dans le rapport : seulement des noms et des résultats.
+9. **Fournisseurs d'IA en production** (CDC Fournisseurs d'IA, lot 6), par Julien dans le dossier de production, sans
+   rien démarrer ni afficher de valeur :
+   ```bash
+   ( export COMPOSE_ENV_FILES=.env.production; v() { python3 scripts/env-value.py "$1"; }
+     for p in HUB MEDIA GM_AGENTS; do d="$(v ${p}_PROVIDER_KEY_DIRECTORY)"; s="${p,,}"; sudo stat -c '%u %a %n' "${d:-.local/provider-key/${s//_/-}}/master.key"; done
+     [ -z "$(v ANTHROPIC_API_KEY)" ] && echo "ANTHROPIC_API_KEY absente"
+     echo "LLM_PROVIDER=$(v LLM_PROVIDER) GM_AGENTS_ENV=$(v GM_AGENTS_ENV) GM_AGENTS_FREE_ONLY=$(v GM_AGENTS_FREE_ONLY)" )
+   ```
+   Attendu : trois lignes `<HUB_UID> 600 …/hub/master.key`, `<MEDIA_UID> 600 …/media/master.key` et
+   `<GM_AGENTS_UID> 600 …/gm-agents/master.key` (même contenu, **différent de la clé de la préprod**), avec une copie hors site ([4. Secrets](04-secrets.md#fournisseurs-dia-des-membres-clé-maître)) ;
+   puis `ANTHROPIC_API_KEY absente` et la ligne `LLM_PROVIDER=none` (aucun fournisseur de la plateforme : seules les clés
+   des membres servent, lots 2 et 3) avec `GM_AGENTS_ENV` vide ou `production` et `GM_AGENTS_FREE_ONLY=false`. Sinon `scripts/platform.sh deploy` (et `up`)
+   refusera de démarrer (code 2, [contrôles au démarrage](04-secrets.md#contrôles-au-démarrage-de-la-production)) :
+   retirer `ANTHROPIC_API_KEY`, `LLM_PROVIDER=fake` ou `GM_AGENTS_ENV=dev`, et poser `LLM_PROVIDER=none` et
+   `GM_AGENTS_FREE_ONLY=false`, avant la mise en production.
+10. **Rapport** : remplir [le modèle](modele-rapport-production.md) et le remettre à Julien (document de la tâche
+    Paperclip). Aucun mot de passe, clé, jeton ni lien d'invitation dans le rapport : seulement des noms et des résultats.
 
 Julien lit le rapport, puis déclenche lui-même la [migration en production](07-migration-production.md).

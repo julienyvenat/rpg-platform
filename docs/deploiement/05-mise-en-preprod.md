@@ -123,11 +123,23 @@ s'arrêter et le signaler, ne pas contourner.
    Attendu : `10001 700` pour les dossiers table, codex et characters et `10001 600` pour leur `hub.secret` (les services
    vérifient propriétaire et mode du dossier monté et du fichier) ; votre UID avec `700` pour le dossier media et `600`
    pour son `hub.secret` (`MEDIA_UID`) et pour `.env`.
+   **Clé maître des fournisseurs d'IA** de la préprod, distincte de celle de la production
+   ([4. Secrets](04-secrets.md#fournisseurs-dia-des-membres-clé-maître)) : la placer dans les dossiers **montés**, ceux de
+   `HUB_PROVIDER_KEY_DIRECTORY` et `MEDIA_PROVIDER_KEY_DIRECTORY` du `.env` (défaut `.local/provider-key/hub` et `media`,
+   créés vides par `prepare` ; accès des agents installés : `/var/lib/rpg-preprod/binds/provider-key/`, avec `sudo`,
+   car l'installation ne recopie plus `.local` ensuite). Les quatre commandes de « Création » de la page des secrets,
+   avec ces dossiers, `HUB_UID` et `MEDIA_UID` du `.env`, sans jamais afficher la clé ; puis :
+   ```bash
+   for v in HUB MEDIA; do d="$(python3 scripts/env-value.py ${v}_PROVIDER_KEY_DIRECTORY)"; d="${d:-.local/provider-key/${v,,}}"
+     sudo stat -c '%u %a %n' "$d" "$d/master.key"; done
+   ```
+   Attendu : `HUB_UID` (dossier hub) et `MEDIA_UID` (dossier media), `700` pour les dossiers et `600` pour les deux
+   `master.key`. Sans elle, la préprod démarre mais « Mes fournisseurs d'IA » refuse d'enregistrer une clé.
 10. **Recréer les services** qui lisent ces secrets :
     ```bash
-    scripts/platform.sh -p rpgplat-preprod up --no-deps rpg-media rpg-characters rpg-codex rpg-table rpg-gm-agents
+    scripts/platform.sh -p rpgplat-preprod up --no-deps rpg-hub rpg-media rpg-characters rpg-codex rpg-table rpg-gm-agents
     ```
-    Attendu : les cinq conteneurs `Healthy`, code 0.
+    Attendu : les six conteneurs `Healthy`, code 0.
 11. **Santé** : `scripts/platform.sh -p rpgplat-preprod smoke`. Attendu : que des `PASS`, code 0.
 12. **Données et comptes de test** (DOC-15, DOC-16) :
     ```bash

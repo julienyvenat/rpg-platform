@@ -520,6 +520,16 @@ def test_env_init_of_a_preprod_sets_its_image_tag_and_domain(tmp_path):
     assert not docker_called
 
 
+def test_env_init_of_a_local_stack_has_no_server_provider(tmp_path):
+    """Lots 2 et 3 (FIP-3) : la pile locale tourne en mode production ; gm-agents y refuse tout fournisseur du serveur."""
+    root = copy_platform(tmp_path, None)
+    result, _ = run_platform(root, '--local', '-p', 'rpgplat-test', 'env-init')
+    assert result.returncode == 0, result.stderr
+    env = (root / '.env').read_text().splitlines()
+    assert 'LLM_PROVIDER=none' in env and 'GM_AGENTS_FREE_ONLY=false' in env and 'GM_AGENTS_ENV=production' in env
+    assert not any(line.startswith('OPENROUTER_API_KEY=') and line != 'OPENROUTER_API_KEY=' for line in env)
+
+
 def test_env_init_of_a_preprod_refuses_the_production_domain(tmp_path):
     root = copy_platform(tmp_path, None)
     result, _ = run_platform(root, '-p', 'rpgplat-preprod', 'env-init')
@@ -578,7 +588,8 @@ def test_report_template_has_every_part_required_by_doc19():
 
 # ------------------------------------------------------------------------- clé Claude API de test (CDC Claude API, lot 4)
 CLE_TEST = 'sk-ant-SENTINELLE-NE-PAS-AFFICHER'
-PROD_ENV = 'PLATFORM_DOMAIN=jdr.yvenat.eu\nRPG_IMAGE_TAG=latest\n'
+# Production : aucun fournisseur de la plateforme (FIP-3, lots 2 et 3), seules les clés des membres servent.
+PROD_ENV = 'PLATFORM_DOMAIN=jdr.yvenat.eu\nRPG_IMAGE_TAG=latest\nLLM_PROVIDER=none\nGM_AGENTS_FREE_ONLY=false\n'
 PREPROD_ENV = 'PLATFORM_DOMAIN=preprod.jdr.yvenat.eu\nRPG_IMAGE_TAG=preprod\n'
 
 
@@ -616,6 +627,67 @@ def test_preprod_may_hold_the_claude_test_key(tmp_path):
                                          extra_env={'ANTHROPIC_API_KEY': CLE_TEST})
     assert result.returncode == 0, result.stderr
     assert docker_called
+
+
+# ------------------------------------------------------------------------- faux fournisseur (CDC Fournisseurs d'IA, lot 6)
+# En production, aucun fournisseur d'IA n'est fourni par la plateforme (FIP-3) : le faux fournisseur réactif répondrait à la
+# place du MJ IA sans que personne ne le voie. gm-agents le refuse avec GM_AGENTS_ENV=production, qu'un .env peut changer.
+@pytest.mark.parametrize('variable, value', [('LLM_PROVIDER', 'fake'), ('LLM_PROVIDER', 'FAKE'), ('GM_AGENTS_ENV', 'dev')])
+@pytest.mark.parametrize('dans_env', [True, False])
+def test_production_refuses_to_start_with_the_fake_provider(tmp_path, variable, value, dans_env):
+    root = copy_platform(tmp_path, PROD_ENV + (f'{variable}={value}\n' if dans_env else ''))
+    shell = {} if dans_env else {variable: value}
+    for command in (['up', '-d'], ['run', '--rm', '--no-deps', 'rpg-gm-agents']):
+        result, docker_called = run_platform(root, *command, extra_env=shell)
+        assert result.returncode == 2, (command, result.stderr)
+        assert variable in result.stderr and 'faux fournisseur' in result.stderr and 'production' in result.stderr
+        assert not docker_called
+
+
+@pytest.mark.parametrize('line', ['LLM_PROVIDER=fake\n', 'GM_AGENTS_ENV=dev\n', f'ANTHROPIC_API_KEY={CLE_TEST}\n'])
+def test_production_deploy_refuses_to_start_with_the_fake_provider_or_the_claude_test_key(tmp_path, line):
+    """`deploy` (mise en production) démarre les services sans passer par `up` : il est contrôlé avant toute sauvegarde."""
+    root = copy_platform(tmp_path, PROD_ENV + line)
+    result, docker_called = run_platform(root, 'deploy', '--yes', 'rpg-hub=0123456')
+    assert result.returncode == 2, result.stderr
+    assert line.split('=')[0] in result.stderr and 'production' in result.stderr
+    assert CLE_TEST not in result.stdout + result.stderr
+    assert not docker_called
+
+
+def test_fake_provider_check_reads_the_production_env_file(tmp_path):
+    root = copy_platform(tmp_path, PROD_ENV)
+    (root / '.env.production').write_text(PROD_ENV + 'LLM_PROVIDER=fake\n')
+    result, docker_called = run_platform(root, 'up', '-d', extra_env={'COMPOSE_ENV_FILES': '.env.production'})
+    assert result.returncode == 2 and 'LLM_PROVIDER' in result.stderr and not docker_called
+
+
+@pytest.mark.parametrize('env', [PROD_ENV + 'GM_AGENTS_ENV=production\n', PROD_ENV + 'GM_AGENTS_ENV=\n'])
+def test_production_with_members_keys_only_reaches_docker(tmp_path, env):
+    root = copy_platform(tmp_path, env)
+    result, docker_called = run_platform(root, 'run', '--rm', '--no-deps', 'rpg-hub-init')
+    assert result.returncode == 0, result.stderr
+    assert docker_called
+
+
+@pytest.mark.parametrize('line, variable', [('LLM_PROVIDER=openrouter\n', 'LLM_PROVIDER'), ('LLM_PROVIDER=\n', 'LLM_PROVIDER'),
+                                            ('GM_AGENTS_FREE_ONLY=true\n', 'GM_AGENTS_FREE_ONLY'),
+                                            ('GM_AGENTS_FREE_ONLY=\n', 'GM_AGENTS_FREE_ONLY')])
+def test_production_refuses_a_platform_provider(tmp_path, line, variable):
+    """Lots 2 et 3 (FIP-3) : en production, ni fournisseur du serveur (défaut du compose : openrouter) ni mode gratuit."""
+    root = copy_platform(tmp_path, ''.join(kept for kept in PROD_ENV.splitlines(keepends=True)
+                                           if not kept.startswith(variable + '=')) + line)
+    for command in (['up', '-d'], ['deploy', '--yes', 'rpg-hub=0123456']):
+        result, docker_called = run_platform(root, *command)
+        assert result.returncode == 2 and variable in result.stderr and 'production' in result.stderr, result.stderr
+        assert not docker_called
+
+
+def test_compose_keeps_gm_agents_in_production_with_a_real_provider_by_default():
+    compose = (ROOT / 'compose.yaml').read_text()
+    service = compose.split('\n  rpg-gm-agents:\n', 1)[1].split('\n  # ---', 1)[0]
+    assert 'GM_AGENTS_ENV: ${GM_AGENTS_ENV:-production}' in service
+    assert 'LLM_PROVIDER: ${LLM_PROVIDER:-openrouter}' in service
 
 
 def test_compose_marks_gm_agents_preprod_for_the_claude_test_key():
