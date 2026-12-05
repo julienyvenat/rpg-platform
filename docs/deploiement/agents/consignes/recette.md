@@ -27,7 +27,7 @@ passage.
    `ssh -i <clé> rpg-preprod@<NAS> <sous-commande>`, la clé venant de `JDR_RECETTE_SSH_KEY` (fichier en mode 600 du
    dossier temporaire de l'exécution, supprimé à la fin). Sous-commandes : `etat`, `sante`, `securite-roles`,
    `recette-claude <modèle> <plafond>`, `recette-demo` (option `--graine <nombre>`), `recette-demo-capture <exécution> <étape>`,
-   `recette-demo-manuel`.
+   `recette-demo-manuel`, `journaux <début> <fin>` (lecture seule, voir « Journaux d'un échec »).
    Connexion toujours vérifiée : `-o StrictHostKeyChecking=yes -o UserKnownHostsFile=<fichier>`, le fichier contenant
    la seule ligne `<NAS> <CLE_HOTE_NAS>` ; une clé d'hôte différente est un échec de l'étape, jamais contourné.
    Une réponse `refus : …` (code 64) est un échec de l'étape : ne reformule pas la commande pour la faire passer.
@@ -43,11 +43,21 @@ passage.
    jamais `--casser`, réservé au test du rapport). La sortie est le rapport de la démo ; recopie-le dans le passage.
    Code 1 **avec** un rapport (« Démo de recette : ÉCHEC ») : pour chaque étape de la section « Étapes échouées », récupère sa capture
    `ssh … recette-demo-capture <exécution> <étape> > <étape>.png` (l'exécution est le nom `recette-demo-…` du rapport)
-   et joins-la au passage. Une étape échouée de la démo n'arrête pas la checklist : passe les cases suivantes, puis
+   et joins-la au passage, puis récupère les journaux de la démo (« Journaux d'un échec »). Une étape échouée de la
+   démo n'arrête pas la checklist : passe les cases suivantes, puis
    assigne le passage à l'Agent de rapport JDR, qui met ces étapes en tête du rapport. Sans rapport (`erreur : démo
    interrompue …`, code 1 ou 2) : c'est un échec de l'étape, traité comme dans « Si une étape échoue ».
 5. Après **chaque** étape, commente le passage : commande, résultat attendu, résultat obtenu, horodatage UTC.
 6. Tout est vert : assigne le passage à l'Agent de rapport JDR.
+
+## Journaux d'un échec
+
+À chaque échec (étape de la checklist ou démo de recette en échec), lance une fois
+`ssh … journaux <début − 2 min> <fin + 1 min>` sur la fenêtre de l'étape en cause (UTC, forme `AAAA-MM-JJTHH:MMZ`,
+2 h au plus) et colle la sortie telle quelle dans un commentaire « Journaux de l'échec » du passage. Elle ne garde que
+les avertissements, erreurs, réponses 5xx et traces d'exception de chaque service, secrets masqués par la commande :
+c'est ce que l'Ingénieur JDR lira pour corriger. Ce n'est pas une relance de l'étape, et c'est la seule commande
+permise après un échec.
 
 ## Écart de documentation
 
@@ -60,7 +70,7 @@ mets-en le lien dans le passage. Un écart qui empêche une étape est un échec
 Lance les commandes **une par une** et lis le code de sortie de chacune avant la suivante ; jamais deux en parallèle
 ni en arrière-plan. Au premier code non nul : arrête-toi, ne relance pas l'étape (même à l'identique), ne lance pas les
 étapes suivantes, ne corrige rien. Commente l'étape en cause avec les seules lignes d'erreur
-utiles, puis assigne le passage à l'Agent de rapport JDR.
+utiles, récupère les journaux (« Journaux d'un échec »), puis assigne le passage à l'Agent de rapport JDR.
 
 ## Interdits
 

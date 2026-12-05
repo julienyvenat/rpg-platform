@@ -25,9 +25,10 @@ CONFIG = Path('/etc/rpg-preprod/agent.conf')
 PROJECT = 'rpgplat-preprod'
 REPOS = ['rpg-platform', 'rpg-rules', 'rpg-media', 'rpg-characters', 'rpg-codex', 'rpg-gm-agents', 'rpg-hub', 'rpg-table']
 ROLES = {
-    'preprod': ('etat', 'sauvegarder', 'deployer', 'donnees-de-test', 'sante', 'test-restauration', 'remettre'),
+    'preprod': ('etat', 'sauvegarder', 'deployer', 'donnees-de-test', 'sante', 'test-restauration', 'remettre',
+                'journaux'),
     'recette': ('etat', 'sante', 'securite-roles', 'recette-claude', 'recette-demo', 'recette-demo-capture',
-                'recette-demo-manuel'),
+                'recette-demo-manuel', 'journaux'),
 }
 CAPS = {'haiku': 2.0, 'sonnet': 10.0}  # CDC « Claude API pour les tests et la préprod » : plafond par lancement, en $
 DEFAULTS = {
@@ -48,6 +49,21 @@ NO_SYMLINK = ['.env', '.local', '.local/hub-identity', '.local/hub-identity/medi
               'deploy/postgres', 'deploy/postgres/init', 'compose.yaml', 'compose.override.yaml'] + REPOS[1:]
 REFUSED = 64
 STEP = r'[a-z0-9]+(?:-[a-z0-9]+){0,7}'  # identifiant d'une étape de la liste de contrôle de la démo
+UNLOCKED = ('etat', 'journaux')  # lecture seule : ni verrou, ni parcours de la préprod (restore_owner)
+# journaux : fenêtre d'au plus 2 h, dans les 7 derniers jours ; au plus LOG_LINES lignes par service, LOG_WIDTH caractères.
+LOG_SPAN, LOG_AGE, LOG_LINES, LOG_WIDTH = 120, 7 * 24 * 60, 150, 500
+STAMP = r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?Z'
+KEEP_LINE = re.compile(r'"level":\s*"(?:WARNING|ERROR|CRITICAL)"|"status":\s*5\d\d\b|Traceback|^\s+File "|'
+                       r'^\S*(?:Error|Exception)\b|\b(?:ERROR|CRITICAL|FATAL|PANIC)\b')
+MASKS = [
+    (re.compile(r'eyJ[\w-]{5,}\.[\w-]{5,}\.[\w-]*'), '«jeton masqué»'),                          # JWT
+    (re.compile(r'(?i)\b(bearer|basic)\s+[\w.~+/=-]{8,}'), r'\1 «masqué»'),
+    (re.compile(r'\b(?:sk-[\w-]{10,}|gh[pousr]_\w{20,}|github_pat_\w{20,}|pcp_\w{10,}|xox[abp]-[\w-]{10,})'),
+     '«clé masquée»'),
+    (re.compile(r'(?i)((?:password|passwd|secret|token|api[_-]?key|authorization|cookie|credential)[\w-]*'
+                r'["\']?\s*[:=]\s*["\']?)[^"\'\s,;}&]+'), r'\1«masqué»'),
+    (re.compile(r'(?i)(://[^/\s:@]+:)[^@\s/]+@'), r'\1«masqué»@'),                               # URL avec mot de passe
+]
 
 
 class Refused(Exception):
@@ -155,6 +171,16 @@ def parse(role, command):
             raise Refused(usage)
         if not 0 < float(cap) <= CAPS[model]:
             raise Refused(f'plafond {cap} $ refusé : {CAPS[model]:g} $ au plus en {model}')
+        return sub, args
+    if sub == 'journaux':  # journaux <début> <fin>, en UTC : ex. journaux 2026-12-05T08:30Z 2026-12-05T08:45Z
+        usage = 'journaux <début> <fin> attendu, en UTC (AAAA-MM-JJTHH:MMZ), fenêtre de 2 h au plus dans les 7 derniers jours'
+        if len(args) != 2 or not all(re.fullmatch(STAMP, a) for a in args):
+            raise Refused(usage)
+        start, end = (datetime.datetime.fromisoformat(a.replace('Z', '+00:00')) for a in args)
+        now = datetime.datetime.now(datetime.timezone.utc)
+        if not (end > start and (end - start).total_seconds() <= LOG_SPAN * 60
+                and (now - start).total_seconds() <= LOG_AGE * 60 and start <= now):
+            raise Refused(usage)
         return sub, args
     if sub == 'recette-demo-capture':
         if len(args) != 2 or not re.fullmatch(r'recette-demo-\d{8}T\d{6}Z', args[0]) or not re.fullmatch(STEP, args[1]):
@@ -291,6 +317,53 @@ def resolve_targets(config, env, root, targets, run):
     return resolved
 
 
+def secret_values(env_file):
+    """Valeurs du .env de la préprod assez longues pour être des secrets : masquées partout dans les journaux."""
+    values = set()
+    for line in env_file.read_text().splitlines():
+        line = line.strip()
+        if line.startswith('#') or '=' not in line:
+            continue
+        name = line.removeprefix('export ').split('=', 1)[0].strip()
+        value = env_file_value(env_file, name)
+        if len(value) >= 8 and not re.fullmatch(r'[\d.]+|true|false|[a-z0-9.-]+\.[a-z]{2,}|/[\w./-]*', value, re.I):
+            values.add(value)
+    return sorted(values, key=len, reverse=True)
+
+
+def mask(line, secrets):
+    for value in secrets:
+        line = line.replace(value, '«masqué»')
+    for pattern, replacement in MASKS:
+        line = pattern.sub(replacement, line)
+    return line
+
+
+def service_logs(root, args, env, run, out):
+    """Lignes utiles (WARNING/ERROR, réponses 5xx, traces d'exception) de chaque conteneur de la préprod sur la fenêtre
+    donnée, secrets masqués : ce que l'agent de recette joint à une tâche de correction. Lecture seule."""
+    secrets = secret_values(root / '.env')
+    since, until = (datetime.datetime.fromisoformat(a.replace('Z', '+00:00')).strftime('%Y-%m-%dT%H:%M:%SZ') for a in args)
+    done = run(['docker', 'ps', '-a', '--filter', f'label=com.docker.compose.project={PROJECT}', '--format',
+                '{{.Names}}|{{.Label "com.docker.compose.service"}}|{{.Status}}'], env, capture=True)
+    if done.returncode:
+        raise Refused('liste des conteneurs de la préprod illisible')
+    print(f'journaux de la préprod du {args[0]} au {args[1]} (UTC) : WARNING/ERROR, 5xx, exceptions ; secrets masqués', file=out)
+    for row in sorted(done.stdout.splitlines()):
+        name, service, status = (row.split('|') + ['', ''])[:3]
+        if not name.startswith(PROJECT + '-') or not re.fullmatch(r'[a-z0-9-]+', service):
+            continue
+        logs = run(['docker', 'logs', '--timestamps', '--since', since, '--until', until, name], env, capture=True)
+        lines = (logs.stdout + logs.stderr).splitlines()
+        kept = [mask(line, secrets)[:LOG_WIDTH] for line in lines if KEEP_LINE.search(line)]
+        print(f'\n== {service} ({status}) : {len(lines)} lignes, {len(kept)} retenues', file=out)
+        for line in kept[-LOG_LINES:]:
+            print(line, file=out)
+        if len(kept) > LOG_LINES:
+            print(f'… {len(kept) - LOG_LINES} lignes plus anciennes omises', file=out)
+    return 0
+
+
 def actions(config, sub, args, root, env, run):
     """Commandes à lancer (liste d'argv), toujours avec la copie installée de platform.sh, projet de la préprod."""
     platform = [str(Path(config['LIB']) / 'scripts/platform.sh'), '-p', PROJECT]
@@ -347,7 +420,7 @@ def log(config, role, command, code, note=''):
         out.write(line + '\n')
 
 
-def main(argv=None, environ=None, config=None, run=run_command, stderr=sys.stderr):
+def main(argv=None, environ=None, config=None, run=run_command, stderr=sys.stderr, stdout=sys.stdout):
     argv = sys.argv[1:] if argv is None else argv
     environ = os.environ if environ is None else environ
     config = config or load_config()
@@ -361,15 +434,17 @@ def main(argv=None, environ=None, config=None, run=run_command, stderr=sys.stder
         check_paths(root)
         env = environment(config)
         check_network(config, env, run)
-        if sub != 'etat':  # une seule action à la fois sur la préprod (deux passages la casseraient)
+        if sub not in UNLOCKED:  # une seule action à la fois sur la préprod (deux passages la casseraient)
             lock = open(config['LOCK'], 'a')
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 raise Refused('préprod occupée par une autre commande : réessayer quand elle est finie')
         code = 0
-        todo = actions(config, sub, args, root, env, run)
+        todo = [] if sub == 'journaux' else actions(config, sub, args, root, env, run)
         log(config, role, command, 'début')
+        if sub == 'journaux':
+            code = service_logs(root, args, env, run, stdout)
         for action in todo:
             code = run(action, env, cwd=str(root)).returncode
             if code:
@@ -377,7 +452,7 @@ def main(argv=None, environ=None, config=None, run=run_command, stderr=sys.stder
         try:  # après l'action aussi : un lien posé par le code déployé est signalé tout de suite
             check_paths(root)
             try:
-                if sub != 'etat':  # seule action sans verrou : elle ne doit pas parcourir la préprod pendant un deploy
+                if sub not in UNLOCKED:  # actions sans verrou : jamais de parcours de la préprod pendant un deploy
                     restore_owner(root)
             except OSError as exc:  # l'action a eu lieu : on le signale sans changer son code
                 print(f'alerte : propriétaires de la préprod non rendus à Julien : {exc}', file=stderr)

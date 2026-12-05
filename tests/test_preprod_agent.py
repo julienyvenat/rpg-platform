@@ -405,3 +405,95 @@ def test_etat_never_walks_the_preprod(config, monkeypatch):
     assert walked == []
     call(config, 'preprod', 'sante')
     assert len(walked) == 1
+
+
+# journaux : lignes utiles des conteneurs de la préprod, secrets masqués, jointes par l'agent de recette à une correction.
+def _recent(minutes_ago, span=15):
+    import datetime
+    now = datetime.datetime.now(datetime.timezone.utc).replace(second=0, microsecond=0)
+    start = now - datetime.timedelta(minutes=minutes_ago)
+    fmt = lambda d: d.strftime('%Y-%m-%dT%H:%MZ')  # noqa: E731
+    return fmt(start), fmt(start + datetime.timedelta(minutes=span))
+
+
+class LogRunner(Runner):
+    def __init__(self, containers, logs):
+        super().__init__()
+        self.containers, self.logs = containers, logs
+
+    def __call__(self, argv, env, capture=False, cwd=None):
+        if argv[:3] == ['docker', 'ps', '-a']:
+            self.calls.append((argv, env, cwd))
+            return SimpleNamespace(returncode=0, stdout=self.containers, stderr='')
+        if argv[:2] == ['docker', 'logs']:
+            self.calls.append((argv, env, cwd))
+            return SimpleNamespace(returncode=0, stdout=self.logs.get(argv[-1], ''), stderr='')
+        return super().__call__(argv, env, capture, cwd)
+
+
+def logs_call(config, command, run, role='recette'):
+    err, out = io.StringIO(), io.StringIO()
+    code = agent.main([role], {'SSH_ORIGINAL_COMMAND': command}, config, run, err, out)
+    return code, out.getvalue(), err.getvalue()
+
+
+@pytest.mark.parametrize('window', [
+    '', '2026-12-05T08:30Z', 'hier aujourd-hui', '2026-12-05 08:30 2026-12-05 08:45',
+    '{a} {b} --tail 5', '{b} {a}', '{a} {a}',
+])
+def test_journaux_refuses_anything_but_a_short_recent_window(config, window):
+    a, b = _recent(30)
+    code, err, run = call(config, 'recette', ('journaux ' + window.format(a=a, b=b)).strip())
+    assert code == agent.REFUSED and 'refus' in err and not run.calls
+
+
+def test_journaux_refuses_a_long_an_old_or_a_future_window(config):
+    for start, end in (_recent(300, span=121), _recent(8 * 24 * 60), _recent(-30)):
+        assert call(config, 'recette', f'journaux {start} {end}')[0] == agent.REFUSED
+    assert call(config, 'recette', 'journaux {} {}'.format(*_recent(200, span=120)))[0] == 0
+    assert call(config, 'rapport', 'journaux {} {}'.format(*_recent(30)))[0] == agent.REFUSED
+
+
+def test_journaux_keeps_errors_and_5xx_of_the_preprod_only_with_secrets_masked(config):
+    env = Path(config['PREPROD']) / '.env'
+    env.write_text(env.read_text() + 'HUB_DB_PASSWORD="Tr3sS3cretValue"\nHUB_PORT=8080\n')
+    containers = ('rpgplat-preprod-rpg-codex-1|rpg-codex|Up 1 hour\nrpgplat-rpg-hub-1|rpg-hub|Up\n'
+                  'rpgplat-preprod-rpg-hub-1|rpg-hub|Up 2 hours\n')
+    jwt = 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ4eXoifQ.c2lnbmF0dXJlLXZhbGV1cg'
+    logs = {'rpgplat-preprod-rpg-codex-1': '\n'.join([
+        '{"level": "INFO", "route": "/healthz", "status": 200}',
+        '{"level": "INFO", "route": "/upload", "status": 503}',
+        '{"level": "ERROR", "message": "connexion refusée password=Tr3sS3cretValue"}',
+        f'{{"level": "WARNING", "message": "jeton {jwt} refusé", "authorization": "Bearer abcdefgh12345678"}}',
+        'Traceback (most recent call last):', '  File "/app/x.py", line 3, in f', 'ValueError: mauvais',
+        'postgresql://rpg_admin:Tr3sS3cretValue@rpg-postgres:5432/hub ERROR connexion']),
+        'rpgplat-preprod-rpg-hub-1': '{"level": "INFO", "status": 200}\n'}
+    run = LogRunner(containers, logs)
+    code, out, err = logs_call(config, 'journaux {} {}'.format(*_recent(30)), run)
+    assert code == 0, err
+    assert 'Tr3sS3cretValue' not in out and jwt not in out and 'abcdefgh12345678' not in out
+    assert '"status": 503' in out and 'Traceback' in out and 'ValueError: mauvais' in out and '"/healthz"' not in out
+    assert '== rpg-codex (Up 1 hour) : 8 lignes, 7 retenues' in out and '== rpg-hub (Up 2 hours) : 1 lignes, 0 retenues' in out
+    logged = [argv[-1] for argv, _, _ in run.calls if argv[:2] == ['docker', 'logs']]
+    assert logged == ['rpgplat-preprod-rpg-codex-1', 'rpgplat-preprod-rpg-hub-1']  # jamais un conteneur de la production
+    import re
+    assert all(re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:00Z', argv[argv.index(flag) + 1])  # forme RFC 3339 pour docker
+               for argv, _, _ in run.calls if argv[:2] == ['docker', 'logs'] for flag in ('--since', '--until'))
+
+
+def test_journaux_caps_the_lines_per_service(config):
+    many = '\n'.join(f'{{"level": "ERROR", "n": {i}}}' for i in range(agent.LOG_LINES + 20))
+    run = LogRunner('rpgplat-preprod-rpg-hub-1|rpg-hub|Up\n', {'rpgplat-preprod-rpg-hub-1': many})
+    code, out, _ = logs_call(config, 'journaux {} {}'.format(*_recent(30)), run)
+    assert code == 0 and '"n": 0}' not in out and f'"n": {agent.LOG_LINES + 19}}}' in out and '20 lignes plus anciennes omises' in out
+
+
+def test_journaux_reads_while_another_action_holds_the_preprod(config, monkeypatch):
+    import fcntl
+    walked = []
+    monkeypatch.setattr(agent, 'restore_owner', lambda root: walked.append(root))
+    with open(config['LOCK'], 'a') as held:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        code, _, err = logs_call(config, 'journaux {} {}'.format(*_recent(30)), LogRunner('', {}))
+    assert code == 0, err
+    assert not walked  # lecture seule : jamais de parcours de la préprod pendant une autre action
