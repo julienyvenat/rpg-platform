@@ -62,6 +62,7 @@ services:
       args:
         RPG_UID: ${HUB_UID:-10001}
         RPG_GID: ${HUB_GID:-10001}
+        RPG_VERSION: ${RPG_VERSION_HUB:-}
     image: rpgplat-hub:${RPG_IMAGE_TAG:-local}
     restart: "no"
     read_only: true
@@ -71,6 +72,8 @@ services:
     volumes:
       - hub_data:/var/hub
     environment: &hub-env
+      # Page santé : jeton du collecteur rpg-sante (mesures détaillées et journaux de GET /healthz) ; vide = rien de plus que la sonde.
+      RPG_SANTE_TOKEN: ${SANTE_PROBE_TOKEN:-}
       HUB_DATA_DIR: /var/hub
       HUB_DATABASE_URL: postgresql+psycopg://hub:${HUB_DB_PASSWORD}@rpg-postgres:5432/hub
       HUB_FRONTEND_DIR: /app/frontend
@@ -130,6 +133,7 @@ services:
     networks:
       - proxy
       - db
+      - sante
     labels:
       - "traefik.enable=true"
       - "traefik.docker.network=${TRAEFIK_NETWORK:-proxy-rpg}"
@@ -168,6 +172,8 @@ services:
   rpg-rules:
     build:
       context: ${RPG_CONTEXT_ROOT:-.}/rpg-rules
+      args:
+        RPG_VERSION: ${RPG_VERSION_RULES:-}
     image: rpgplat-rules:${RPG_IMAGE_TAG:-local}
     <<: *hardening
     tmpfs: *tmp
@@ -175,6 +181,7 @@ services:
     volumes:
       - rules_data:/var/lib/rpg-rules
     environment:
+      RPG_SANTE_TOKEN: ${SANTE_PROBE_TOKEN:-}
       RULES_ALLOWED_HOSTS: rules.${PLATFORM_DOMAIN},rules.${PLATFORM_DOMAIN}:*
       RULES_ALLOWED_ORIGINS: https://rules.${PLATFORM_DOMAIN},https://rules.${PLATFORM_DOMAIN}:*
       # Les défauts de rpg-rules visent le hub de production : toujours celui de la pile (préprod comprise).
@@ -188,6 +195,7 @@ services:
         condition: service_healthy
     networks:
       - proxy
+      - sante
     labels:
       - "traefik.enable=true"
       - "traefik.docker.network=${TRAEFIK_NETWORK:-proxy-rpg}"
@@ -217,6 +225,7 @@ services:
       args:
         RPG_UID: ${MEDIA_UID:-10001}
         RPG_GID: ${MEDIA_GID:-10001}
+        RPG_VERSION: ${RPG_VERSION_MEDIA:-}
     image: rpgplat-media:${RPG_IMAGE_TAG:-local}
     <<: *hardening
     tmpfs: *tmp
@@ -237,6 +246,7 @@ services:
         bind:
           create_host_path: true
     environment:
+      RPG_SANTE_TOKEN: ${SANTE_PROBE_TOKEN:-}
       MEDIA_DATA_DIR: /var/media
       # SQLite sur le volume : l'image media n'embarque pas de pilote PostgreSQL (extra `integration`).
       MEDIA_DATABASE_URL: sqlite:////var/media/media.sqlite
@@ -273,6 +283,7 @@ services:
         condition: service_healthy
     networks:
       - proxy
+      - sante
     labels:
       - "traefik.enable=true"
       - "traefik.docker.network=${TRAEFIK_NETWORK:-proxy-rpg}"
@@ -302,6 +313,7 @@ services:
       args:
         CHARACTERS_UID: ${CHARACTERS_UID:-10001}
         CHARACTERS_GID: ${CHARACTERS_GID:-10001}
+        RPG_VERSION: ${RPG_VERSION_CHARACTERS:-}
     image: rpgplat-characters:${RPG_IMAGE_TAG:-local}
     <<: *hardening
     tmpfs:
@@ -316,6 +328,7 @@ services:
         bind:
           create_host_path: false
     environment:
+      RPG_SANTE_TOKEN: ${SANTE_PROBE_TOKEN:-}
       CHARACTERS_HUB_SECRET_FILE: /run/hub-identity/hub.secret
       # Anti DNS-rebinding du MCP : sans cette liste, POST /mcp répond 421 pour characters.<domaine>.
       CHARACTERS_ALLOWED_HOSTS: characters.${PLATFORM_DOMAIN},characters.${PLATFORM_DOMAIN}:*
@@ -336,6 +349,7 @@ services:
         condition: service_healthy
     networks:
       - proxy
+      - sante
     labels:
       - "traefik.enable=true"
       - "traefik.docker.network=${TRAEFIK_NETWORK:-proxy-rpg}"
@@ -365,6 +379,7 @@ services:
       args:
         CODEX_UID: ${CODEX_UID:-10001}
         CODEX_GID: ${CODEX_GID:-10001}
+        RPG_VERSION: ${RPG_VERSION_CODEX:-}
     image: rpgplat-codex:${RPG_IMAGE_TAG:-local}
     restart: "no"
     read_only: true
@@ -411,6 +426,7 @@ services:
           create_host_path: false
     environment:
       <<: *codex-env
+      RPG_SANTE_TOKEN: ${SANTE_PROBE_TOKEN:-}
       CODEX_HUB_SECRET_FILE: /run/hub-identity/hub.secret
       # Imports de portraits et voix des PNJ, médias du Studio, cartes générées : relayés vers rpg-media avec le jeton de
       # service du codex (media:read, media:prepare, media:generate). Absent, tout import répond 503.
@@ -423,6 +439,7 @@ services:
     networks:
       - proxy
       - db
+      - sante
     labels:
       - "traefik.enable=true"
       - "traefik.docker.network=${TRAEFIK_NETWORK:-proxy-rpg}"
@@ -452,6 +469,7 @@ services:
       args:
         RPG_UID: ${GM_AGENTS_UID:-10001}
         RPG_GID: ${GM_AGENTS_GID:-10001}
+        RPG_VERSION: ${RPG_VERSION_GM_AGENTS:-}
     image: rpgplat-gm-agents:${RPG_IMAGE_TAG:-local}
     <<: *hardening
     tmpfs:
@@ -467,6 +485,7 @@ services:
         bind:
           create_host_path: true
     environment:
+      RPG_SANTE_TOKEN: ${SANTE_PROBE_TOKEN:-}
       GM_AGENTS_ENV: ${GM_AGENTS_ENV:-production}
       GM_AGENTS_PROVIDER_KEY_FILE: /run/provider-key/master.key
       # Clé Claude API de test admise seulement en préprod (CA-16) : RPG_IMAGE_TAG=preprod est réservé au projet de préprod.
@@ -519,6 +538,7 @@ services:
         condition: service_healthy
     networks:
       - proxy
+      - sante
     labels:
       - "traefik.enable=true"
       - "traefik.docker.network=${TRAEFIK_NETWORK:-proxy-rpg}"
@@ -549,6 +569,7 @@ services:
       args:
         TABLE_UID: ${TABLE_UID:-10001}
         TABLE_GID: ${TABLE_GID:-10001}
+        RPG_VERSION: ${RPG_VERSION_TABLE:-}
     image: rpgplat-table:${RPG_IMAGE_TAG:-local}
     <<: *hardening
     tmpfs:
@@ -563,6 +584,7 @@ services:
         bind:
           create_host_path: false
     environment:
+      RPG_SANTE_TOKEN: ${SANTE_PROBE_TOKEN:-}
       TABLE_DATABASE_URL: postgresql+psycopg://table:${TABLE_DB_PASSWORD}@rpg-postgres:5432/table
       TABLE_DEVELOPMENT: "false"
       TABLE_AGENT_TURN_TIMEOUT_S: ${TABLE_AGENT_TURN_TIMEOUT_S:-120}
@@ -587,6 +609,7 @@ services:
     networks:
       - proxy
       - db
+      - sante
     labels:
       - "traefik.enable=true"
       - "traefik.docker.network=${TRAEFIK_NETWORK:-proxy-rpg}"
@@ -609,6 +632,32 @@ services:
       - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-table-headers.headers.referrerPolicy=strict-origin-when-cross-origin"
       - "traefik.http.services.${COMPOSE_PROJECT_NAME:?}-rpg-table.loadbalancer.server.port=8000"
 
+  # ---------------------------------------------------------------- santé (collecteur, CDC Page santé lot 1)
+  # Sonde /healthz de chaque service toutes les 30 s et relève leurs journaux toutes les 10 s (sante/README.md). Aucune route
+  # Traefik : seul le réseau interne `sante` le joint ; son API est réservée au hub (SANTE_API_TOKEN). S'il tombe, les
+  # services continuent : ils ne lui envoient rien.
+  rpg-sante:
+    build:
+      context: ${RPG_CONTEXT_ROOT:-.}/rpg-sante
+      args:
+        SANTE_UID: ${SANTE_UID:-10001}
+        SANTE_GID: ${SANTE_GID:-10001}
+        RPG_VERSION: ${RPG_VERSION_SANTE:-}
+    image: rpgplat-sante:${RPG_IMAGE_TAG:-local}
+    <<: *hardening
+    tmpfs:
+      - /tmp:mode=1777,size=16m
+    volumes:
+      - sante_data:/var/lib/rpg-sante
+    environment:
+      SANTE_TARGETS: rpg-hub=http://rpg-hub:8000,rpg-rules=http://rpg-rules:8000,rpg-media=http://rpg-media:8000,rpg-characters=http://rpg-characters:8002,rpg-codex=http://rpg-codex:8000,rpg-gm-agents=http://rpg-gm-agents:8000,rpg-table=http://rpg-table:8000
+      # En-tête Host des sondes : <service>.<domaine>, admis par la liste d'hôtes de chaque service.
+      SANTE_DOMAIN: ${PLATFORM_DOMAIN}
+      RPG_SANTE_TOKEN: ${SANTE_PROBE_TOKEN:-}
+      SANTE_API_TOKEN: ${SANTE_API_TOKEN:-}
+    networks:
+      - sante
+
 volumes:
   postgres_data:
   hub_data:
@@ -618,6 +667,7 @@ volumes:
   codex_data:
   gm_agents_data:
   table_data:
+  sante_data:
 
 networks:
   # Réseau DÉDIÉ entre Traefik et les 7 services (défaut proxy-rpg) : ne jamais y mettre autre chose, et ne pas utiliser
@@ -629,4 +679,7 @@ networks:
     name: ${TRAEFIK_NETWORK:-proxy-rpg}
   # Réseau interne dédié aux bases : aucune route vers l'extérieur, aucun port publié.
   db:
+    internal: true
+  # Réseau interne de la page santé : le collecteur, les sept services qu'il sonde et le hub qui lit son API.
+  sante:
     internal: true

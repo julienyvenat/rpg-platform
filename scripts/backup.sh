@@ -52,7 +52,14 @@ STAMP="$(date +%Y%m%dT%H%M%S)"
 DEST="${1:-$ROOT/backups/$PROJECT-$STAMP}"
 [ ! -e "$DEST" ] || die "$DEST existe déjà"
 mkdir -p "$DEST/db" "$DEST/volumes"; chmod 700 "$DEST"
-trap 'rc=$?; [ $rc -eq 0 ] || { echo "échec : sauvegarde partielle supprimée ($DEST)" >&2; rm -rf "$DEST"; }' EXIT
+# Page santé (SA-11) : date, succès ou échec et taille de la sauvegarde, notés dans le collecteur rpg-sante s'il tourne.
+# Ne change jamais le résultat de la sauvegarde.
+note_sante() {
+  local c
+  c="$(docker ps -q --filter "label=com.docker.compose.project=$PROJECT" --filter "label=com.docker.compose.service=rpg-sante" --filter status=running | head -1)"
+  [ -n "$c" ] && docker exec "$c" python -m rpg_sante backup "$@" >/dev/null 2>&1 || true
+}
+trap 'rc=$?; [ $rc -eq 0 ] || { echo "échec : sauvegarde partielle supprimée ($DEST)" >&2; rm -rf "$DEST"; note_sante failed; }' EXIT
 
 PG="$(docker ps -q --filter "label=com.docker.compose.project=$PROJECT" --filter "label=com.docker.compose.service=rpg-postgres" --filter status=running | head -1)"
 [ -n "$PG" ] || die "rpg-postgres n'est pas démarré (projet $PROJECT)"
@@ -92,4 +99,5 @@ if find "$DEST" -type f ! -name '*.age' | grep -q .; then die "fichier non chiff
     if [ -e "$dir/.git" ]; then echo "version_$repo=$(git -C "$dir" rev-parse HEAD)"; fi
   done; } > "$DEST/MANIFEST"
 chmod 600 "$DEST/SHA256SUMS" "$DEST/MANIFEST"
+note_sante ok "$(du -sb "$DEST" | cut -f1)"
 echo "Sauvegarde chiffrée : $DEST ($(du -sh "$DEST" | cut -f1)). Seule l'identité age privée (hors NAS) permet de la lire."
