@@ -102,8 +102,8 @@ Paperclip, ou y copier un `.env`. L'accès à Docker vaut un accès administrate
 
 | Clé | Rôle passé à la commande | Sous-commandes autorisées |
 |---|---|---|
-| clé préprod | `preprod` | `etat`, `sauvegarder`, `deployer <dépôt>=<commit>…`, `donnees-de-test`, `sante`, `test-restauration`, `remettre <sauvegarde>` |
-| clé recette | `recette` | `etat`, `sante`, `securite-roles`, `recette-claude <modèle> <plafond>`, `recette-demo [--graine <n>] [--casser <étape>] [--claude <modèle> <plafond>]`, `recette-demo-capture <exécution> <étape>`, `recette-demo-manuel` |
+| clé préprod | `preprod` | `etat`, `sauvegarder`, `deployer <dépôt>=<commit>…`, `donnees-de-test`, `sante`, `test-restauration`, `remettre <sauvegarde>`, `journaux <début> <fin>` |
+| clé recette | `recette` | `etat`, `sante`, `securite-roles`, `recette-claude <modèle> <plafond>`, `recette-demo [--graine <n>] [--casser <étape>] [--claude <modèle> <plafond>]`, `recette-demo-capture <exécution> <étape>`, `recette-demo-manuel`, `journaux <début> <fin>` |
 
 `remettre <sauvegarde>` prend un nom `rpgplat-preprod-AAAAMMJJTHHMMSS` de `$PREPROD/backups/` (aucun chemin) et
 restaure cette sauvegarde **de la préprod**, chiffrée aussi pour la paire age propre à la préprod : son identité privée
@@ -123,6 +123,12 @@ aucun projet. Il recrée gm-agents au faux fournisseur (`deploy/preprod/recette-
 puis sans cette surcharge, et range les résultats dans `$PREPROD/.local/recettes-demo/`. `recette-demo-capture` rend sur
 la sortie standard le PNG d'une étape échouée, désigné par son nom d'exécution `recette-demo-AAAAMMJJTHHMMSSZ` et son
 étape (aucun chemin, aucun lien suivi). `recette-demo-manuel` affiche la liste à cocher de Julien.
+`journaux <début> <fin>` (UTC, `AAAA-MM-JJTHH:MMZ`, fenêtre de 2 h au plus dans les 7 derniers jours) lit, sans verrou
+ni modification, les journaux des seuls conteneurs `rpgplat-preprod-*` et n'en garde que les avertissements, erreurs,
+réponses 5xx et traces d'exception (150 lignes par service au plus) ; avant affichage, la commande masque toute valeur
+du `.env` de la préprod (8 caractères ou plus), les jetons JWT, `Bearer`, clés d'API connues et les champs
+`password`, `secret`, `token`, `key`… C'est ce que les agents joignent à un passage en échec (boucle de correction,
+`enchainement.md`).
 
 La commande accède au dépôt GitHub avec un jeton fin en lecture seule (le même type que `jdr-deploiement/github-lecture`)
 rangé dans `/etc/rpg-preprod/git-credentials` (root, 600) : les origines de `$PREPROD` sont en HTTPS.

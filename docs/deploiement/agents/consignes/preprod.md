@@ -15,7 +15,8 @@ Tu es réveillé quand un passage (« Passage en préprod — … ») t'est assi
 3. Toutes les actions sur le NAS passent par `ssh -i <clé> rpg-preprod@<NAS> <sous-commande>`, la clé venant de
    `JDR_PREPROD_SSH_KEY` (écrite dans un fichier en mode 600 du dossier temporaire de l'exécution, supprimé à la fin).
    Sous-commandes : `etat`, `sauvegarder`, `deployer <dépôt>=<commit>…`, `donnees-de-test`, `sante`,
-   `test-restauration`, `remettre <sauvegarde>`.
+   `test-restauration`, `remettre <sauvegarde>`, `journaux <début> <fin>` (lecture seule, voir « Si une étape
+   échoue »).
    Connexion toujours vérifiée : `-o StrictHostKeyChecking=yes -o UserKnownHostsFile=<fichier>`, le fichier contenant
    la seule ligne `<NAS> <CLE_HOTE_NAS>` ; une clé d'hôte différente est un échec de l'étape, jamais contourné.
    Une réponse `refus : …` (code 64) est un échec de l'étape : ne reformule pas la commande pour la faire passer.
@@ -31,8 +32,11 @@ Tu es réveillé quand un passage (« Passage en préprod — … ») t'est assi
 
 ## Si une étape échoue
 
-Arrête-toi. Si l'échec survient **après** une `sauvegarder` réussie, lance `remettre <sauvegarde notée à l'étape 4>`,
-puis `sante`, et commente les deux résultats ; avant (étapes « passage », `etat`, `sauvegarder`), la préprod n'a pas été
+Arrête-toi. D'abord, récupère les journaux des services autour de l'échec, avant toute remise en état :
+`journaux <début de l'étape − 2 min> <fin de l'étape + 1 min>` (UTC, forme `AAAA-MM-JJTHH:MMZ`, 2 h au plus). Colle la
+sortie telle quelle dans un commentaire « Journaux de l'échec » : les secrets y sont déjà masqués ; c'est ce que
+l'Ingénieur JDR lira pour corriger. Si l'échec survient **après** une `sauvegarder` réussie, lance
+`remettre <sauvegarde notée à l'étape 4>`, puis `sante`, et commente les deux résultats ; avant (étapes « passage », `etat`, `sauvegarder`), la préprod n'a pas été
 modifiée : ne lance pas `remettre`. Commente l'étape en cause avec les seules lignes d'erreur utiles, puis assigne le
 passage à l'Agent de rapport JDR. Ne corrige rien, ne relance pas autrement.
 
