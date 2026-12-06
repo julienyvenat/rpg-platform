@@ -89,10 +89,12 @@ def expect(status, accepted, what):
 
 
 def reason(value):
-    """Code et message de l'enveloppe d'erreur commune, pour dire ce qui a été constaté."""
+    """Code et message de l'enveloppe d'erreur commune, pour dire ce qui a été constaté ; l'identifiant de la requête
+    la retrouve dans les journaux du service."""
     error = value.get('error') if isinstance(value, dict) else None
     if isinstance(error, dict):
-        return f" ({error.get('code')} : {str(error.get('message') or '')[:160]})"
+        request = f" ; requête {str(value['request_id'])[:64]}" if value.get('request_id') else ''
+        return f" ({error.get('code')} : {str(error.get('message') or '')[:160]}{request})"
     detail = value.get('detail') if isinstance(value, dict) else None
     return f' ({json.dumps(detail, ensure_ascii=False)[:200]})' if detail else ''
 
