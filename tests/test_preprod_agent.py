@@ -643,3 +643,30 @@ def test_etat_tells_whether_the_installed_copy_is_current(config, platform):
         out = io.StringIO()
         code = agent.main(['preprod'], {'SSH_ORIGINAL_COMMAND': 'etat'}, config, GitRunner(), io.StringIO(), out)
         assert code == 0 and expected in out.getvalue(), out.getvalue()
+
+
+def test_etat_fetches_when_the_installed_commit_is_newer_than_the_preprod_clone(config, platform, tmp_path):
+    """YVE-289 : copie installée depuis un main plus récent que le dernier fetch de la préprod : « à jour » après fetch,
+    jamais « indéterminée »."""
+    root, shas = platform
+    git(root, 'checkout', '-q', shas['v3'])
+    upstream = tmp_path / 'upstream'
+    git(tmp_path, 'clone', '-q', str(root), str(upstream))
+    git(upstream, 'config', 'user.email', 't@example.com')
+    git(upstream, 'config', 'user.name', 't')
+    git(upstream, 'commit', '-q', '--allow-empty', '-m', 'v4')
+    v4 = git(upstream, 'rev-parse', 'HEAD')
+    install(config, v4)  # inconnu du clone de la préprod
+
+    class FetchingRunner(GitRunner):
+        def __call__(self, argv, env, capture=False, cwd=None):
+            if argv[0] == 'git' and 'fetch' in argv:
+                self.calls.append((argv, env, cwd))
+                done = subprocess.run(['git', '-C', str(root), 'fetch', '-q', str(upstream),
+                                       '+refs/heads/main:refs/remotes/origin/main'], capture_output=True, text=True)
+                return SimpleNamespace(returncode=done.returncode, stdout='', stderr=done.stderr)
+            return super().__call__(argv, env, capture, cwd)
+
+    out = io.StringIO()
+    code = agent.main(['preprod'], {'SSH_ORIGINAL_COMMAND': 'etat'}, config, FetchingRunner(), io.StringIO(), out)
+    assert code == 0 and 'à jour' in out.getvalue(), out.getvalue()
