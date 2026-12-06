@@ -139,16 +139,21 @@ preprod_traefik_check() {
 }
 
 compose() {
-  local files=(-f compose.yaml)
+  local files=(-f compose.yaml) k v
   if [ "$LOCAL" = 1 ]; then
     files+=(-f compose.local.yaml)
     # Chemins de certifi découverts dans les images (voir local_certifi_paths) : lus ligne à ligne, jamais sourcés.
-    local k v
     if [ -f .local/tls/certifi-paths.env ]; then
       while IFS='=' read -r k v; do
         case "$k" in LOCAL_CERTIFI_[A-Z_]*) [[ "$v" =~ ^/[A-Za-z0-9_./-]+$ ]] && export "$k=$v" ;; esac
       done < .local/tls/certifi-paths.env
     fi
+  fi
+  # Versions des contextes exportés (cmd_export_contexts) : lues ligne à ligne, jamais sourcées.
+  if [ -f .build/versions.env ]; then
+    while IFS='=' read -r k v; do
+      case "$k" in RPG_VERSION_[A-Z_]*) [[ "$v" =~ ^[0-9a-f]{40}$ ]] && export "$k=$v" ;; esac
+    done < .build/versions.env
   fi
   # Surcharge opérateur facultative (hors git) : secrets montés, etc. (docs/deployment.md)
   [ -f compose.override.yaml ] && files+=(-f compose.override.yaml)
@@ -216,7 +221,7 @@ cmd_env_init() {  # env-init [domaine]
   fi
   umask 077
   cp .env.example .env
-  for var in POSTGRES_ADMIN_PASSWORD HUB_DB_PASSWORD TABLE_DB_PASSWORD CODEX_DB_PASSWORD MEDIA_DB_PASSWORD CHARACTERS_DB_PASSWORD GM_AGENTS_DB_PASSWORD; do
+  for var in POSTGRES_ADMIN_PASSWORD HUB_DB_PASSWORD TABLE_DB_PASSWORD CODEX_DB_PASSWORD MEDIA_DB_PASSWORD CHARACTERS_DB_PASSWORD GM_AGENTS_DB_PASSWORD SANTE_PROBE_TOKEN SANTE_API_TOKEN; do
     sed -i "s/^$var=.*/$var=$(gen_secret)/" .env
   done
   sed -i "s/^MEDIA_UID=.*/MEDIA_UID=$(id -u)/; s/^MEDIA_GID=.*/MEDIA_GID=$(id -g)/" .env
@@ -248,8 +253,19 @@ cmd_export_contexts() {
     mkdir -p "$ROOT/.build/$repo"
     git -C "$ROOT/$repo" archive HEAD | tar -x -C "$ROOT/.build/$repo"
     echo "contexte $repo @ $(git -C "$ROOT/$repo" rev-parse --short HEAD)"
+    version_line "$repo" "$(git -C "$ROOT/$repo" rev-parse HEAD)" >> "$ROOT/.build/versions.env"
   done
+  # Collecteur de santé : dossier sante/ de rpg-platform (même règle, HEAD seulement ; absent avant la page santé).
+  if git -C "$ROOT" cat-file -e HEAD:sante 2>/dev/null; then
+    mkdir -p "$ROOT/.build/rpg-sante"
+    git -C "$ROOT" archive HEAD:sante | tar -x -C "$ROOT/.build/rpg-sante"
+    version_line rpg-sante "$(git -C "$ROOT" rev-parse HEAD)" >> "$ROOT/.build/versions.env"
+  fi
 }
+
+# Version déployée de chaque image (page santé, `version` de GET /healthz) : RPG_VERSION_<DÉPÔT>=<commit>, argument de
+# construction lu par compose (voir compose()).
+version_line() { local name="${1#rpg-}"; name="${name//-/_}"; echo "RPG_VERSION_${name^^}=$2"; }
 
 # Dossier du secret hub d'un service (monté en lecture seule sur /run/hub-identity, fichier hub.secret placé PAR L'OPÉRATEUR).
 # Crée le dossier s'il manque (700) ; n'écrase, ne déplace et ne chmod rien d'existant, ne crée jamais hub.secret.

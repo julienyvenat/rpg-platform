@@ -166,8 +166,8 @@ Les logs des serveurs et bibliothèques doivent respecter la même règle.
 ### Contexte d'une action et propagation (page santé, lot 0, SA-7)
 
 Pour retrouver tout le chemin d'une action d'un service à l'autre, chaque
-service (les sept services applicatifs ; rpg-platform n'exécute aucun service,
-seulement l'assemblage) garde le **contexte de l'action en cours** (variables de contexte
+service (les sept services applicatifs ; rpg-platform n'exécute que le collecteur
+de santé, lot 1) garde le **contexte de l'action en cours** (variables de contexte
 Python) et l'ajoute automatiquement à **chacune** de ses lignes de log, y
 compris les événements de bibliothèque :
 
@@ -222,6 +222,67 @@ une requête porte le même `X-Request-ID` que la requête entrante.
 Preuve de bout en bout : `recette/test_sante_journaux.py` (pile réelle) suit
 une action envoyée sur le WebSocket de la table jusqu'aux outils MCP appelés
 par le MJ IA. Surcoût des journaux (CDC : moins de 1 %) : `bench/journaux.py`.
+
+### Point de santé enrichi et collecte (page santé, lot 1, SA-5, SA-8 à SA-11, SA-16)
+
+`GET /healthz` répond HTTP 200 tant que le processus répond, sans
+authentification (sonde Docker comprise) :
+
+```json
+{"status": "ok", "service": "rpg-media", "version": "3f2c…", "started_at": "2026-12-05T21:00:00.000Z",
+ "dependencies": {"database": {"status": "ok", "latency_ms": 2}, "storage": {"status": "ok", "latency_ms": 0}}}
+```
+
+- `version` : variable `RPG_VERSION` de l'image (argument de construction posé
+  par `scripts/platform.sh` : commit déployé du dépôt), `null` si absente.
+- `started_at` : démarrage du processus (dernier redémarrage), UTC.
+- `dependencies` : seulement ce que le service possède (base, stockage,
+  carte graphique pour media), jamais un autre service de la plateforme.
+  `status` vaut `ok`, `degraded` ou `down` ; `latency_ms` est un entier.
+  Le résultat est gardé 10 s : un appel répété ne touche pas la base.
+- `status` global : `ok`, ou `degraded` dès qu'une dépendance n'est pas `ok`.
+
+Avec l'en-tête `X-Sante-Token` égal à la variable `RPG_SANTE_TOKEN` du
+service (comparaison à temps constant ; variable vide = jamais), la réponse
+ajoute `metrics`, propre au service. Ces mesures sont des compteurs cumulés
+depuis `started_at` ou des valeurs instantanées ; **jamais une clé, un
+montant, un nom ni un texte saisi** :
+
+| Service | `metrics` |
+|---|---|
+| rpg-media | `storage` : `free_bytes`, `total_bytes` du volume ; `jobs` : `queued`, `running`, `failed_last_hour`, chacun `{image, speech, sound}` ; `gpu` : `configured`, `reachable`, `busy`, `memory_used_bytes`, `memory_total_bytes` (`null` si inconnus) ; `ai_providers` |
+| rpg-gm-agents | `ai_providers` |
+| rpg-table | `connections` : `active_sessions`, `connections`, `latency_ms_p50`, `latency_ms_max`, `sessions` (`[{session_id, connections, latency_ms_p50}]`) |
+| autres | `{}` |
+
+`ai_providers` est une liste d'au plus 200 lignes
+`{provider, kind, session_id, calls, errors, slow, relays, last_error_at}` :
+`provider` est le nom technique du fournisseur (`openrouter`, `anthropic`,
+`local-gpu`…, jamais l'identité du membre qui le fournit), `kind` le rôle ou
+le type de média, `slow` les appels de plus de 20 s, `relays` les relèves
+(passage à un autre fournisseur ou au fournisseur de secours).
+
+La latence d'un joueur est l'aller-retour `ping`/`pong` mesuré par le client
+de la table, qui le renvoie dans le `ping` suivant (`latency_ms`).
+
+`GET /healthz/journaux?after=<seq>&limit=<n>` (même en-tête, sinon 404) rend
+les dernières lignes de log du processus, déjà filtrées, telles qu'écrites :
+`{"instance": "<uuid du processus>", "next": <seq>, "lost": <n>, "lines": [{…}]}`.
+Le service garde les 5 000 dernières lignes en mémoire (anneau), sans les
+accès à `/healthz` ; `lost` compte les lignes sorties de l'anneau avant
+d'être relevées. Le service n'envoie rien lui-même : si la collecte tombe, il
+continue sans rien attendre.
+
+**Collecteur `rpg-sante`** (`sante/`, conteneur de la pile, sans route
+publique, réseau interne `sante` partagé avec les sept services) : il sonde
+chaque `/healthz` toutes les 30 s (temps de réponse mesuré par lui), relève
+les journaux toutes les 10 s, enregistre la sauvegarde la plus récente
+(`scripts/backup.sh`) et calcule le voyant (`sante/rpg_sante/etat.py`). Il ne
+garde des `metrics` que les champs ci-dessus (liste blanche). Son API (jeton
+`SANTE_API_TOKEN`, réservé au hub) : `GET /api/v1/status` (voyant),
+`/api/v1/services`, `/api/v1/measures`, `/api/v1/logs`, `/api/v1/backup`.
+Un lecteur du voyant affiche « état inconnu » si le collecteur ne répond pas
+ou si `computed_at` date de plus de 90 s.
 
 ## Dépôts et workflow
 

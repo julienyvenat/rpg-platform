@@ -255,7 +255,8 @@ def test_the_real_compose_file_passes_the_guard(tmp_path):
         (binds / 'hub-identity' / svc).mkdir(parents=True)
     for svc in ('hub', 'media', 'gm-agents'):
         (binds / 'provider-key' / svc).mkdir(parents=True)
-    for repo in ('rpg-hub', 'rpg-rules', 'rpg-media', 'rpg-characters', 'rpg-codex', 'rpg-gm-agents', 'rpg-table'):
+    for repo in ('rpg-hub', 'rpg-rules', 'rpg-media', 'rpg-characters', 'rpg-codex', 'rpg-gm-agents', 'rpg-table',
+                 'rpg-sante'):
         (root / '.build' / repo).mkdir(parents=True)
         (root / '.build' / repo / 'Dockerfile').write_text('FROM scratch\n')
     env = re.sub(r'(?m)^([A-Z][A-Z0-9_]*)=$', r'\1=essai', (ROOT / '.env.example').read_text())

@@ -28,6 +28,8 @@ Emplacements :
 | `GM_AGENTS_DB_PASSWORD` | `.env` | généré par `env-init` | rôle et base `gm_agents` (provisionnée, inutilisée) |
 | `BACKUP_AGE_RECIPIENT` | `.env` | clé **publique** age (non secrète, mais elle désigne qui peut lire les sauvegardes) | `scripts/backup.sh` |
 | `BACKUP_AGE_RECIPIENTS_FILE` | `.env` : chemin d'un fichier de clés publiques age, une par ligne | Julien | `scripts/backup.sh` |
+| `SANTE_PROBE_TOKEN` | `.env` (devient `RPG_SANTE_TOKEN` dans les sept services et `rpg-sante`) | généré par `env-init` ; à ajouter à la main dans un `.env` plus ancien : `python3 -c 'import secrets; print(secrets.token_hex(24))'` | `rpg-sante` : mesures détaillées et journaux de `GET /healthz` ; vide = le collecteur ne voit que la sonde publique |
+| `SANTE_API_TOKEN` | `.env` | généré par `env-init` (même commande à la main sinon) | API du collecteur `rpg-sante`, réservée au hub (page admin, voyant) ; vide = API fermée |
 | `RESTORE_AGE_IDENTITY` | variable d'environnement au moment de la restauration : chemin de l'identité **privée** age (ou `--identity`) | poste de Julien, copie hors site | `scripts/restore.sh` |
 
 Les mots de passe Postgres sont aussi intégrés aux URL de connexion `HUB_DATABASE_URL`, `CODEX_DATABASE_URL`,
