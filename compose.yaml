@@ -635,7 +635,7 @@ services:
   # ---------------------------------------------------------------- santé (collecteur, CDC Page santé lot 1)
   # Sonde /healthz de chaque service toutes les 30 s et relève leurs journaux toutes les 10 s (sante/README.md). Aucune route
   # Traefik : seul le réseau interne `sante` le joint ; son API est réservée au hub (SANTE_API_TOKEN). S'il tombe, les
-  # services continuent : ils ne lui envoient rien.
+  # services continuent : ils ne lui envoient rien. Alertes Pushover (lot 4) par le réseau de sortie `alertes`, à lui seul.
   rpg-sante:
     build:
       context: ${RPG_CONTEXT_ROOT:-.}/rpg-sante
@@ -655,8 +655,12 @@ services:
       SANTE_DOMAIN: ${PLATFORM_DOMAIN}
       RPG_SANTE_TOKEN: ${SANTE_PROBE_TOKEN:-}
       SANTE_API_TOKEN: ${SANTE_API_TOKEN:-}
+      # Alertes Pushover (production) : vides = alertes notées dans l'historique, rien n'est envoyé.
+      PUSHOVER_APP_TOKEN: ${PUSHOVER_APP_TOKEN:-}
+      PUSHOVER_USER_KEY: ${PUSHOVER_USER_KEY:-}
     networks:
       - sante
+      - alertes
 
 volumes:
   postgres_data:
@@ -683,3 +687,5 @@ networks:
   # Réseau interne de la page santé : le collecteur, les sept services qu'il sonde et le hub qui lit son API.
   sante:
     internal: true
+  # Sortie vers api.pushover.net, pour le seul collecteur rpg-sante : aucun service n'y est joignable.
+  alertes: {}

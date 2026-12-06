@@ -29,10 +29,10 @@ Chaque service vendore la bibliothèque d'identité commune `rpg-kit` (roue dans
 | `rpg-codex` | Codex | `rpg-codex-migrate` terminé, `rpg-hub` sain |
 | `rpg-gm-agents` | MJ IA | `rpg-hub`, `rpg-rules`, `rpg-characters`, `rpg-codex` et `rpg-media` sains |
 | `rpg-table` | Table | `rpg-postgres` et `rpg-hub` sains |
-| `rpg-sante` | Collecteur de santé (page santé, lot 1) : sonde `/healthz` des sept services toutes les 30 s, relève leurs journaux toutes les 10 s, calcule le voyant ; réseau interne `sante` seulement, sans route Traefik | — (tolère les services absents) |
+| `rpg-sante` | Collecteur de santé (page santé, lots 1, 4 et 5) : sonde `/healthz` des sept services toutes les 30 s, relève leurs journaux toutes les 10 s, calcule le voyant, envoie les alertes Pushover, garde 14 jours de détail puis un historique compressé jusqu'à 60 jours ; réseaux `sante` (interne) et `alertes` (sortie vers Pushover), sans route Traefik | — (tolère les services absents) |
 
-Réseaux : `proxy` (réseau externe `proxy-rpg`, Traefik ↔ services), `db` (interne, Postgres seulement) et `sante` (interne :
-le collecteur, les sept services et le hub). Volumes : `postgres_data`, `hub_data`, `rules_data`, `media_data`,
+Réseaux : `proxy` (réseau externe `proxy-rpg`, Traefik ↔ services), `db` (interne, Postgres seulement), `sante` (interne :
+le collecteur, les sept services et le hub) et `alertes` (sortie vers `api.pushover.net`, le collecteur seul). Volumes : `postgres_data`, `hub_data`, `rules_data`, `media_data`,
 `characters_data`, `codex_data`, `gm_agents_data`, `table_data`, `sante_data` (mesures et journaux de la page santé).
 
 ## Comment ils se parlent
@@ -50,7 +50,8 @@ le collecteur, les sept services et le hub). Volumes : `postgres_data`, `hub_dat
 - **Santé** : `rpg-sante` appelle `http://rpg-<service>:<port>/healthz` et `/healthz/journaux` sur le réseau `sante`, avec
   l'en-tête `Host` public du service et le jeton `SANTE_PROBE_TOKEN` ; `GET /healthz` renvoie aussi la version déployée
   (commit, argument de construction `RPG_VERSION` posé par `scripts/platform.sh`) et l'état de la base
-  ([contrat](../conventions-inter-services.md)). `scripts/backup.sh` y enregistre le résultat de chaque sauvegarde.
+  ([contrat](../conventions-inter-services.md)). `scripts/backup.sh` y enregistre le résultat de chaque sauvegarde. Les
+  alertes partent vers `https://api.pushover.net` par le réseau `alertes` (clé `PUSHOVER_*`, [4. Secrets](04-secrets.md)).
 - **Claude comme MJ** : connecteur OAuth du hub (`/oauth/claude/...`) et passerelle `https://gm-agents.<PLATFORM_DOMAIN>/claude/mcp`
   ([`../claude-mj.md`](../claude-mj.md)).
 - **Base** : hub, codex et table utilisent Postgres ; media, characters et gm-agents restent sur SQLite dans leur volume

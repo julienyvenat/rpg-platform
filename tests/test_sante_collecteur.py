@@ -289,7 +289,8 @@ def test_api_reservee_au_jeton_du_hub(api):
     port = api('jeton-api-test')
     statut, corps = _get(port, '/healthz')
     assert statut == 200 and corps['service'] == 'rpg-sante' and corps['version'] == 'b' * 40
-    for chemin in ('/api/v1/status', '/api/v1/services', '/api/v1/measures', '/api/v1/logs', '/api/v1/backup'):
+    for chemin in ('/api/v1/status', '/api/v1/services', '/api/v1/measures', '/api/v1/logs', '/api/v1/backup',
+                   '/api/v1/alerts', '/api/v1/history'):
         assert _get(port, chemin)[0] == 401
         assert _get(port, chemin, 'mauvais')[0] == 401
         assert _get(port, chemin, 'jeton-api-test')[0] == 200
@@ -298,6 +299,8 @@ def test_api_reservee_au_jeton_du_hub(api):
     statut, corps = _get(port, '/api/v1/measures?service=rpg-media&limit=0', 'jeton-api-test')
     assert statut == 422 and corps['error']['code'] == 'validation_error' and corps['request_id']
     assert _get(port, '/nulle-part', 'jeton-api-test')[1]['error']['code'] == 'not_found'
+    assert _get(port, '/api/v1/alerts', 'jeton-api-test')[1] == {'items': []}
+    assert _get(port, '/api/v1/history?service=rpg-media', 'jeton-api-test')[1] == {'items': []}
 
 
 def test_api_fermee_sans_jeton_configure(api):

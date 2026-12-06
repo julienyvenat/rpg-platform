@@ -1,6 +1,6 @@
 # rpg-sante — collecteur de la page santé
 
-CDC « Page santé de la plateforme », lot 1 (SA-2, SA-5, SA-8 à SA-11, SA-16). Contrat des services :
+CDC « Page santé de la plateforme », lots 1, 4 et 5 (SA-2, SA-5, SA-8 à SA-11, SA-13 à SA-21). Contrat des services :
 [`../docs/conventions-inter-services.md`](../docs/conventions-inter-services.md), section « Point de santé enrichi et
 collecte ». Bibliothèque standard Python seulement : aucune dépendance, image `python:3.12-slim`.
 
@@ -16,6 +16,18 @@ collecte ». Bibliothèque standard Python seulement : aucune dépendance, image
   orange si lent (médiane > 1 s), en échec depuis moins de 2 minutes, dépendance dégradée, fournisseur d'IA en échec sur la
   moitié de ses appels des 10 dernières minutes, file de 20 jobs ou plus, carte graphique injoignable, latence des joueurs
   > 1 s ; inconnu sans mesure ou si la collecte est arrêtée. Phrases FR + EN par fonction.
+- Alertes Pushover (`rpg_sante/alertes.py`, lot 4), vérifiées après chaque passe de mesures. **Urgent** (priorité 1, passe
+  les heures calmes de Pushover ; sur iPhone, activer « Critical Alerts » pour la haute priorité dans l'app afin de sonner
+  en mode silencieux) : production tombée (hub en panne) ; service en panne pendant une partie en cours, avec le nom de la
+  partie (relevé du hub, `metrics.sessions`, sinon identifiant des parties connectées de la table). **Normal** : service en
+  panne hors partie, sauvegarde échouée, carte graphique saturée (file ≥ 20 ou mémoire ≥ 95 %), fournisseur d'IA en échec
+  sur la moitié de ses appels des 10 dernières minutes, disque presque plein (< 10 % libre : volume du collecteur ou
+  stockage des médias). Un problème est signalé après **2 minutes** sans interruption, **une seule fois**, puis « Retour à
+  la normale » quand il a disparu depuis 1 minute. État en base (table `alerts`) : un redémarrage ne renvoie rien ; un envoi
+  raté est retenté à la passe suivante. Sans clé Pushover, les alertes sont notées sans être envoyées.
+- Rétention (lot 5), passe horaire : au-delà de **14 jours**, les mesures deviennent des créneaux de 5 minutes (relevés,
+  échecs, latence moyenne et maximale, table `measures_5min`) et seules les erreurs des journaux restent, compressées
+  (zlib, table `logs_archive`) ; au-delà de **60 jours**, tout est effacé (créneaux, erreurs, sauvegardes, alertes closes).
 
 Des mesures, seuls les champs du contrat sont gardés (liste blanche, `rpg_sante/stockage.py`) : une clé, un montant ou un
 nom envoyé par erreur n'est jamais enregistré. Les journaux arrivent filtrés par les services ; toute clé de nom sensible
@@ -33,6 +45,8 @@ est retirée en plus.
 | `GET /api/v1/measures?service=&since=&until=&limit=` | mesures horodatées, les plus récentes d'abord (limit ≤ 5 000) |
 | `GET /api/v1/logs?service=&level=&session_id=&user_id=&request_id=&since=&until=&limit=` | journaux ; `level` = gravité minimale (limit ≤ 1 000) |
 | `GET /api/v1/backup` | dernière sauvegarde : `at`, `ok`, `size_bytes` |
+| `GET /api/v1/alerts?since=&limit=` | alertes : `key`, `level` (`urgent`, `normal`), `title`, `detail`, `opened_at`, `sent_at`, `resolved_at`, `resolved_sent_at` |
+| `GET /api/v1/history?service=&since=&until=&limit=` | créneaux de 5 minutes au-delà de 14 jours : `samples`, `failures`, `latency_avg_ms`, `latency_max_ms` |
 
 Un lecteur du voyant affiche « état inconnu » si le collecteur ne répond pas ou si `computed_at` a plus de 90 s.
 
@@ -46,8 +60,11 @@ Un lecteur du voyant affiche « état inconnu » si le collecteur ne répond pas
 | `SANTE_API_TOKEN` | vide | jeton de l'API |
 | `SANTE_MEASURE_INTERVAL_S` / `SANTE_LOG_INTERVAL_S` | 30 / 10 | intervalles |
 | `SANTE_DATA_DIR` | `/var/lib/rpg-sante` | base SQLite `sante.sqlite` (volume `sante_data`) |
+| `SANTE_RETENTION_INTERVAL_S` | 3600 | intervalle de la passe de rétention |
+| `PUSHOVER_APP_TOKEN` / `PUSHOVER_USER_KEY` | vides | clé Pushover (production seulement) ; vides = aucune alerte envoyée |
 
-La rétention (14 jours détaillés, 60 jours compressés) arrive au lot 5 ; la page admin et le voyant au hub aux lots 2 et 3.
+`python -m rpg_sante alerte-test` envoie une notification de test (vérification de la clé après une mise en production).
+La page admin et le voyant sont au hub (lots 2 et 3).
 
 ## Surcoût
 
@@ -57,5 +74,7 @@ La rétention (14 jours détaillés, 60 jours compressés) arrive au lot 5 ; la 
 ## Tests
 
 `tests/test_sante_collecteur.py` (voyant orange sur lenteur simulée, rouge après 2 minutes, inconnu si la collecte est
-arrêtée, aucune clé ni montant dans les mesures, journaux filtrables, API fermée sans jeton) et
-`tests/test_sante_plateforme.py` (compose, version déployée, jetons).
+arrêtée, aucune clé ni montant dans les mesures, journaux filtrables, API fermée sans jeton),
+`tests/test_sante_alertes.py` (panne simulée de gm-agents en partie : une seule alerte urgente en 2 à 3 minutes puis
+retour à la normale ; alertes normales ; pas de doublon après redémarrage ou envoi raté), `tests/test_sante_retention.py`
+(compressé après 14 jours, effacé après 60) et `tests/test_sante_plateforme.py` (compose, version déployée, jetons).

@@ -1,9 +1,11 @@
 """python -m rpg_sante serve            collecteur (réglages par variables d'environnement, voir README)
-   python -m rpg_sante backup ok|failed [octets]   enregistre le résultat d'une sauvegarde (appelé par scripts/backup.sh)"""
+   python -m rpg_sante backup ok|failed [octets]   enregistre le résultat d'une sauvegarde (appelé par scripts/backup.sh)
+   python -m rpg_sante alerte-test       envoie une notification Pushover de test (clé de production vérifiée)"""
 import os
 import sys
 from pathlib import Path
 
+from rpg_sante.alertes import Alertes, envoyeur_pushover
 from rpg_sante.api import creer_serveur, version_deployee
 from rpg_sante.collecte import Collecteur, lire_cibles, maintenant_utc
 from rpg_sante.etat import iso
@@ -22,12 +24,23 @@ def main(argv):
             sys.exit('usage : python -m rpg_sante backup ok|failed [octets]')
         stockage().noter_sauvegarde(iso(maintenant_utc()), argv[1] == 'ok', int(argv[2]) if len(argv) == 3 else None)
         return
+    if commande == 'alerte-test':
+        envoyer = envoyeur_pushover(os.environ.get('PUSHOVER_APP_TOKEN', ''), os.environ.get('PUSHOVER_USER_KEY', ''))
+        if envoyer is None:
+            sys.exit('alerte-test : PUSHOVER_APP_TOKEN ou PUSHOVER_USER_KEY absent')
+        if not envoyer('Test des alertes JDR 4.0', 'Les alertes de la page santé arrivent bien.', 0):
+            sys.exit('alerte-test : Pushover injoignable ou clé refusée')
+        print('alerte-test : notification envoyée')
+        return
     if commande != 'serve':
         sys.exit(__doc__)
     env = os.environ
-    collecteur = Collecteur(stockage(), lire_cibles(env.get('SANTE_TARGETS', ''), env.get('SANTE_DOMAIN', '')),
+    base = stockage()
+    alertes = Alertes(base, envoyeur_pushover(env.get('PUSHOVER_APP_TOKEN', ''), env.get('PUSHOVER_USER_KEY', '')))
+    collecteur = Collecteur(base, lire_cibles(env.get('SANTE_TARGETS', ''), env.get('SANTE_DOMAIN', '')),
                             env.get('RPG_SANTE_TOKEN', ''), int(env.get('SANTE_MEASURE_INTERVAL_S', '30')),
-                            int(env.get('SANTE_LOG_INTERVAL_S', '10')))
+                            int(env.get('SANTE_LOG_INTERVAL_S', '10')), alertes=alertes,
+                            intervalle_retention=int(env.get('SANTE_RETENTION_INTERVAL_S', '3600')))
     serveur = creer_serveur(collecteur, env.get('SANTE_API_TOKEN', ''), port=int(env.get('SANTE_PORT', '8000')),
                             version=version_deployee())
     collecteur.demarrer()
