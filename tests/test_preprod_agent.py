@@ -27,6 +27,8 @@ def config(tmp_path):
     (preprod / '.git').mkdir()
     for repo in agent.REPOS[1:]:
         (preprod / repo / '.git').mkdir(parents=True)
+    (tmp_path / 'lib').mkdir()
+    (tmp_path / 'lib/VERSION').write_text('a' * 40 + '\n')  # commit de la copie installée (install.sh)
     return {**agent.DEFAULTS, 'PREPROD': str(preprod), 'LIB': str(tmp_path / 'lib'), 'LOG': str(tmp_path / 'log/agents.log'),
             'LOCK': str(tmp_path / 'agent.lock'), 'RENDER_USER': getpass.getuser()}
 
@@ -38,6 +40,9 @@ class Runner:
     def __call__(self, argv, env, capture=False, cwd=None):
         if argv[:3] == ['docker', 'network', 'inspect']:  # réseau Traefik de la préprod : traefik seul
             return SimpleNamespace(returncode=0, stdout='traefik ', stderr='')
+        if argv[0] == 'git':  # copie installée à jour (contrôle de VERSION) : ni action, ni appel noté
+            out = 'https://github.com/julienyvenat/rpg-platform.git' if 'get-url' in argv else 'a' * 40
+            return SimpleNamespace(returncode=0, stdout=out, stderr='')
         self.calls.append((argv, env, cwd))
         return SimpleNamespace(returncode=self.code, stdout='', stderr='')
 
@@ -564,3 +569,77 @@ def test_journaux_output_is_framed_and_cannot_break_out_of_a_code_block(config):
 def test_stream_command_splits_on_newline_only():
     lines = list(agent.stream_command(['printf', 'a\\rfausse\\nb\\n'], {'PATH': '/usr/bin:/bin'}))
     assert lines == ['a\rfausse\n', 'b\n']
+
+
+# --- copie installée (LIB) à jour avant de jouer un nouveau rpg-platform (YVE-289)
+
+@pytest.fixture
+def platform(config):
+    """rpg-platform de la préprod en vrai Git : v1 (installée), v2 (doc seule), v3 (surcharge de la démo changée)."""
+    root = Path(config['PREPROD'])
+    shutil.rmtree(root / '.git')
+    git(root, 'init', '-q', '-b', 'main')
+    git(root, 'config', 'user.email', 't@example.com')
+    git(root, 'config', 'user.name', 't')
+    git(root, 'remote', 'add', 'origin', 'https://github.com/julienyvenat/rpg-platform.git')
+    shas = {}
+    for name, path in (('v1', 'deploy/preprod/recette-demo.yaml'), ('v2', 'docs/note.md'),
+                       ('v3', 'deploy/preprod/recette-demo.yaml')):
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_text(name + '\n')
+        git(root, 'add', path)
+        git(root, 'commit', '-q', '-m', name)
+        shas[name] = git(root, 'rev-parse', 'HEAD')
+    git(root, 'update-ref', 'refs/remotes/origin/main', shas['v3'])
+    return root, shas
+
+
+def install(config, sha):
+    Path(config['LIB'], 'VERSION').write_text(sha + '\n')
+
+
+def test_deployer_refuses_a_platform_newer_than_the_installed_scripts(config, platform):
+    root, shas = platform
+    install(config, shas['v1'])
+    code, err, run = call(config, 'preprod', f'deployer rpg-platform={shas["v3"]}', GitRunner())
+    assert code == agent.REFUSED and 'en retard' in err and 'deploy/preprod/recette-demo.yaml' in err
+    assert 'install.sh' in err and shas['v3'][:12] in err
+    assert not [argv for argv, _, _ in run.calls if argv[0] != 'git']  # rien n'est déployé
+
+
+@pytest.mark.parametrize('installed, target', [('v1', 'v2'), ('v3', 'v3'), ('v3', 'v1')])
+def test_deployer_accepts_when_the_installed_copy_follows(config, platform, installed, target):
+    root, shas = platform
+    install(config, shas[installed])  # docs seules changées, même commit, ou copie plus récente que la cible
+    code, err, run = call(config, 'preprod', f'deployer rpg-platform={shas[target]}', GitRunner())
+    assert (code, err) == (0, '')
+    assert run.calls[-1][0][3:] == ['deploy', '--yes', f'rpg-platform={shas[target]}']
+
+
+def test_recette_demo_refuses_when_the_installed_copy_is_behind_the_preprod(config, platform):
+    root, shas = platform
+    git(root, 'checkout', '-q', shas['v3'])
+    install(config, shas['v1'])
+    code, err, run = call(config, 'recette', 'recette-demo', GitRunner())
+    assert code == agent.REFUSED and 'en retard' in err
+    assert not [argv for argv, _, _ in run.calls if argv[0] != 'git']
+    install(config, shas['v3'])
+    code, err, run = call(config, 'recette', 'recette-demo', GitRunner())
+    assert (code, err) == (0, '') and run.calls[-1][0][3:] == ['recette-demo']
+
+
+def test_unreadable_version_is_refused(config, platform):
+    root, shas = platform
+    Path(config['LIB'], 'VERSION').write_text('pas un commit\n')
+    code, err, _ = call(config, 'preprod', f'deployer rpg-platform={shas["v3"]}', GitRunner())
+    assert code == agent.REFUSED and 'VERSION' in err
+
+
+def test_etat_tells_whether_the_installed_copy_is_current(config, platform):
+    root, shas = platform
+    git(root, 'checkout', '-q', shas['v3'])
+    for installed, expected in (('v1', 'EN RETARD'), ('v3', 'à jour')):
+        install(config, shas[installed])
+        out = io.StringIO()
+        code = agent.main(['preprod'], {'SSH_ORIGINAL_COMMAND': 'etat'}, config, GitRunner(), io.StringIO(), out)
+        assert code == 0 and expected in out.getvalue(), out.getvalue()

@@ -73,6 +73,11 @@ RANDOM = re.compile(r'[A-Za-z0-9_+=-]{24,}')  # segment long d'aspect aléatoire
 HEX = re.compile(r'\b[0-9a-fA-F]{32,}\b')  # suite hexadécimale longue (jeton token_hex, clé) : masquée
 CONTROL = re.compile(r'\x1b\[[0-9;?]*[ -/]*[@-~]|[\x00-\x08\x0b-\x1f\x7f]')
 FENCE = '`' * 3
+# Parties de rpg-platform que la commande prend dans sa copie installée (LIB, posée par install.sh) et non dans la
+# préprod : un changement ici n'agit qu'après une réinstallation (YVE-289 : surcharge de la démo restée à l'ancienne).
+INSTALLED_PATHS = ('scripts', 'deploy', 'recette', 'sante')
+# Sous-commandes qui jouent le code de rpg-platform avec ces scripts : refusées si la copie installée est en retard.
+NEEDS_CURRENT_LIB = ('recette-claude', 'recette-demo', 'recette-demo-manuel')
 SECRET_FILES = ('.local/hub-identity', '.local/provider-key', '.local/preprod-comptes.json')  # sous $PREPROD
 
 
@@ -327,6 +332,62 @@ def resolve_targets(config, env, root, targets, run):
     return resolved
 
 
+def installed_version(config):
+    try:
+        version = (Path(config['LIB']) / 'VERSION').read_text().strip()
+    except OSError:
+        version = ''
+    return version if re.fullmatch(r'[0-9a-f]{40}', version) else None
+
+
+def installed_lag(config, env, root, target, run):
+    """Fichiers de INSTALLED_PATHS changés entre la copie installée et `target` (commit de rpg-platform) : [] si la copie
+    est à jour ou plus récente. Refus si la comparaison est impossible (VERSION illisible, commit inconnu)."""
+    version = installed_version(config)
+    if version is None:
+        raise Refused(f'copie installée sans VERSION lisible ({config["LIB"]}) : Julien doit relancer '
+                      'deploy/preprod/agent/install.sh')
+    git = ['git', '-C', str(root)]
+    if run([*git, 'merge-base', '--is-ancestor', target, version], env).returncode == 0:
+        return []
+    done = run([*git, 'diff', '--name-only', version, target, '--', *INSTALLED_PATHS], env, capture=True)
+    if done.returncode:
+        raise Refused(f'copie installée {version[:12]} : comparaison avec rpg-platform {target[:12]} impossible : Julien '
+                      'doit relancer deploy/preprod/agent/install.sh')
+    return done.stdout.split()
+
+
+def require_current_lib(config, env, root, target, run):
+    files = installed_lag(config, env, root, target, run)
+    if files:
+        shown = ', '.join(files[:5]) + (f' (+{len(files) - 5})' if len(files) > 5 else '')
+        raise Refused(f'copie installée des scripts ({installed_version(config)[:12]}) en retard sur rpg-platform '
+                      f'{target[:12]} : {len(files)} fichier(s) changé(s) : {shown}. Julien doit relancer '
+                      f'deploy/preprod/agent/install.sh au commit {target[:12]} ou plus récent, puis relancer cette étape')
+
+
+def platform_head(env, root, run):
+    done = run(['git', '-C', str(root), 'rev-parse', 'HEAD'], env, capture=True)
+    head = done.stdout.strip()
+    if done.returncode or not re.fullmatch(r'[0-9a-f]{40}', head):
+        raise Refused('rpg-platform : commit de la préprod illisible')
+    return head
+
+
+def installed_status(config, env, root, run):
+    """Ligne d'`etat` : la copie installée est-elle à jour pour le rpg-platform de la préprod ?"""
+    try:
+        head = platform_head(env, root, run)
+        files = installed_lag(config, env, root, head, run)
+    except Refused as exc:
+        return f'copie installée : indéterminée ({exc})'
+    version = installed_version(config)[:12]
+    if not files:
+        return f'copie installée : {version}, à jour pour rpg-platform {head[:12]}'
+    return (f'copie installée : {version}, EN RETARD sur rpg-platform {head[:12]} ({len(files)} fichier(s) de '
+            f'{", ".join(INSTALLED_PATHS)}) : Julien doit relancer install.sh')
+
+
 def _variants(value):
     """La valeur et ses formes encodées courantes dans un journal (URL, JSON, base64)."""
     import base64
@@ -470,7 +531,11 @@ def actions(config, sub, args, root, env, run):
     if sub == 'sauvegarder':
         return [[*platform, 'backup']]
     if sub == 'deployer':
-        return [[*platform, 'deploy', '--yes', *resolve_targets(config, env, root, args, run)]]
+        targets = resolve_targets(config, env, root, args, run)
+        for target in targets:  # le nouveau rpg-platform sera joué avec les scripts installés : ils doivent le suivre
+            if target.startswith('rpg-platform='):
+                require_current_lib(config, env, root, target.split('=', 1)[1], run)
+        return [[*platform, 'deploy', '--yes', *targets]]
     if sub == 'donnees-de-test':
         return [[*platform, 'preprod', 'seed']]
     if sub == 'sante':
@@ -491,6 +556,9 @@ def actions(config, sub, args, root, env, run):
             if m and not on_main(fetch_main(config, env, root, m[1], run), m[2], env, run):
                 raise Refused(f'MANIFEST : {m[1]} {m[2][:12]} absent de origin/main')
         return [[*platform, 'rollback', str(backup), '--identity', config['AGE_IDENTITY'], '--yes']]
+    if sub in NEEDS_CURRENT_LIB:
+        fetch_main(config, env, root, 'rpg-platform', run)  # VERSION peut être plus récente que le dernier fetch
+        require_current_lib(config, env, root, platform_head(env, root, run), run)
     if sub in ('recette-claude', 'recette-demo', 'recette-demo-capture', 'recette-demo-manuel'):
         return [[*platform, sub, *args]]
     raise Refused(sub)
@@ -553,6 +621,9 @@ def main(argv=None, environ=None, config=None, run=run_command, stderr=sys.stder
             code = run(action, env, cwd=str(root)).returncode
             if code:
                 break
+        if sub == 'etat':
+            stdout.flush()
+            print(installed_status(config, env, root, run), file=stdout)
         try:  # après l'action aussi : un lien posé par le code déployé est signalé tout de suite
             check_paths(root)
             try:
