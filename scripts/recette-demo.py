@@ -251,6 +251,14 @@ class Demo:
 
 
 # ------------------------------------------------------------------------------------------------ mises en place
+def seen(last):
+    """Dernier avancement de la scène et dernier passage de la préparation (compteurs, ou erreur de la commande)."""
+    prepared = last.get('préparation')
+    if isinstance(prepared, dict):
+        prepared = {'counts': prepared.get('counts')}
+    return f"dernier avancement : {last.get('scène')} ; dernière préparation : {str(prepared)[-400:]}"
+
+
 def setup_ai(d):
     """Partie au MJ IA de l'hôte : scénario préparé (scènes, ambiance), partie lancée, catalogue des scènes lu."""
     owner, slug = 'hote', d.slugs['ia']
@@ -262,13 +270,19 @@ def setup_ai(d):
     # ancien au plus récent) la ferait attendre derrière les autres (YVE-282).
     universe = 'universe/' + slug
     owners = [f'{universe}:scene/le-quai', f'{universe}:{universe}']
+    last = {}  # ce qui a été vu en dernier, pour dire pourquoi la scène n'est pas prête (YVE-283)
 
     def ready():
-        d.prepare(owners)
+        last['préparation'] = d.prepare(owners)
         progress = d.call(owner, 'GET', 'codex', f"/api/v1/universes/{slug}/preparation/progress?scenario_id={d.demo['scenario']}")
-        scene = next((s for s in progress.get('scenes') or [] if s.get('owner_id') == 'scene/le-quai'), None)
-        return scene and scene.get('state') == 'ready' and not scene.get('pending')
-    d.wait('préparation de la scène du quai', ready, timeout=240, every=3)
+        scene = last['scène'] = next((s for s in progress.get('scenes') or [] if s.get('owner_id') == 'scene/le-quai'), None)
+        return scene and (scene.get('state') == 'review' or scene.get('state') == 'ready' and not scene.get('pending'))
+    try:
+        d.wait('préparation de la scène du quai', ready, timeout=240, every=3)
+    except Failed as error:
+        raise Failed(f'{error} ; {seen(last)}') from None
+    if last['scène'].get('state') == 'review':  # un élément en erreur : attendre ne la rendra pas prête
+        raise Failed(f'préparation de la scène du quai : à revoir ; {seen(last)}')
     started = d.create_game('ia', owner, 'ai', ['joueur1', 'joueur2'])
     if (started.get('table') or {}).get('ai_gm') != 'connected':
         raise Failed(f"MJ IA non connecté au démarrage : {started.get('table')}")
@@ -865,12 +879,13 @@ def run_preprod(root, project, domain, seed, broken, captures, runner, paid=None
     demo = preprod.demo_package(team['mj'])
     container = f'{project}-rpg-gm-agents-1'
 
-    def prepare(owners):  # un passage de l'agent de préparation ; code 1 = médias encore en cours : l'avancement le dit
+    def prepare(owners):  # un passage de l'agent de préparation ; code 1 = éléments en échec, rapport gardé (sh)
         try:
-            runner(['docker', 'exec', container, 'rpg-gm-agents', 'prepare', '--limit', '50',
-                    *[arg for owner in owners for arg in ('--scene', owner)]])
-        except RuntimeError:
-            pass
+            return json.loads(runner(['docker', 'exec', container, 'sh', '-c', 'rpg-gm-agents prepare "$@" || [ $? -eq 1 ]',
+                                      'prepare', '--limit', '50',
+                                      *[arg for owner in owners for arg in ('--scene', owner)]]) or 'null')
+        except (RuntimeError, ValueError) as error:  # rendue, pas tue : l'échec de la mise en place la cite
+            return str(error)
     network = os.environ.get('RPG_AGENT_PROXY_NETWORK') or 'proxy-rpg-preprod'
     capture = docker_capture(project, domain, network, {r: (n, accounts[n]['password']) for r, n in PREPROD_USERS.items()},
                              captures)
@@ -939,7 +954,9 @@ def main(argv=None, root=ROOT, environ=None, runner=None, now=None, stdin=sys.st
     parser.add_argument('--claude', nargs=2, metavar=('MODÈLE', 'PLAFOND'),
                         help='Claude API sur demande : haiku ou sonnet, plafond en $ ; clé sur l’entrée standard')
     parser.add_argument('--out', help='dossier des résultats (défaut : RECETTE_DEMO_DIR, sinon .local/recettes-demo)')
-    args = parser.parse_args(argv)
+    # `capture -p <projet> <exécution> <étape>` (platform.sh) : positionnels après une option, refusés par
+    # parse_args avant Python 3.12 (Python du NAS)
+    args = parser.parse_intermixed_args(argv)
     ids = [s['id'] for s in checklist()]
     if args.casser and args.casser not in ids:
         print(f"erreur : étape inconnue : {args.casser} ; étapes : {', '.join(ids)}", file=sys.stderr)
