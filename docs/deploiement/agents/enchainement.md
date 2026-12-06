@@ -77,7 +77,7 @@ Chaque agent commente chaque étape dans le passage : commande, résultat attend
 Un échec en préprod est corrigé sans attendre Julien, sauf pour fusionner :
 
 1. L'agent de rapport rédige le rapport d'échec, crée la tâche `Correction préprod — <étape> (YVE-<passage>)` assignée à
-   l'Ingénieur JDR (étapes en échec, journaux, commits, état de la préprod) et **clôt le passage** sans demande de
+   l'Ingénieur JDR (étapes en échec, origine probable, journaux, commits, état de la préprod) et **clôt le passage** sans demande de
    confirmation : la préprod est libérée.
 2. L'Ingénieur JDR diagnostique et corrige par une PR (test qui reproduit l'échec, revue indépendante, CI verte).
    **Julien fusionne**, comme pour toute PR.
@@ -97,6 +97,17 @@ Texte à ajouter aux consignes de l'Ingénieur JDR et du Développeur JDR :
 > verte, et demande à Julien de la fusionner. Une fois fusionnée, clos la tâche : le passage suivant est créé comme
 > d'habitude et doit citer cette tâche dans ses Tâches livrées. Si la cause est hors du code (accès au NAS, clé, secret,
 > `sudo`, configuration de Julien), ne contourne rien : assigne la tâche à Julien en écrivant ce qu'il doit faire.
+>
+> L'**origine probable** de la description (commits et tâches qui ont introduit ou modifié le code en échec) est un point
+> de départ, pas une conclusion : vérifie-la avant de t'y fier.
+
+Texte à ajouter aussi aux consignes de l'Ingénieur JDR et du Développeur JDR, pour que l'origine d'un échec se
+retrouve :
+
+> **Clé de tâche dans les PR (JDR 4.0).** Le titre de chaque PR que tu ouvres contient la clé de la tâche Paperclip
+> qu'elle livre, entre parenthèses à la fin (« Démo de recette, lot 1 : joueurs simulés (YVE-238) ») ; une PR qui
+> livre plusieurs tâches les cite toutes. Fusionnée en squash, la PR garde ce titre dans le commit de `main` : l'agent de
+> rapport remonte ainsi d'un code en échec à sa tâche.
 
 ## Remise du rapport (AGD-14)
 
