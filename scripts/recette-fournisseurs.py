@@ -319,6 +319,12 @@ def usage(member):
     return page
 
 
+def session_alerts(member, session):
+    """Seuils des alertes du membre pour CETTE séance : les comptes de test gardent celles des recettes précédentes."""
+    return sorted(a.get('threshold') for a in usage(member).get('alerts') or []
+                  if a.get('scope') == 'session' and a.get('period') == 'session/' + session)
+
+
 def play(report, team, session, characters, **kw):
     """§14-3 et §14-4 : plafond de l'hôte, relève vers le joueur 1, alerte au seul payeur, accord retiré, MJ humain."""
     hote, j1, j2 = team['hote'], team['joueur1'], team['joueur2']
@@ -333,12 +339,11 @@ def play(report, team, session, characters, **kw):
         last = game.turns[-1]
         report.check('tour-termine-a-la-releve', last['status'] == 'completed' and any(last['narration']),
                      f"tour de la relève : {last['status']} {last['error'] or ''}")
-    alerts = [(a.get('scope'), a.get('threshold')) for a in usage(hote).get('alerts') or []]
-    report.check('alerte-80-pour-le-payeur', ('session', 80) in alerts and ('session', 100) in alerts,
-                 f"alertes de l'hôte : {alerts}")
+    alerts = session_alerts(hote, session)
+    report.check('alerte-80-pour-le-payeur', 80 in alerts and 100 in alerts, f"alertes de l'hôte pour la séance : {alerts}")
     for member in (j1, j2):
-        theirs = [(a.get('scope'), a.get('threshold')) for a in usage(member).get('alerts') or []]
-        report.check(f'pas-d-alerte-{member.name}', not theirs, f'alertes : {theirs}')
+        theirs = session_alerts(member, session)
+        report.check(f'pas-d-alerte-{member.name}', not theirs, f'alertes pour la séance : {theirs}')
     if relief is not None:
         turn = game.turn()
         report.check('tour-avec-la-cle-du-joueur1', turn['status'] == 'completed', f"{turn['status']} {turn['error'] or ''}")
@@ -354,17 +359,22 @@ def play(report, team, session, characters, **kw):
     report.check('mj-humain-apres-retrait', human is not None and 'console.taken_over' in turn['events']
                  and (turn['status'] == 'completed' or turn['error'] == 'ai_gm_handed_over'),
                  f"tour : {turn['status']} {turn['error'] or ''}, relève : {turn['relief']}, événements : {turn['events']}")
-    report.check('aucune-erreur-pour-les-joueurs', not any('error' in t['events'] for t in game.turns),
-                 'aucun événement « error » vu par un joueur')
+    # Erreur montrée à un joueur : `agent.error` (« le MJ IA est indisponible ») ou un tour qui n'aboutit pas ; seul le
+    # tour du passage de main peut finir sur le message guidé `ai_gm_handed_over`.
+    shown = [n for n, t in enumerate(game.turns, 1) if 'agent.error' in t['events'] or (
+        t['status'] != 'completed' and not (n == len(game.turns) and t['error'] == 'ai_gm_handed_over'))]
+    report.check('aucune-erreur-pour-les-joueurs', not shown, f'tours en erreur vus par un joueur : {shown}')
     return game.turns
 
 
-def costs(team):
-    """Coût mesuré (estimation du hub d'après l'usage renvoyé par Anthropic) de chaque payeur, pour cette recette."""
+def costs(team, session):
+    """Coût mesuré (estimation du hub d'après l'usage renvoyé par Anthropic) de chaque payeur, pour la séance de cette
+    recette seulement (les comptes de test gardent les parties des recettes précédentes)."""
     found = {}
     for role in ('hote', 'joueur1'):
         page = usage(team[role])
-        sessions = [s for g in page.get('games') or [] for s in g.get('sessions') or []]
+        sessions = [s for g in page.get('games') or [] for s in g.get('sessions') or []
+                    if s.get('session_id') == 'session/' + session]
         found[team[role].name] = {
             'spent_usd': round(sum(float(s.get('spent_usd') or 0) for s in sessions), 6),
             'calls': sum(int(s.get('calls') or 0) for s in sessions),
@@ -373,13 +383,23 @@ def costs(team):
     return found
 
 
-def cleanup(team):
-    """La clé de test ne reste jamais enregistrée chez un compte de test."""
+def cleanup(report, team, sleep=time.sleep):
+    """La clé de test ne reste jamais enregistrée chez un compte de test : supprimée, puis relue (contrôle)."""
     for member in team.values():
-        try:
-            member.browser('DELETE', f'/api/v1/me/ai-providers/{MODE}')
-        except Exception:  # noqa: BLE001 - au mieux : la recette rend son verdict quoi qu'il arrive
-            print(f'attention : clé de {member.name} non supprimée', file=sys.stderr)
+        gone = False
+        for attempt in range(5):
+            try:
+                status, _ = member.browser('DELETE', f'/api/v1/me/ai-providers/{MODE}')
+                if status in (200, 204, 404):
+                    status, page = member.browser('GET', '/api/v1/me/ai-providers')
+                    gone = status == 200 and not any(i.get('kind') == MODE for i in (page or {}).get('items') or [])
+                    if gone:
+                        break
+            except Exception:  # noqa: BLE001 - réseau : on réessaie, puis le contrôle échoue
+                pass
+            sleep(3 * (attempt + 1))  # route du hub republiée par Traefik, limite de débit
+        report.check(f'cle-supprimee-en-fin-{member.name}', gone, 'clé de test retirée du compte' if gone
+                     else 'ATTENTION : la clé de test est peut-être encore enregistrée sur ce compte')
 
 
 def close(hote, session):
@@ -443,16 +463,17 @@ def run_preprod(report, root, project, domain, key, cap):
         universe = preprod.seed_universe(team['hote'], preprod.GAMES[preprod.HOTE][0], demo)
         session, characters = game(report, team, universe, demo['scenario'], cap)
         turns = play(report, team, session, characters)
-        spent = costs(team)
+        spent = costs(team, session)
     finally:
         if session:
             close(team['hote'], session)
-        cleanup(team)
+        cleanup(report, team)
     logs = []
     for name in SERVICES:
         done = subprocess.run(['docker', 'logs', '--since', since, f'{project}-rpg-{name}-1'], capture_output=True,
                               text=True)
-        logs.append((f'journal rpg-{name}', done.stdout + done.stderr))
+        # Un journal illisible (conteneur absent, démon indisponible) n'est jamais compté comme lu.
+        logs.append((f'journal rpg-{name}', done.stdout + done.stderr if done.returncode == 0 else ''))
 
     def gm(values):
         done = subprocess.run(['docker', 'exec', *[a for k, v in values.items() for a in ('-e', f'{k}={v}')],
@@ -470,6 +491,7 @@ def run_local(report, key, cap, out, simulated=False):
         raise Refused(reason)
     for name in [n for n in os.environ if n.startswith('ANTHROPIC_')]:  # ex. en-têtes de la session de l'agent
         del os.environ[name]
+    os.environ.pop('RECETTE_FOURNISSEUR_SIMULE', None)  # simulé seulement sur demande (--simule)
     out.mkdir(mode=0o700, parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix='pile-', dir=out))
     master = tmp / 'cle-maitre' / 'master.key'  # clé maître jetable, la même pour le hub et gm-agents
@@ -491,7 +513,7 @@ def run_local(report, key, cap, out, simulated=False):
         universe = preprod.seed_universe(team['hote'], demo['universe']['id'].split('/', 1)[1], demo)
         session, characters = game(report, team, universe, demo['scenario'], cap)
         turns = play(report, team, session, characters)
-        spent = costs(team)
+        spent = costs(team, session)
     except BaseException:
         print(f'pile conservée pour diagnostic : {tmp} (journaux *.log)', file=sys.stderr)
         raise
@@ -499,7 +521,7 @@ def run_local(report, key, cap, out, simulated=False):
         if session:
             close(team['hote'], session)
         if team:
-            cleanup(team)
+            cleanup(report, team)
         stack.stop()
     logs = [(f'journal rpg-{name}', path.read_text(errors='replace')) for name, path in stack.logs.items()]
     plain = {k: v for k, v in os.environ.items() if not k.startswith(('PYTHONPATH', 'VIRTUAL_ENV'))}
@@ -536,8 +558,9 @@ def render(r):
 
 def finish(report, turns, spent, texts, logs, gm, key):
     report.check('aucune-cle-dans-les-reponses', not leaks(texts, key), f'{len(texts)} réponses lues : {leaks(texts, key)}')
-    report.check('aucune-cle-dans-les-journaux', not leaks(logs, key) and all(text for _, text in logs),
-                 f'{len(logs)} journaux lus : {leaks(logs, key)}')
+    unread = [name for name, text in logs if not text]
+    report.check('aucune-cle-dans-les-journaux', not leaks(logs, key) and not unread,
+                 f'{len(logs) - len(unread)} journaux lus, fuite : {leaks(logs, key)}, illisibles : {unread}')
     production_refusals(report, gm)
     return turns, spent
 

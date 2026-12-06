@@ -46,10 +46,10 @@ Chaque contrôle est noté « réussi » ou « ÉCHEC » dans `<dossier>/recette
 
 | Critère (§14) | Contrôles |
 |---|---|
-| 1. Clé enregistrée, testée, supprimée, jamais réaffichée | `cle-maitre`, `tester-cle-refusee` (clé invalide), `supprimer-cle`, `tester-cle-valide-*`, `cle-jamais-reaffichee-*` (4 derniers caractères seulement) |
+| 1. Clé enregistrée, testée, supprimée, jamais réaffichée | `cle-maitre`, `tester-cle-refusee` (clé invalide), `supprimer-cle`, `tester-cle-valide-*`, `cle-jamais-reaffichee-*` (4 derniers caractères seulement), `cle-supprimee-en-fin-*` (clé de test retirée et relue absente à la fin, même après un échec) |
 | 2. Partie créée, MJ IA avec le fournisseur du membre qui a accepté | `pas-de-demarrage-sans-accord` (409), `demande-acceptee-*`, `salon-hote-pret`, `mj-ia-connecte` |
-| 3. Plafonds respectés, alerte à 80 % au seul payeur | `alerte-80-pour-le-payeur` (80 et 100 chez l'hôte), `pas-d-alerte-*` (joueurs) |
-| 4. Plafond atteint ou accord retiré : relève, puis MJ humain, sans blocage | `releve-cle-annoncee` (« le MJ IA continue avec la clé de … », sans montant), `tour-termine-a-la-releve`, `tour-avec-la-cle-du-joueur1`, `accord-retire`, `mj-humain-apres-retrait` (l'hôte reprend la main, message guidé), `aucune-erreur-pour-les-joueurs` |
+| 3. Plafonds respectés, alerte à 80 % au seul payeur | `alerte-80-pour-le-payeur` (80 et 100 chez l'hôte), `pas-d-alerte-*` (joueurs) ; alertes et coût lus pour la séance de la recette seulement (les comptes de test gardent les précédentes) |
+| 4. Plafond atteint ou accord retiré : relève, puis MJ humain, sans blocage | `releve-cle-annoncee` (« le MJ IA continue avec la clé de … », sans montant), `tour-termine-a-la-releve`, `tour-avec-la-cle-du-joueur1`, `accord-retire`, `mj-humain-apres-retrait` (l'hôte reprend la main, message guidé), `aucune-erreur-pour-les-joueurs` (aucun `agent.error`, aucun tour qui n'aboutit pas hors passage de main) |
 | 5. Les joueurs voient le fournisseur et le destinataire | `salon-fournisseur-visible-*` (modèle, membre, `anthropic`, aucun montant) |
 | §13 Aucune clé dans les réponses ni les journaux | `aucune-cle-dans-les-reponses` (toutes les réponses reçues), `aucune-cle-dans-les-journaux` (journaux des 7 services : fichiers de la pile, `docker logs` en préprod) |
 | §13 Refus de démarrer en production | `production-refusee-*` (`platform.sh up` d'une production : faux fournisseur, clé Claude API de préprod, fournisseur du serveur → code 2 avant docker) et `gm-agents-refuse-*` (le service lui-même) |
@@ -66,4 +66,4 @@ d'après l'usage renvoyé par Anthropic (tarifs publics), appels et jetons par s
 
 Sans objet : la partie de démo tourne avec le faux fournisseur, sans clé de membre, donc sans choix de fournisseur ni
 relève. Cette recette en est le pendant, lancée par l'Agent de recette quand un passage le demande (« Recette Claude
-API : fournisseurs, plafond 0,04 $ »).
+API : fournisseurs, plafond 0.04 $ », avec un point décimal comme l'exige la commande restreinte).

@@ -49,7 +49,7 @@ passage.
    .value | ssh … recette-claude <modèle> <plafond>`. Si le passage demande la **démo de recette avec Claude API**, la
    fin de cette même commande devient `ssh … recette-demo --claude <modèle> <plafond>` (case 8 jouée avec Claude, au
    lieu du faux fournisseur). Si le passage demande la **recette des fournisseurs d'IA** (« fournisseurs, plafond
-   0,04 $ »), la fin devient `ssh … recette-fournisseurs <plafond>` (1 $ au plus ; elle dépense au plus deux fois ce
+   0.04 $ »), la fin devient `ssh … recette-fournisseurs <plafond>`, plafond écrit avec un point (`0.04`, 1 $ au plus ; elle dépense au plus deux fois ce
    plafond) : recopie dans le passage son tableau des contrôles et son coût mesuré ; code 1 (un contrôle en échec) est
    un échec de l'étape. Ne lance jamais ce `curl` seul, ne mets jamais la clé dans une
    variable, un fichier ou un commentaire. Note le coût réel.

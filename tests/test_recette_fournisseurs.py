@@ -101,8 +101,9 @@ def test_un_demarrage_admis_en_production_est_un_echec():
 class World:
     """Hub et table simulés : relève vers le joueur 1 au tour `relief_at`, MJ humain au tour suivant le retrait."""
 
-    def __init__(self, relief_at=3):
+    def __init__(self, relief_at=3, error_at=None):
         self.relief_at, self.turn, self.withdrawn, self.events, self.handed = relief_at, 0, False, [], False
+        self.error_at = error_at
 
     def act(self):
         self.turn += 1
@@ -113,6 +114,8 @@ class World:
                             ('action.failed', {'error_code': 'ai_gm_handed_over'})]
             return seq, 'failed', 'ai_gm_handed_over'
         self.events.append(('agent.narration', {'text': f'récit {self.turn}'}))
+        if self.turn == self.error_at:
+            self.events.append(('agent.error', {'code': 'service_unavailable'}))
         if self.turn == self.relief_at:
             self.events.append(('ai.provider_relief', {'outcome': 'key', 'member': 'joueur1', 'mode': 'claude_api'}))
         return seq, 'completed', None
@@ -138,8 +141,10 @@ class FakeMember:
 
     def browser(self, method, path, body=None):
         if path == '/api/v1/me/ai-usage':
-            alerts = [{'scope': 'session', 'threshold': 80}, {'scope': 'session', 'threshold': 100}]
-            return 200, {'alerts': alerts if self.name == 'hote' and self.world.turn >= self.world.relief_at else []}
+            # Les comptes de test gardent les alertes des recettes précédentes : elles ne comptent pas.
+            old = [{'scope': 'session', 'period': 'session/ancienne', 'threshold': t} for t in (80, 100)]
+            now = [{'scope': 'session', 'period': 'session/s1', 'threshold': t} for t in (80, 100)]
+            return 200, {'alerts': old + (now if self.name == 'hote' and self.world.turn >= self.world.relief_at else [])}
         if path == '/api/v1/me/ai-requests':
             return 200, {'items': [{'id': 'provider-consent/1', 'status': 'accepted'}]}
         if path.startswith('/api/v1/me/ai-requests/'):
@@ -161,9 +166,59 @@ def test_releve_puis_mj_humain_sans_erreur_pour_les_joueurs():
     assert turns[-1]['error'] == 'ai_gm_handed_over'
 
 
+def test_une_erreur_vue_par_un_joueur_fait_echouer_la_recette():
+    world, report = World(relief_at=3, error_at=2), rf.Report()
+    rf.play(report, team(world), 's1', ['c1', 'c2'], sleep=lambda s: None)
+    assert [c['id'] for c in report.checks if not c['ok']] == ['aucune-erreur-pour-les-joueurs']
+
+
 def test_sans_releve_la_recette_echoue_et_s_arrete(monkeypatch):
     monkeypatch.setattr(rf, 'MAX_TURNS', 4)
     world, report = World(relief_at=99), rf.Report()
     rf.play(report, team(world), 's1', ['c1', 'c2'], sleep=lambda s: None)
     failed = {c['id'] for c in report.checks if not c['ok']}
     assert {'releve-cle-annoncee', 'alerte-80-pour-le-payeur'} <= failed and world.turn <= 5
+
+
+def test_cout_mesure_de_la_seance_de_la_recette_seulement():
+    class Payer:
+        def __init__(self, name):
+            self.name = name
+
+        def browser(self, method, path, body=None):
+            return 200, {'games': [{'sessions': [
+                {'session_id': 'session/ancienne', 'spent_usd': 5, 'calls': 9, 'input_tokens': 9, 'output_tokens': 9},
+                {'session_id': 'session/s1', 'spent_usd': 0.03, 'calls': 4, 'input_tokens': 40, 'output_tokens': 8}]}]}
+    found = rf.costs({'hote': Payer('hote'), 'joueur1': Payer('joueur1')}, 's1')
+    assert found['hote'] == {'spent_usd': 0.03, 'calls': 4, 'input_tokens': 40, 'output_tokens': 8}
+
+
+class Deleting:
+    def __init__(self, answers):
+        self.name, self.answers, self.stored = 'hote', list(answers), True
+
+    def browser(self, method, path, body=None):
+        if method == 'DELETE':
+            status = self.answers.pop(0) if self.answers else 503
+            self.stored = self.stored and status not in (200, 204)
+            return status, None
+        return 200, {'items': [{'kind': 'claude_api'}] if self.stored else []}
+
+
+def test_la_cle_de_test_est_supprimee_puis_relue_meme_apres_un_503():
+    report, member = rf.Report(), Deleting([503, 204])
+    rf.cleanup(report, {'hote': member}, sleep=lambda s: None)
+    assert report.ok() and not member.stored
+
+
+def test_une_cle_de_test_restee_enregistree_fait_echouer_la_recette():
+    report = rf.Report()
+    rf.cleanup(report, {'hote': Deleting([])}, sleep=lambda s: None)
+    assert [c['id'] for c in report.checks if not c['ok']] == ['cle-supprimee-en-fin-hote']
+
+
+def test_un_journal_illisible_n_est_jamais_compte_comme_lu(monkeypatch):
+    monkeypatch.setattr(rf, 'production_refusals', lambda report, gm: None)
+    report = rf.Report()
+    rf.finish(report, [], {}, [('réponse', '{}')], [('journal rpg-hub', 'ok'), ('journal rpg-table', '')], None, KEY)
+    assert [c['id'] for c in report.checks if not c['ok']] == ['aucune-cle-dans-les-journaux']
