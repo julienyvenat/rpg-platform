@@ -55,7 +55,8 @@ En préprod, gm-agents est recréé au faux fournisseur (`deploy/preprod/recette
 sans cette surcharge, même en cas d'échec. La capture tourne dans un conteneur Playwright épinglé par empreinte, sur le
 seul réseau Traefik de la préprod ; le joueur s'y connecte avec son compte de test, comme dans un navigateur.
 
-Le rapport met les étapes échouées **en tête**, avec leur capture ; code 1 s'il y en a, 0 sinon, 2 si le lancement est
+Le rapport met les étapes échouées **en tête**, avec leur capture, ou « capture : non disponible (<raison>) » avec
+la dernière ligne d'erreur de docker ou du navigateur ; code 1 s'il y en a, 0 sinon, 2 si le lancement est
 refusé. Il ne contient ni secret MJ de la démo ni lien d'invitation. `--casser <étape>` fait échouer une étape
 volontairement, pour vérifier le rapport. Durée mesurée sur la pile locale : environ 2 minutes pour les 16 étapes.
 

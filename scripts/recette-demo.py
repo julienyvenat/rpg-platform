@@ -245,7 +245,10 @@ class Demo:
             result['seconds'] = round(self.clock() - begin, 1)
             if result['status'] == 'échouée' and self.capture and game in self.games:
                 g = self.games[game]
-                result['capture'] = self.capture(item['id'], g['players'][0], g['session'])
+                shot = self.capture(item['id'], g['players'][0], g['session'])
+                result['capture'] = shot is True
+                if shot is not True:  # la raison, dans le rapport : sans elle, une capture manquée ne se corrige pas
+                    result['capture_error'] = str(shot or 'raison inconnue')
             self.results.append(result)
         return self.results
 
@@ -412,6 +415,8 @@ def check_two_clicks(d):
 def check_fake_provider(d):
     """Faux fournisseur en mode démo (lot 4, PRS-7) : il joue le tour de la démo ; une partie normale n'est pas une démo,
     donc gm-agents la lui refuse en production (refus couvert par les tests de gm-agents : la recette le sert en dev)."""
+    if 'demo' not in d.games:
+        raise Failed('aucune démo ouverte : l’étape arrivee-deux-clics a échoué')
     status, texts = ai_action(d, 'joueur2', "Je descends du bateau et je regarde le phare.", game='demo')
     if status != 'completed' or not any(texts):
         raise Failed(f'tour du MJ IA de la démo : {status}, {len(texts)} narration(s)')
@@ -753,7 +758,8 @@ def render(r):
     if failed:
         lines += ['## Étapes échouées', '']
         for s in failed:
-            capture = f" — capture : `captures/{s['id']}.png`" if s.get('capture') else ' — capture : non disponible'
+            capture = f" — capture : `captures/{s['id']}.png`" if s.get('capture') else ' — capture : non disponible' + (
+                f" ({s['capture_error']})" if s.get('capture_error') else '')
             lines.append(f"- **{s['id']}** ({s['service']}) : {s['observed']}{capture}")
             lines.append(f"  - attendu : {s['expected']}")
         lines.append('')
@@ -825,7 +831,8 @@ def manual_sheet(demo):
 # ------------------------------------------------------------------------------------------------ captures
 def docker_capture(project, domain, network, accounts, folder, runner=subprocess.run):
     """Capture de l'écran du joueur dans un conteneur Playwright épinglé, relié au seul réseau Traefik de la préprod.
-    Rend la fonction `capture(étape, rôle, séance)` -> True si la capture est rangée. Jamais d'échec de la démo."""
+    Rend la fonction `capture(étape, rôle, séance)` -> True si la capture est rangée, sinon la raison (dernière ligne
+    d'erreur de docker ou du navigateur, sans le mot de passe). Jamais d'échec de la démo."""
     def capture(step, role, session):
         name, password = accounts[role]
         job = json.dumps({'hub': f'https://hub.{domain}', 'table': f'https://table.{domain}', 'session': session,
@@ -836,10 +843,14 @@ def docker_capture(project, domain, network, accounts, folder, runner=subprocess
                 '-v', f'{CAPTURE}:/capture.py:ro', CAPTURE_IMAGE, 'python3', '/capture.py']
         try:
             done = runner(argv, input=job.encode(), capture_output=True, timeout=180)
-        except (OSError, subprocess.TimeoutExpired):
-            return False
+        except subprocess.TimeoutExpired:
+            return 'délai de 180 s dépassé'
+        except OSError as error:
+            return f'docker : {error}'
         if done.returncode or not done.stdout.startswith(b'\x89PNG'):
-            return False
+            lines = [line for line in (done.stderr or b'').decode(errors='replace').splitlines() if line.strip()]
+            why = lines[-1].strip()[:300] if lines else f'code {done.returncode}, sortie sans PNG'
+            return why.replace(password, '[mot de passe retiré]')
         folder[step] = done.stdout
         return True
     return capture
@@ -858,8 +869,8 @@ def local_capture(stack, folder):
             folder[step] = shot({'hub': stack.urls['hub'], 'table': stack.urls['table'], 'session': session,
                                  'username': LOCAL_USERS[role], 'password': LOCAL_PASSWORD})
             return True
-        except Exception:  # noqa: BLE001 - une capture manquée ne change pas le verdict de l'étape
-            return False
+        except Exception as error:  # noqa: BLE001 - une capture manquée ne change pas le verdict de l'étape
+            return f'{type(error).__name__} : {str(error).splitlines()[0][:300] if str(error) else ""}'
     return capture
 
 
