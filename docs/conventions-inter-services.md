@@ -301,7 +301,7 @@ navigateur du compte admin ; aucun outil MCP ne la relaie.
 
 La table relit ce voyant toutes les 30 s avec son jeton de service et l'envoie
 en événement WebSocket `health.status` (`payload` = `level`, `message`,
-`notice`) à chaque connexion, juste après `state.snapshot`, puis à toutes les
+`notice`) à chaque connexion (après la reprise et `presence.updated`), puis à toutes les
 parties quand il change. Hub injoignable ou réponse illisible : `unknown`,
 jamais un faux vert.
 
