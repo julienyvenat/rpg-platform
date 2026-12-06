@@ -28,9 +28,10 @@ ROLES = {
     'preprod': ('etat', 'sauvegarder', 'deployer', 'donnees-de-test', 'sante', 'test-restauration', 'remettre',
                 'journaux'),
     'recette': ('etat', 'sante', 'securite-roles', 'recette-claude', 'recette-demo', 'recette-demo-capture',
-                'recette-demo-manuel', 'journaux'),
+                'recette-demo-manuel', 'recette-fournisseurs', 'journaux'),
 }
 CAPS = {'haiku': 2.0, 'sonnet': 10.0}  # CDC « Claude API pour les tests et la préprod » : plafond par lancement, en $
+PROVIDER_CAP = 1.0  # recette des fournisseurs d'IA : plafond de séance de l'hôte, en $ (scripts/recette-fournisseurs.py)
 DEFAULTS = {
     'PREPROD': '/srv/rpg-preprod',
     'LIB': '/usr/local/lib/rpg-preprod',
@@ -78,7 +79,7 @@ FENCE = '`' * 3
 # préprod : un changement ici n'agit qu'après une réinstallation (YVE-289 : surcharge de la démo restée à l'ancienne).
 INSTALLED_PATHS = ('scripts', 'deploy', 'recette', 'sante')
 # Sous-commandes qui jouent le code de rpg-platform avec ces scripts : refusées si la copie installée est en retard.
-NEEDS_CURRENT_LIB = ('recette-claude', 'recette-demo', 'recette-demo-manuel')
+NEEDS_CURRENT_LIB = ('recette-claude', 'recette-demo', 'recette-demo-manuel', 'recette-fournisseurs')
 SECRET_FILES = ('.local/hub-identity', '.local/provider-key', '.local/preprod-comptes.json')  # sous $PREPROD
 
 
@@ -170,6 +171,12 @@ def parse(role, command):
             raise Refused('recette-claude <haiku|sonnet> <plafond en $> attendu')
         if not 0 < float(args[1]) <= CAPS[args[0]]:
             raise Refused(f'plafond {args[1]} $ refusé : {CAPS[args[0]]:g} $ au plus en {args[0]}')
+        return sub, args
+    if sub == 'recette-fournisseurs':  # CDC Fournisseurs d'IA, lot 7 : plafond de séance de l'hôte, rien d'autre
+        if len(args) != 1 or not re.fullmatch(r'\d(\.\d{1,3})?', args[0]):
+            raise Refused('recette-fournisseurs <plafond de séance en $> attendu')
+        if not 0 < float(args[0]) <= PROVIDER_CAP:
+            raise Refused(f'plafond {args[0]} $ refusé : {PROVIDER_CAP:g} $ au plus')
         return sub, args
     if sub == 'recette-demo':  # démo de recette (CDC Parcours, lot 1) : graine, étape cassée, Claude API, rien d'autre
         usage = 'recette-demo [--graine <nombre>] [--casser <étape>] [--claude <haiku|sonnet> <plafond en $>] attendu'
@@ -566,7 +573,7 @@ def actions(config, sub, args, root, env, run):
     if sub in NEEDS_CURRENT_LIB:
         fetch_main(config, env, root, 'rpg-platform', run)  # VERSION peut être plus récente que le dernier fetch
         require_current_lib(config, env, root, platform_head(env, root, run), run)
-    if sub in ('recette-claude', 'recette-demo', 'recette-demo-capture', 'recette-demo-manuel'):
+    if sub in ('recette-claude', 'recette-demo', 'recette-demo-capture', 'recette-demo-manuel', 'recette-fournisseurs'):
         return [[*platform, sub, *args]]
     raise Refused(sub)
 

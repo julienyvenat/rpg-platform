@@ -98,6 +98,12 @@ def call(config, role, command, run=None):
     ('recette', 'recette-demo-capture ../preprod-comptes porte-jet-cache'),
     ('recette', 'recette-demo-capture recette-demo-20261204T101500Z'),
     ('recette', 'recette-demo-manuel --out /tmp'),
+    ('preprod', 'recette-fournisseurs 0.04'),     # recette des fournisseurs d'IA : réservée à l'agent de recette
+    ('recette', 'recette-fournisseurs'),
+    ('recette', 'recette-fournisseurs 1.5'),       # 1 $ au plus
+    ('recette', 'recette-fournisseurs 0'),
+    ('recette', 'recette-fournisseurs 0.04 --simule'),
+    ('recette', 'recette-fournisseurs local 0.04'),
 ])
 def test_refused_before_any_action(config, role, command):
     code, err, run = call(config, role, command)
@@ -127,6 +133,7 @@ def test_allowed_commands_use_the_installed_scripts_on_the_preprod(config):
         ('recette', 'recette-demo-capture recette-demo-20261204T101500Z porte-jet-cache'): [
             [lib, '-p', 'rpgplat-preprod', 'recette-demo-capture', 'recette-demo-20261204T101500Z', 'porte-jet-cache']],
         ('recette', 'recette-demo-manuel'): [[lib, '-p', 'rpgplat-preprod', 'recette-demo-manuel']],
+        ('recette', 'recette-fournisseurs 0.04'): [[lib, '-p', 'rpgplat-preprod', 'recette-fournisseurs', '0.04']],
     }
     for (role, command), argvs in expected.items():
         code, err, run = call(config, role, command)
