@@ -211,13 +211,19 @@ sys.exit(0 if d['keys'] else 1)"; then pass "rpg-$s récupère le JWKS du hub en
   done
 fi
 
-echo "== 9. Réseau dédié : aucun service sur net-multimedia (ni sur un autre réseau que proxy dédié + db)"
+echo "== 9. Réseau dédié : aucun service sur net-multimedia (ni sur un autre réseau que proxy dédié + db + sante interne)"
 PROXY_NET="${TRAEFIK_NETWORK:-$(env_value TRAEFIK_NETWORK)}"
 [ -n "$PROXY_NET" ] && [ "$PROXY_NET" != net-multimedia ] && pass "TRAEFIK_NETWORK = $PROXY_NET (dédié, pas net-multimedia)" || fail "TRAEFIK_NETWORK = ${PROXY_NET:-vide} (doit être un réseau dédié, pas net-multimedia)"
+# Réseau de la page santé (compose.yaml, `internal: true`) : collecteur rpg-sante et services qu'il sonde. Admis
+# seulement s'il est interne (sans sortie) ; sinon il est refusé comme tout autre réseau.
+SANTE_NET="${PROJECT}_sante"
+sante_internal="$(docker_run network inspect -f '{{.Internal}}' "$SANTE_NET" 2>/dev/null)"
 for s in $APPS; do
   nets="$(docker_run inspect -f '{{range $n, $v := .NetworkSettings.Networks}}{{$n}} {{end}}' "$(cid "rpg-$s")")"
   bad=""
-  for n in $nets; do [ "$n" = "$PROXY_NET" ] || [ "$n" = "${PROJECT}_db" ] || bad="$bad $n"; done
+  for n in $nets; do
+    [ "$n" = "$PROXY_NET" ] || [ "$n" = "${PROJECT}_db" ] || { [ "$n" = "$SANTE_NET" ] && [ "$sante_internal" = true ]; } || bad="$bad $n"
+  done
   if [ -z "$bad" ] && [[ " $nets " != *" net-multimedia "* ]]; then pass "rpg-$s : réseaux = $nets"; else fail "rpg-$s : réseau(x) non autorisé(s) :$bad (réseaux : $nets)"; fi
 done
 
