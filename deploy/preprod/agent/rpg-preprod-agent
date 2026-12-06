@@ -375,10 +375,16 @@ def platform_head(env, root, run):
 
 
 def installed_status(config, env, root, run):
-    """Ligne d'`etat` : la copie installée est-elle à jour pour le rpg-platform de la préprod ?"""
+    """Ligne d'`etat` : la copie installée est-elle à jour pour le rpg-platform de la préprod ? Si le clone de la préprod
+    ne connaît pas encore le commit installé (installé depuis un main plus récent que son dernier fetch), il récupère
+    origin/main puis compare de nouveau."""
     try:
         head = platform_head(env, root, run)
-        files = installed_lag(config, env, root, head, run)
+        try:
+            files = installed_lag(config, env, root, head, run)
+        except Refused:
+            fetch_main(config, env, root, 'rpg-platform', run)
+            files = installed_lag(config, env, root, head, run)
     except Refused as exc:
         return f'copie installée : indéterminée ({exc})'
     version = installed_version(config)[:12]
