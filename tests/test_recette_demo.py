@@ -355,6 +355,74 @@ def test_la_mise_en_place_ia_ne_prepare_que_la_scene_attendue_et_le_stock_de_l_u
     assert asked == [['universe/cote-ia:scene/le-quai', 'universe/cote-ia:universe/cote-ia']]
 
 
+def ai_setup(scene, prepared):
+    """Mise en place « ia » dont l'avancement rend toujours `scene` et la préparation `prepared` ; horloge de 10 s par appel."""
+    class Hote:
+        def api(self, method, service, path, body=None):
+            return 200, {}
+    ticks = iter(range(0, 10_000, 10))
+    calls = []
+    d = rd.Demo({'hote': Hote()}, DEMO, 7, slugs={'ia': 'cote-ia'}, prepare=lambda owners: calls.append(owners) or prepared,
+                sleep=lambda s: None, clock=lambda: next(ticks))
+    d.call = lambda *a, **kw: {'scenes': [scene]}
+    return d, calls
+
+
+def test_la_scene_jamais_prete_dit_son_dernier_etat_et_la_derniere_preparation():
+    """YVE-283 : « rien après 240 s » ne disait pas pourquoi. L'échec rapporte ce qui a été vu en dernier."""
+    d, _ = ai_setup({'owner_id': 'scene/le-quai', 'state': 'in_progress', 'pending': True, 'counts': {'ambiance': 1},
+                     'errors': 0}, 'code 2 : rpg-gm-agents: The codex preparation queue is not available (queue_forbidden)')
+    with pytest.raises(rd.Failed) as failed:
+        rd.setup_ai(d)
+    assert 'rien après 240 s' in str(failed.value)
+    assert 'in_progress' in str(failed.value) and "'pending': True" in str(failed.value)
+    assert 'queue_forbidden' in str(failed.value)
+
+
+def test_une_scene_a_revoir_echoue_tout_de_suite_avec_ses_erreurs():
+    d, calls = ai_setup({'owner_id': 'scene/le-quai', 'state': 'review', 'pending': False, 'counts': {'image': 2},
+                         'errors': 1}, {'counts': {'failed': 1}})
+    with pytest.raises(rd.Failed, match='à revoir') as failed:
+        rd.setup_ai(d)
+    assert len(calls) == 1 and "'errors': 1" in str(failed.value) and "'failed': 1" in str(failed.value)
+
+
+def test_la_preparation_en_preprod_rend_son_erreur_au_lieu_de_la_taire(tmp_path, monkeypatch, capsys):
+    seen = {}
+
+    def runner(argv, env=None):
+        if 'prepare' in argv:
+            raise RuntimeError('docker exec rpgplat-preprod-rpg-gm-agents-1 rpg-gm-agents prepare … : code 2 : '
+                               'rpg-gm-agents: The codex preparation queue is not available (queue_forbidden)')
+        return ''
+    monkeypatch.setattr(rd.preprod, 'Member', lambda platform, name, password: name)
+    monkeypatch.setattr(rd.preprod, 'demo_package', lambda member: DEMO)
+
+    def play(team, demo, seed, **kw):
+        seen['prepared'] = kw['prepare'](['universe/cote-des-brumes-ia:scene/le-quai'])
+        return rd.Demo(team, demo, seed, slugs=kw['slugs'], prepare=kw['prepare'])
+    monkeypatch.setattr(rd, 'play', play)
+    rd.main(['preprod', '-p', 'rpgplat-preprod'], root=preprod_root(tmp_path), environ={}, runner=runner, now=NOW)
+    assert 'code 2' in seen['prepared'] and 'queue_forbidden' in seen['prepared']
+
+
+def test_la_capture_se_demande_avec_le_projet_avant_l_execution(tmp_path, capsys):
+    """`platform.sh recette-demo-capture` passe `capture -p <projet> <exécution> <étape>` : argparse avant 3.12 refusait
+    les positionnels placés après l'option (« unrecognized arguments », YVE-283)."""
+    folder = tmp_path / 'recette-demo-20261204T150000Z' / 'captures'
+    folder.mkdir(parents=True)
+    (folder / 'combat-zone.png').write_bytes(b'\x89PNG')
+    out = io.BytesIO()
+    monkey_stdout = type('Out', (), {'buffer': out})()
+    old, sys.stdout = sys.stdout, monkey_stdout
+    try:
+        code = rd.main(['capture', '-p', 'rpgplat-preprod', 'recette-demo-20261204T150000Z', 'combat-zone',
+                        '--out', str(tmp_path)], root=tmp_path, environ={})
+    finally:
+        sys.stdout = old
+    assert code == 0 and out.getvalue() == b'\x89PNG'
+
+
 def test_deux_executions_de_la_liste_avec_la_meme_graine_donnent_le_meme_deroule(monkeypatch):
     """PRS-18 sur le déroulé entier : dés d'une commande de règles et case tirée, verdicts, dans l'ordre de la liste."""
     def attack(d):
