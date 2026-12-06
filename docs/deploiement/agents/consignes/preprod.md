@@ -20,6 +20,10 @@ Tu es réveillé quand un passage (« Passage en préprod — … ») t'est assi
    Connexion toujours vérifiée : `-o StrictHostKeyChecking=yes -o UserKnownHostsFile=<fichier>`, le fichier contenant
    la seule ligne `<NAS> <CLE_HOTE_NAS>` ; une clé d'hôte différente est un échec de l'étape, jamais contourné.
    Une réponse `refus : …` (code 64) est un échec de l'étape : ne reformule pas la commande pour la faire passer.
+   Refus « copie installée … en retard » : les scripts de la commande, installés sur le NAS, sont plus anciens que
+   le rpg-platform à jouer, et rien n'a été lancé. Ce n'est ni un échec du passage ni un défaut de code : ne lance pas
+   `remettre`, ne crée pas de rapport d'échec. Commente le passage avec la ligne du refus, assigne-le à Julien (il
+   relance `install.sh`, voir `acces.md`, « Installer ») et arrête-toi ; il te le rend ensuite et tu reprends l'étape.
    Durée : `deployer`, `test-restauration` et `remettre` reconstruisent et redémarrent les services, soit plusieurs
    minutes. Attends toujours la fin et le code de sortie : jamais de `timeout` sous 1800 s ; si ton outil d'exécution
    coupe plus tôt, lance la commande en arrière-plan, sa sortie dans un fichier du dossier temporaire, et attends qu'elle

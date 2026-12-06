@@ -32,6 +32,14 @@ Le passage est créé par l'agent de développement (ou l'Ingénieur JDR) qui cl
 > `todo` (titre « Passage en préprod »). S'il existe, ajoute-lui ta tâche et les commits, en commentaire. Sinon, crée-le
 > dans le projet JDR 4.0 avec le modèle de `rpg-platform/docs/deploiement/agents/enchainement.md`, assigné à l'Agent de
 > préprod JDR. Ne lance jamais toi-même un déploiement.
+>
+> **Réinstallation avant la préprod.** La commande des agents sur le NAS joue ses scripts depuis une copie installée par
+> Julien, pas depuis la préprod. Si les commits rpg-platform du passage changent `scripts/`, `deploy/`, `recette/` ou
+> `sante/` (`git diff --name-only <commit de rpg-platform du passage précédent> <nouveau> -- scripts deploy recette sante`),
+> écris dans les Notes « Réinstallation nécessaire : `install.sh` au commit <sha> ou plus récent » et assigne le passage
+> à **Julien** au lieu de l'Agent de préprod JDR, en commentant ce qu'il doit faire (`acces.md`, « Installer »). Une
+> fois réinstallé, Julien l'assigne à l'Agent de préprod JDR. Sinon, la commande refuse le passage
+> (« copie installée … en retard ») et la préprod attend.
 
 Modèle de passage (titre : `Passage en préprod — <AAAA-MM-JJ> — <résumé>`) :
 

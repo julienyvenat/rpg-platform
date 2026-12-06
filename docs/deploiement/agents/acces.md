@@ -92,6 +92,11 @@ Paperclip, ou y copier un `.env`. L'accès à Docker vaut un accès administrate
   - vide les caches BuildKit (`RUN --mount=type=cache`, partagés avec la production par le même démon Docker) avant et
     après chaque construction de la préprod : la production ne réutilise jamais ce qu'un Dockerfile de `main` y a écrit ;
   - n'exécute qu'une action à la fois (verrou ; `etat` n'est jamais bloqué) ;
+  - prend ses scripts dans sa **copie installée** (`/usr/local/lib/rpg-preprod`, commit dans `VERSION`), pas dans la
+    préprod : un changement de `scripts/`, `deploy/`, `recette/` ou `sante/` n'agit qu'après une réinstallation.
+    `deployer rpg-platform=<commit>` et `recette-demo`, `recette-claude`, `recette-demo-manuel` sont refusés
+    (« copie installée … en retard ») tant que la copie est plus ancienne que ce rpg-platform pour ces dossiers ;
+    `etat` le dit sur sa dernière ligne (« à jour » ou « EN RETARD »). Julien relance alors l'installation ci-dessous ;
   - écrit chaque appel dans le journal du NAS (voir [Journal](#journal)).
 - Docker sans root (rootless) n'est pas retenu : la préprod doit rejoindre le réseau `proxy-rpg` du Traefik du NAS, qui
   appartient au Docker de root.
@@ -135,7 +140,9 @@ rangé dans `/etc/rpg-preprod/git-credentials` (root, 600) : les origines de `$P
 
 ## Installer
 
-Par Julien, en root, sur le NAS, après relecture et fusion du lot 1, depuis un clone de `rpg-platform` à jour :
+Par Julien, en root, sur le NAS, après relecture et fusion du lot 1, depuis un clone de `rpg-platform` à jour (jamais
+depuis le dossier de la préprod), puis **à nouveau après chaque fusion qui touche `scripts/`, `deploy/`, `recette/` ou
+`sante/`** : sans quoi la commande refuse de déployer ce rpg-platform ou d'y jouer la démo (voir plus haut) :
 
 ```bash
 git fetch && sudo bash deploy/preprod/agent/install.sh --preprod <dossier de la préprod> \

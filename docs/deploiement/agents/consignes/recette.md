@@ -31,6 +31,10 @@ passage.
    Connexion toujours vérifiée : `-o StrictHostKeyChecking=yes -o UserKnownHostsFile=<fichier>`, le fichier contenant
    la seule ligne `<NAS> <CLE_HOTE_NAS>` ; une clé d'hôte différente est un échec de l'étape, jamais contourné.
    Une réponse `refus : …` (code 64) est un échec de l'étape : ne reformule pas la commande pour la faire passer.
+   Refus « copie installée … en retard » : les scripts de la commande, installés sur le NAS, sont plus anciens que
+   le rpg-platform à jouer, et rien n'a été lancé. Ce n'est ni un échec du passage ni un défaut de code : ne lance pas
+   `remettre`, ne crée pas de rapport d'échec. Commente le passage avec la ligne du refus, assigne-le à Julien (il
+   relance `install.sh`, voir `acces.md`, « Installer ») et arrête-toi ; il te le rend ensuite et tu reprends l'étape.
 3. **Recette Claude API**, seulement si le passage la demande : modèle et plafond du passage, jamais plus de **2 $** en
    Haiku ni **10 $** en Sonnet, et jamais au-delà de **20 $** dépensés dans la journée (fais le total des passages du jour
    avant de lancer). La clé se lit et se passe **dans une seule commande**, qui ne l'affiche jamais (la commande exacte est
