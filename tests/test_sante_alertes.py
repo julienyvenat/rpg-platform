@@ -160,6 +160,16 @@ def test_un_envoi_rate_arrete_les_envois_de_la_passe(stockage):
     assert len(tentatives) == 1
 
 
+def test_les_alertes_urgentes_partent_en_premier(stockage):
+    """Une alerte normale que Pushover refuse ne retient jamais une urgente plus récente."""
+    vus = []
+    alertes = Alertes(stockage, lambda titre, message, priorite: vus.append(titre) or False, disque=lambda: None)
+    stockage.ouvrir_alerte('sauvegarde', 'normal', 'Sauvegarde échouée', '', '2026-12-05T21:00:00.000Z')
+    stockage.ouvrir_alerte('panne:rpg-hub', 'urgent', 'Production tombée', '', '2026-12-05T21:05:00.000Z')
+    alertes.notifier(T0)
+    assert vus == ['URGENT — Production tombée']
+
+
 def test_alertes_normales_sauvegarde_gpu_ia_disque(stockage):
     """SA-15 et alerte disque : sauvegarde échouée, carte graphique saturée, fournisseur d'IA en erreur, disque plein."""
     media = corps_sante('rpg-media', metrics={

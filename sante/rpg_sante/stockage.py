@@ -264,7 +264,8 @@ class Stockage:
     def alertes_a_notifier(self):
         """Alertes ouvertes pas encore envoyées, et retours à la normale d'alertes envoyées pas encore annoncés."""
         return self._lire('SELECT * FROM alerts WHERE (sent_at IS NULL AND resolved_at IS NULL) OR '
-                          '(sent_at IS NOT NULL AND resolved_at IS NOT NULL AND resolved_sent_at IS NULL) ORDER BY id')
+                          '(sent_at IS NOT NULL AND resolved_at IS NOT NULL AND resolved_sent_at IS NULL) '
+                          "ORDER BY resolved_at IS NULL AND level = 'urgent' DESC, id")  # urgentes d'abord
 
     def disque(self):
         """(libre, total) en octets du volume de la base ; None s'il est illisible."""
