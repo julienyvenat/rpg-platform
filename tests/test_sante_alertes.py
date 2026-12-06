@@ -1,5 +1,6 @@
 """Alertes Pushover du collecteur (CDC Page santé, lot 4, SA-13 à SA-17) : urgent / normal, seuil 2 minutes, une seule
 alerte par problème, puis retour à la normale."""
+import http.client
 import json
 import sys
 import urllib.parse
@@ -118,11 +119,45 @@ def test_partie_en_cours_lue_sur_la_table_si_le_hub_ne_dit_rien(stockage):
     assert pushover.envois[0]['message'] == 'Partie en cours : « session/6f1c ».' and pushover.envois[0]['priorite'] == 1
 
 
-def test_dependance_en_panne(stockage):
-    hub = corps_sante('rpg-hub', status='degraded', dependencies={'database': {'status': 'down', 'latency_ms': 5}})
-    c, _, horloge, pushover, _ = pile(stockage, {'rpg-hub': hub})
-    passer(c, horloge, 150)
-    assert pushover.envois[0]['titre'] == 'URGENT — Production tombée (rpg-hub : database en panne)'
+def test_base_en_panne_une_seule_alerte_pour_tous_les_services(stockage):
+    """SA-17 : Postgres tombé = un problème, même si le hub, la table et le codex le signalent chacun."""
+    base = {'database': {'status': 'down', 'latency_ms': 5}}
+    corps = {nom: corps_sante(nom, status='degraded', dependencies=base) for nom in ('rpg-hub', 'rpg-table')}
+    c, _, horloge, pushover, _ = pile(stockage, corps)
+    passer(c, horloge, 300)
+    assert pushover.envois == [{'titre': 'URGENT — Production tombée (database en panne : rpg-hub, rpg-table)',
+                                'message': 'Aucune partie en cours.', 'priorite': 1}]
+
+
+def test_panne_normale_devient_urgente_si_une_partie_commence(stockage):
+    """SA-14 : la partie commence pendant la panne : l'alerte est renvoyée une fois, en urgent."""
+    hub = corps_sante('rpg-hub', metrics={'sessions': []})
+    c, reseau, horloge, pushover, corps = pile(stockage, {'rpg-hub': hub})
+    c.ouvrir = ReseauPartiel(reseau, 'rpg-gm-agents')
+    passer(c, horloge, 180)
+    assert [e['priorite'] for e in pushover.envois] == [0]
+    hub['metrics'] = {'sessions': [{'session_id': 'session/6f1c', 'name': 'Le Phare des Brumes'}]}
+    passer(c, horloge, 300)
+    assert pushover.envois[1] == {'titre': 'URGENT — rpg-gm-agents ne répond plus',
+                                  'message': 'Partie en cours : « Le Phare des Brumes ».', 'priorite': 1}
+    assert len(pushover.envois) == 2 and len(stockage.alertes()) == 1
+    hub['metrics'] = {'sessions': []}  # la partie finit, la panne dure : rien de plus
+    passer(c, horloge, 300)
+    assert len(pushover.envois) == 2
+
+
+def test_un_envoi_rate_arrete_les_envois_de_la_passe(stockage):
+    """Pushover qui ne répond pas ne retarde la passe que d'un envoi : les autres attendent la passe suivante."""
+    tentatives = []
+
+    def envoyer(*_):
+        tentatives.append(1)
+        return False
+    alertes = Alertes(stockage, envoyer, disque=lambda: None)
+    for cle in ('a', 'b', 'c'):
+        stockage.ouvrir_alerte(cle, 'normal', cle, '', '2026-12-05T21:00:00.000Z')
+    alertes.notifier(T0)
+    assert len(tentatives) == 1
 
 
 def test_alertes_normales_sauvegarde_gpu_ia_disque(stockage):
@@ -218,10 +253,11 @@ def test_envoyeur_pushover_requete(monkeypatch):
     assert recu['corps']['token'] == ['jeton-app'] and recu['corps']['user'] == ['cle-utilisateur']
     assert recu['corps']['priority'] == ['1'] and len(recu['corps']['title'][0]) == 250
 
-    def refus(*_, **__):
-        raise OSError('réseau')
-    monkeypatch.setattr(Ouvreur, 'open', refus)
-    assert envoyer('titre', 'message', 0) is False
+    for erreur in (OSError('réseau'), http.client.IncompleteRead(b''), http.client.BadStatusLine('x')):
+        def refus(*_, erreur=erreur, **__):
+            raise erreur
+        monkeypatch.setattr(Ouvreur, 'open', refus)
+        assert envoyer('titre', 'message', 0) is False
 
 
 

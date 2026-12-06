@@ -23,8 +23,11 @@ collecte ». Bibliothèque standard Python seulement : aucune dépendance, image
   panne hors partie, sauvegarde échouée, carte graphique saturée (file ≥ 20 ou mémoire ≥ 95 %), fournisseur d'IA en échec
   sur la moitié de ses appels des 10 dernières minutes, disque presque plein (< 10 % libre : volume du collecteur ou
   stockage des médias). Un problème est signalé après **2 minutes** sans interruption, **une seule fois**, puis « Retour à
-  la normale » quand il a disparu depuis 1 minute. État en base (table `alerts`) : un redémarrage ne renvoie rien ; un envoi
-  raté est retenté à la passe suivante. Sans clé Pushover, les alertes sont notées sans être envoyées.
+  la normale » quand il a disparu depuis 1 minute. Une dépendance en panne chez plusieurs services (Postgres) est une seule
+  alerte ; une alerte normale devenue urgente (une partie commence pendant la panne) est renvoyée une fois, en urgent. État
+  en base (table `alerts`) : un redémarrage ne renvoie rien ; un envoi raté arrête les envois de la passe (une seule
+  attente de 10 s au plus) et est retenté à la suivante. Sans clé Pushover, les alertes sont notées sans être envoyées.
+  La dernière sauvegarde notée n'est jamais effacée.
 - Rétention (lot 5), passe horaire : au-delà de **14 jours**, les mesures deviennent des créneaux de 5 minutes (relevés,
   échecs, latence moyenne et maximale, table `measures_5min`) et seules les erreurs des journaux restent, compressées
   (zlib, table `logs_archive`) ; au-delà de **60 jours**, tout est effacé (créneaux, erreurs, sauvegardes, alertes closes).

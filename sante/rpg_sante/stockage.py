@@ -208,10 +208,12 @@ class Stockage:
                 clauses.append(sql)
                 valeurs.append(valeur)
         where = ' WHERE ' + ' AND '.join(clauses) if clauses else ''
-        lignes = self._lire(f'SELECT ts, id, line FROM logs{where} ORDER BY ts DESC, id DESC LIMIT ?', (*valeurs, limite))
+        lignes = self._lire(f'SELECT ts, id AS rang, line FROM logs{where} ORDER BY ts DESC, id DESC LIMIT ?',
+                            (*valeurs, limite))
         lignes += [dict(ligne, line=zlib.decompress(ligne['line']).decode()) for ligne in self._lire(
-            f'SELECT ts, -id AS id, line FROM logs_archive{where} ORDER BY ts DESC, id DESC LIMIT ?', (*valeurs, limite))]
-        lignes.sort(key=lambda ligne: (ligne['ts'], ligne['id']), reverse=True)
+            f'SELECT ts, id AS rang, line FROM logs_archive{where} ORDER BY ts DESC, id DESC LIMIT ?',
+            (*valeurs, limite))]
+        lignes.sort(key=lambda ligne: (ligne['ts'], ligne['rang']), reverse=True)
         return [json.loads(ligne['line']) for ligne in lignes[:limite]]
 
     def curseur(self, service):
@@ -240,6 +242,11 @@ class Stockage:
 
     def clore_alerte(self, ident, ts):
         self._ecrire('UPDATE alerts SET resolved_at = ? WHERE id = ?', [(ts, ident)])
+
+    def aggraver_alerte(self, ident, titre, detail):
+        """Alerte normale devenue urgente : renvoyée une fois, en urgent."""
+        self._ecrire("UPDATE alerts SET level = 'urgent', title = ?, detail = ?, sent_at = NULL WHERE id = ?",
+                     [(titre, detail, ident)])
 
     def noter_envoi(self, ident, colonne, ts):
         assert colonne in ('sent_at', 'resolved_sent_at')
@@ -292,7 +299,9 @@ class Stockage:
             journaux = db.execute('DELETE FROM logs WHERE ts < ?', (detail,)).rowcount
             effaces = sum(db.execute(sql, (fin,)).rowcount for sql in (
                 'DELETE FROM measures_5min WHERE ts < ?', 'DELETE FROM logs_archive WHERE ts < ?',
-                'DELETE FROM backups WHERE ts < ?', 'DELETE FROM alerts WHERE resolved_at IS NOT NULL AND resolved_at < ?'))
+                # La dernière sauvegarde reste : sans elle, une alerte « sauvegarde échouée » se fermerait toute seule.
+                'DELETE FROM backups WHERE ts < ? AND id <> (SELECT max(id) FROM backups)',
+                'DELETE FROM alerts WHERE resolved_at IS NOT NULL AND resolved_at < ?'))
         return {'measures_compressed': mesures, 'logs_compressed': gardees, 'logs_deleted': journaux, 'purged': effaces}
 
     def historique(self, service=None, depuis=None, jusqu_a=None, limite=2000):

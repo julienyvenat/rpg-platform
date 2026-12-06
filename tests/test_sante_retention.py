@@ -91,3 +91,19 @@ def test_creneau_a_cheval_sur_deux_passes(stockage):
     stockage.compacter(base + timedelta(days=14, minutes=5))
     [creneau] = stockage.historique()
     assert creneau['samples'] == 2 and creneau['latency_avg_ms'] == 200
+
+
+def test_la_derniere_sauvegarde_reste_meme_vieille_de_60_jours(stockage):
+    """Une sauvegarde échouée il y a 61 jours, et aucune depuis : l'alerte ne se ferme pas sur un oubli de l'historique."""
+    stockage.noter_sauvegarde(il_y_a(70), True, 1)
+    stockage.noter_sauvegarde(il_y_a(61), False, None)
+    stockage.compacter(T0)
+    assert stockage.derniere_sauvegarde() == {'at': il_y_a(61), 'ok': False, 'size_bytes': None}
+
+
+def test_erreurs_archivees_de_meme_horodatage_dans_l_ordre(stockage):
+    ts = il_y_a(20)
+    stockage.ajouter_journaux('rpg-table', [ligne(ts, 'ERROR', f'r-{n}') for n in range(3)])
+    stockage.compacter(T0)
+    assert [l['request_id'] for l in stockage.journaux()] == ['r-2', 'r-1', 'r-0']
+    assert [l['request_id'] for l in stockage.journaux(limite=1)] == ['r-2']

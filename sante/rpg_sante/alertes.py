@@ -7,8 +7,11 @@ Seuils (validés par Julien le 02/12/2026) :
 - normal : service en panne hors partie, sauvegarde échouée, carte graphique saturée (file de 20 jobs ou plus, ou mémoire
   pleine à 95 %), fournisseur d'IA en échec sur la moitié de ses appels des 10 dernières minutes, disque presque plein ;
 - un problème n'est signalé qu'après 2 minutes sans interruption (SA-16), et clos après 1 minute sans lui.
-Un service est en panne quand il ne répond pas, ou quand une de ses dépendances (base, stockage) est en panne.
+Un service est en panne quand il ne répond pas, ou quand une de ses dépendances (base, stockage) est en panne ; une
+dépendance en panne chez plusieurs services (Postgres) est un seul problème. Une alerte normale devenue urgente (une partie
+commence pendant la panne) est renvoyée une fois, en urgent.
 """
+import http.client
 import json
 import math
 import urllib.parse
@@ -59,26 +62,28 @@ def _disque_plein(libre, total):
 def problemes(par_service, maintenant, sauvegarde=None, disque=None):
     """Problèmes présents maintenant, par clé stable (`panne:rpg-table`, `sauvegarde`…). `par_service` : relevés récents
     de chaque service, du plus ancien au plus récent ; `disque` : (libre, total) du volume du collecteur."""
-    trouves = {}
+    trouves, dependances = {}, {}
     parties = parties_en_cours(par_service)
+    detail = ('Partie en cours : ' + ', '.join(f'« {nom} »' for nom in parties[:5]) + '.') if parties \
+        else 'Aucune partie en cours.'
+
+    def panne(cle, titre, services):
+        if 'rpg-hub' in services:
+            trouves[cle] = Probleme('urgent', f'Production tombée ({titre})', detail)
+        else:
+            trouves[cle] = Probleme('urgent' if parties else 'normal', titre, detail)
+
     for service, echantillons in par_service.items():
         if not echantillons:
             continue
         dernier = echantillons[-1]
-        panne = None
         if not dernier['ok']:
-            panne = f'{service} ne répond plus'
-        else:
-            en_panne = sorted(nom for nom, d in (dernier.get('dependencies') or {}).items() if d.get('status') == 'down')
-            if en_panne:
-                panne = f'{service} : {", ".join(en_panne)} en panne'
-        if panne:
-            detail = ('Partie en cours : ' + ', '.join(f'« {nom} »' for nom in parties[:5]) + '.') if parties \
-                else 'Aucune partie en cours.'
-            if service == 'rpg-hub':
-                trouves[f'panne:{service}'] = Probleme('urgent', f'Production tombée ({panne})', detail)
-            else:
-                trouves[f'panne:{service}'] = Probleme('urgent' if parties else 'normal', panne, detail)
+            panne(f'panne:{service}', f'{service} ne répond plus', [service])
+            continue
+        en_panne = [nom for nom, d in (dernier.get('dependencies') or {}).items() if d.get('status') == 'down']
+        for nom in en_panne:
+            dependances.setdefault(nom, []).append(service)
+        if en_panne:
             continue
         metriques = dernier.get('metrics') or {}
         for fournisseur, compte in _variation(echantillons, maintenant, lambda e: _ia(e.get('metrics'))).items():
@@ -98,6 +103,8 @@ def problemes(par_service, maintenant, sauvegarde=None, disque=None):
         if _disque_plein(stockage.get('free_bytes'), stockage.get('total_bytes')):
             trouves[f'disque:{service}'] = Probleme('normal', f'Disque presque plein : {service}',
                                                     f"Moins de {DISQUE_LIBRE_MIN:.0%} d'espace libre.")
+    for nom, services in sorted(dependances.items()):
+        panne(f'dependance:{nom}', f'{nom} en panne : {", ".join(sorted(services))}', services)
     if sauvegarde and not sauvegarde['ok']:
         trouves['sauvegarde'] = Probleme('normal', 'Sauvegarde échouée', f"Dernière sauvegarde : {sauvegarde['at']}.")
     if disque and _disque_plein(*disque):
@@ -118,7 +125,7 @@ def envoyeur_pushover(jeton_application, cle_utilisateur, delai=10):
         try:
             with ouvreur.open(urllib.request.Request(PUSHOVER_URL, data=donnees), timeout=delai) as reponse:
                 return reponse.status == 200 and json.loads(reponse.read(65536)).get('status') == 1
-        except (OSError, ValueError):
+        except (OSError, ValueError, http.client.HTTPException):
             return False
     return envoyer
 
@@ -142,6 +149,10 @@ class Alertes:
         for cle, probleme in trouves.items():
             debut = self._vus.setdefault(cle, maintenant)
             self._absents.pop(cle, None)
+            ouverte = ouvertes.get(cle)
+            if ouverte and ouverte['level'] == 'normal' and probleme.niveau == 'urgent':
+                self.stockage.aggraver_alerte(ouverte['id'], probleme.titre, probleme.detail)
+                journal('alert_escalated', 'Health alert escalated to urgent', alert=cle)
             if cle not in ouvertes and (maintenant - debut).total_seconds() >= SEUIL_S:
                 self.stockage.ouvrir_alerte(cle, probleme.niveau, probleme.titre, probleme.detail, iso(maintenant))
                 journal('alert_opened', 'Health alert opened', alert=cle, alert_level=probleme.niveau)
@@ -171,3 +182,4 @@ class Alertes:
                     self.stockage.noter_envoi(alerte['id'], 'resolved_sent_at', iso(maintenant))
                     continue
             journal('alert_send_failed', 'Pushover notification failed, retried next pass', alert=alerte['key'])
+            return  # Pushover injoignable : une seule tentative par passe, la mesure suivante n'attend pas
