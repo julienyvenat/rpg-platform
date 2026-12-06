@@ -74,6 +74,9 @@ services:
     environment: &hub-env
       # Page santé : jeton du collecteur rpg-sante (mesures détaillées et journaux de GET /healthz) ; vide = rien de plus que la sonde.
       RPG_SANTE_TOKEN: ${SANTE_PROBE_TOKEN:-}
+      # Page santé, lots 2 et 3 : le hub seul lit l'API du collecteur (voyant des membres, page admin) ; vide = « état inconnu ».
+      HUB_SANTE_URL: http://rpg-sante:8000
+      HUB_SANTE_API_TOKEN: ${SANTE_API_TOKEN:-}
       HUB_DATA_DIR: /var/hub
       HUB_DATABASE_URL: postgresql+psycopg://hub:${HUB_DB_PASSWORD}@rpg-postgres:5432/hub
       HUB_FRONTEND_DIR: /app/frontend

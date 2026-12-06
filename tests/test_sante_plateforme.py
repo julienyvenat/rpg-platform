@@ -53,3 +53,14 @@ def test_env_init_genere_les_jetons_de_la_page_sante():
     assert 'SANTE_PROBE_TOKEN=' in exemple and 'SANTE_API_TOKEN=' in exemple
     script = (ROOT / 'scripts/platform.sh').read_text()
     assert 'GM_AGENTS_DB_PASSWORD SANTE_PROBE_TOKEN SANTE_API_TOKEN; do' in script
+
+
+def test_le_hub_seul_lit_l_api_du_collecteur():
+    # Lots 2 et 3 : voyant des membres et page admin passent par le hub ; aucun autre service n'a le jeton de l'API.
+    services = yaml.safe_load((ROOT / 'compose.yaml').read_text())['services']
+    hub = services['rpg-hub']['environment']
+    assert hub['HUB_SANTE_URL'] == 'http://rpg-sante:8000'
+    assert hub['HUB_SANTE_API_TOKEN'] == '${SANTE_API_TOKEN:-}'
+    for nom, service in services.items():
+        if nom not in ('rpg-hub', 'rpg-hub-init', 'rpg-sante'):
+            assert '${SANTE_API_TOKEN:-}' not in (service.get('environment') or {}).values(), nom
