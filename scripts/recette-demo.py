@@ -849,8 +849,8 @@ def docker_capture(project, domain, network, accounts, folder, runner=subprocess
             return f'docker : {error}'
         if done.returncode or not done.stdout.startswith(b'\x89PNG'):
             lines = [line for line in (done.stderr or b'').decode(errors='replace').splitlines() if line.strip()]
-            why = lines[-1].strip()[:300] if lines else f'code {done.returncode}, sortie sans PNG'
-            return why.replace(password, '[mot de passe retiré]')
+            why = lines[-1].strip() if lines else f'code {done.returncode}, sortie sans PNG'
+            return (why.replace(password, '[mot de passe retiré]') if password else why)[:300]  # retiré avant la coupe
         folder[step] = done.stdout
         return True
     return capture

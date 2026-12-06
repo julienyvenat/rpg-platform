@@ -290,6 +290,10 @@ def test_la_capture_tourne_dans_un_conteneur_epingle_sur_le_reseau_de_la_preprod
     assert failing('x', 'joueur1', 's') == ('Error: Page.goto: net::ERR_CONNECTION_REFUSED at https://hub.d/healthz '
                                             '([mot de passe retiré])')
 
+    edge = rd.docker_capture('p', 'd', 'n', {'joueur1': ('u', 'mot-de-passe')}, folder, lambda *a, **k: type(
+        'Done', (), {'returncode': 1, 'stdout': b'', 'stderr': b'x' * 295 + b'mot-de-passe'})())('x', 'joueur1', 's')
+    assert 'mot-de' not in edge and len(edge) == 300  # coupé après le retrait du mot de passe, jamais avant
+
     def late(*a, **k):
         raise rd.subprocess.TimeoutExpired(a[0], 180)
     assert 'délai de 180 s' in rd.docker_capture('p', 'd', 'n', {'joueur1': ('u', 'p')}, folder, late)('x', 'joueur1', 's')
