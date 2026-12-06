@@ -168,6 +168,13 @@ def test_le_faux_fournisseur_joue_la_demo_et_une_partie_normale_n_est_pas_une_de
         rd.check_fake_provider(d)
 
 
+def test_une_erreur_d_un_service_donne_son_identifiant_de_requete_pour_ses_journaux():
+    """YVE-289 : « HTTP 409 (conflict : conflict) » sans plus ; l'identifiant retrouve la requête dans les journaux."""
+    value = {'error': {'code': 'conflict', 'message': 'conflict'}, 'request_id': '3dc648c3-babf-4496-a058-0dc6d5b5fa2a'}
+    assert rd.reason(value) == ' (conflict : conflict ; requête 3dc648c3-babf-4496-a058-0dc6d5b5fa2a)'
+    assert rd.reason({'error': {'code': 'not_found', 'message': 'x'}}) == ' (not_found : x)'
+
+
 # ------------------------------------------------------------------------------------------------ script tolérant
 @pytest.fixture
 def fake_checks(monkeypatch):
