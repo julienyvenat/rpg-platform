@@ -41,4 +41,7 @@ def screenshot(job):
 
 
 if __name__ == '__main__':
-    sys.stdout.buffer.write(screenshot(json.loads(sys.stdin.read())))
+    try:
+        sys.stdout.buffer.write(screenshot(json.loads(sys.stdin.read())))
+    except Exception as error:  # noqa: BLE001 - une ligne, lue par la recette et rapportée (YVE-290)
+        sys.exit(f"{type(error).__name__} : {(str(error).splitlines() or [''])[0][:300]}")

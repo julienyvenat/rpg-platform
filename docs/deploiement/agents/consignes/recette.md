@@ -47,7 +47,7 @@ passage.
    jamais `--casser`, réservé au test du rapport). La sortie est le rapport de la démo ; recopie-le dans le passage.
    Code 1 **avec** un rapport (« Démo de recette : ÉCHEC ») : pour chaque étape de la section « Étapes échouées », récupère sa capture
    `ssh … recette-demo-capture <exécution> <étape> > <étape>.png` (l'exécution est le nom `recette-demo-…` du rapport)
-   et joins-la au passage, puis récupère les journaux de la démo (« Journaux d'un échec »). Une étape échouée de la
+   et joins-la au passage (« capture : non disponible (<raison>) » : recopie la raison telle quelle), puis récupère les journaux de la démo (« Journaux d'un échec »). Une étape échouée de la
    démo n'arrête pas la checklist : passe les cases suivantes, puis
    assigne le passage à l'Agent de rapport JDR, qui met ces étapes en tête du rapport. Sans rapport (`erreur : démo
    interrompue …`, code 1 ou 2) : c'est un échec de l'étape, traité comme dans « Si une étape échoue ».

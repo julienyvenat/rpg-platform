@@ -163,6 +163,9 @@ def test_le_faux_fournisseur_joue_la_demo_et_une_partie_normale_n_est_pas_une_de
     monkeypatch.setattr(rd, 'ai_action', lambda d, role, text, game='ia': ('failed', []))
     with pytest.raises(rd.Failed, match='failed'):
         rd.check_fake_provider(d)
+    d.games.pop('demo')  # second clic en échec : aucune démo à jouer, un message clair et non « KeyError » (YVE-290)
+    with pytest.raises(rd.Failed, match='aucune démo ouverte : l’étape arrivee-deux-clics a échoué'):
+        rd.check_fake_provider(d)
 
 
 # ------------------------------------------------------------------------------------------------ script tolérant
@@ -280,9 +283,30 @@ def test_la_capture_tourne_dans_un_conteneur_epingle_sur_le_reseau_de_la_preprod
     job = json.loads(stdin)
     assert job['password'] == 'mot-de-passe-de-test' and job['table'] == 'https://table.preprod.jdr.example'
     assert job['session'] == 's1' and job['map_to'] == 'traefik'
-    failing = rd.docker_capture('p', 'd', 'n', {'joueur1': ('u', 'p')}, folder,
-                                lambda *a, **k: type('Done', (), {'returncode': 1, 'stdout': b''})())
-    assert failing('x', 'joueur1', 's') is False  # une capture manquée ne fait jamais échouer la démo
+    failing = rd.docker_capture('p', 'd', 'n', {'joueur1': ('u', 'mot-de-passe')}, folder, lambda *a, **k: type(
+        'Done', (), {'returncode': 1, 'stdout': b'', 'stderr': b'Traceback\nError: Page.goto: net::ERR_CONNECTION_REFUSED '
+                                                               b'at https://hub.d/healthz (mot-de-passe)\n'})())
+    # Une capture manquée ne fait jamais échouer la démo, mais dit pourquoi (YVE-290), sans mot de passe.
+    assert failing('x', 'joueur1', 's') == ('Error: Page.goto: net::ERR_CONNECTION_REFUSED at https://hub.d/healthz '
+                                            '([mot de passe retiré])')
+
+    edge = rd.docker_capture('p', 'd', 'n', {'joueur1': ('u', 'mot-de-passe')}, folder, lambda *a, **k: type(
+        'Done', (), {'returncode': 1, 'stdout': b'', 'stderr': b'x' * 295 + b'mot-de-passe'})())('x', 'joueur1', 's')
+    assert 'mot-de' not in edge and len(edge) == 300  # coupé après le retrait du mot de passe, jamais avant
+
+    def late(*a, **k):
+        raise rd.subprocess.TimeoutExpired(a[0], 180)
+    assert 'délai de 180 s' in rd.docker_capture('p', 'd', 'n', {'joueur1': ('u', 'p')}, folder, late)('x', 'joueur1', 's')
+
+
+def test_une_capture_manquee_dit_pourquoi_dans_le_rapport(fake_checks):
+    d = demo(broken='porte-jet-cache', capture=lambda *a: 'docker: Error response from daemon: network n not found')
+    d.run_steps(STEPS, {p['id']: p['enabled'] for p in DEMO['passages']})
+    step = next(r for r in d.results if r['id'] == 'porte-jet-cache')
+    assert step['capture'] is False
+    r = rd.result(label='l', mode='preprod', seed=1, broken='porte-jet-cache', started=NOW, seconds=60, demo=d, commits={})
+    assert ('capture : non disponible (docker: Error response from daemon: network n not found)'
+            in rd.render(r).split('## Étapes échouées')[1])
 
 
 # ------------------------------------------------------------------------------------------------ lancement
