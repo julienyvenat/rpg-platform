@@ -879,9 +879,10 @@ def run_preprod(root, project, domain, seed, broken, captures, runner, paid=None
     demo = preprod.demo_package(team['mj'])
     container = f'{project}-rpg-gm-agents-1'
 
-    def prepare(owners):  # un passage de l'agent de préparation ; code 1 = médias encore en cours : l'avancement le dit
+    def prepare(owners):  # un passage de l'agent de préparation ; code 1 = éléments en échec, rapport gardé (sh)
         try:
-            return json.loads(runner(['docker', 'exec', container, 'rpg-gm-agents', 'prepare', '--limit', '50',
+            return json.loads(runner(['docker', 'exec', container, 'sh', '-c', 'rpg-gm-agents prepare "$@" || [ $? -eq 1 ]',
+                                      'prepare', '--limit', '50',
                                       *[arg for owner in owners for arg in ('--scene', owner)]]) or 'null')
         except (RuntimeError, ValueError) as error:  # rendue, pas tue : l'échec de la mise en place la cite
             return str(error)

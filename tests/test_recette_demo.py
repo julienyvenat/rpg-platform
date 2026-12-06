@@ -328,8 +328,8 @@ def test_preprod_gm_agents_au_faux_fournisseur_le_temps_de_la_demo_puis_remis(tm
     assert code == 1  # une étape échouée : code 1, rapport rangé
     ups = [argv for argv in calls if 'up' in argv]
     assert len(ups) == 2 and 'deploy/preprod/recette-demo.yaml' in ups[0] and 'deploy/preprod/recette-demo.yaml' not in ups[1]
-    assert ['docker', 'exec', 'rpgplat-preprod-rpg-gm-agents-1', 'rpg-gm-agents', 'prepare', '--limit', '50',
-            '--scene', 'universe/cote-des-brumes-ia:scene/le-quai'] in calls
+    assert ['docker', 'exec', 'rpgplat-preprod-rpg-gm-agents-1', 'sh', '-c', 'rpg-gm-agents prepare "$@" || [ $? -eq 1 ]',
+            'prepare', '--limit', '50', '--scene', 'universe/cote-des-brumes-ia:scene/le-quai'] in calls
     report = (root / '.local/recettes-demo/recette-demo-20261204T150000Z/rapport.md').read_text()
     assert report.startswith('# Démo de recette') and 'graine 3' in report and 'porte-jet-cache' in report
     assert report in capsys.readouterr().out
@@ -387,40 +387,40 @@ def test_une_scene_a_revoir_echoue_tout_de_suite_avec_ses_erreurs():
     assert len(calls) == 1 and "'errors': 1" in str(failed.value) and "'failed': 1" in str(failed.value)
 
 
-def test_la_preparation_en_preprod_rend_son_erreur_au_lieu_de_la_taire(tmp_path, monkeypatch, capsys):
-    seen = {}
+def test_la_preparation_en_preprod_rend_son_rapport_ou_son_erreur_au_lieu_de_la_taire(tmp_path, monkeypatch):
+    seen, outcomes = {}, iter([json.dumps({'counts': {'failed': 1}}), RuntimeError(
+        'docker exec rpgplat-preprod-rpg-gm-agents-1 sh -c … : code 2 : '
+        'rpg-gm-agents: The codex preparation queue is not available (queue_forbidden)')])
 
     def runner(argv, env=None):
-        if 'prepare' in argv:
-            raise RuntimeError('docker exec rpgplat-preprod-rpg-gm-agents-1 rpg-gm-agents prepare … : code 2 : '
-                               'rpg-gm-agents: The codex preparation queue is not available (queue_forbidden)')
+        if 'prepare' in argv:  # code 1 (éléments en échec) rendu 0 par sh : le rapport reste sur la sortie standard
+            outcome = next(outcomes)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
         return ''
     monkeypatch.setattr(rd.preprod, 'Member', lambda platform, name, password: name)
     monkeypatch.setattr(rd.preprod, 'demo_package', lambda member: DEMO)
 
     def play(team, demo, seed, **kw):
+        seen['report'] = kw['prepare'](['universe/cote-des-brumes-ia:scene/le-quai'])
         seen['prepared'] = kw['prepare'](['universe/cote-des-brumes-ia:scene/le-quai'])
         return rd.Demo(team, demo, seed, slugs=kw['slugs'], prepare=kw['prepare'])
     monkeypatch.setattr(rd, 'play', play)
     rd.main(['preprod', '-p', 'rpgplat-preprod'], root=preprod_root(tmp_path), environ={}, runner=runner, now=NOW)
+    assert seen['report'] == {'counts': {'failed': 1}}
     assert 'code 2' in seen['prepared'] and 'queue_forbidden' in seen['prepared']
 
 
-def test_la_capture_se_demande_avec_le_projet_avant_l_execution(tmp_path, capsys):
+def test_la_capture_se_demande_avec_le_projet_avant_l_execution(tmp_path, capsysbinary):
     """`platform.sh recette-demo-capture` passe `capture -p <projet> <exécution> <étape>` : argparse avant 3.12 refusait
     les positionnels placés après l'option (« unrecognized arguments », YVE-283)."""
     folder = tmp_path / 'recette-demo-20261204T150000Z' / 'captures'
     folder.mkdir(parents=True)
     (folder / 'combat-zone.png').write_bytes(b'\x89PNG')
-    out = io.BytesIO()
-    monkey_stdout = type('Out', (), {'buffer': out})()
-    old, sys.stdout = sys.stdout, monkey_stdout
-    try:
-        code = rd.main(['capture', '-p', 'rpgplat-preprod', 'recette-demo-20261204T150000Z', 'combat-zone',
-                        '--out', str(tmp_path)], root=tmp_path, environ={})
-    finally:
-        sys.stdout = old
-    assert code == 0 and out.getvalue() == b'\x89PNG'
+    code = rd.main(['capture', '-p', 'rpgplat-preprod', 'recette-demo-20261204T150000Z', 'combat-zone',
+                    '--out', str(tmp_path)], root=tmp_path, environ={})
+    assert code == 0 and capsysbinary.readouterr().out == b'\x89PNG'
 
 
 def test_deux_executions_de_la_liste_avec_la_meme_graine_donnent_le_meme_deroule(monkeypatch):
