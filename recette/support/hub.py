@@ -2,10 +2,10 @@
 
 Les origines des autres services (`HUB_*_ORIGIN`) sont connues avant le démarrage. Le hub crée les comptes `admin`
 (créatrice de l'univers et hôte de la partie), `alice` (joueuse), `bob` et `carol` (membres qui font tourner leur Claude
-comme MJ, recette Claude MJ), puis les clients de service de la plateforme avec les droits de production
+comme MJ, recette Claude MJ), `dave` (quatrième joueur du parcours du nouvel hôte, démo de recette), puis les clients de service de la plateforme avec les droits de production
 (`docs/identity.md` du hub, préparation du scénario comprise). Il écrit une ligne JSON sur stdout puis répond à des
 commandes JSON, une par ligne :
-  {"op": "user_token", "user": "admin"|"alice"|"bob"|"carol", "aud": "rpg-codex"}  -> {"token": ...}
+  {"op": "user_token", "user": "admin"|"alice"|"bob"|"carol"|"dave", "aud": "rpg-codex"}  -> {"token": ...}
   {"op": "membership_files"}  -> réécrit `<dir>/<service>.token` (jetons rpg-hub de 5 min)
   {"op": "cookie", "user": ...}  -> {"cookie": ..., "name": ...} (session du navigateur du membre, pour son profil)
   {"op": "co_gm", "user": ..., "campaign": "campaign/…"}  -> {"ok": true}
@@ -33,7 +33,7 @@ accounts, issuer = app.state.accounts, app.state.issuer
 admin = accounts.bootstrap("admin", PASSWORD)
 alice = accounts.register("alice", PASSWORD, accounts.invite(admin.id))
 users = {"admin": admin, "alice": alice}
-users |= {name: accounts.register(name, PASSWORD, accounts.invite(admin.id)) for name in ("bob", "carol")}
+users |= {name: accounts.register(name, PASSWORD, accounts.invite(admin.id)) for name in ("bob", "carol", "dave")}
 issuer.rotate()
 cookies = {name: accounts.login(name, PASSWORD, "recette")[1] for name in users}
 

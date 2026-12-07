@@ -1,7 +1,7 @@
 """Démo de recette jouée par des joueurs simulés (CDC « Parcours jusqu'à la première séance et démo de recette », lot 1).
 
 Aucun service, conteneur ni réseau : les vérifications sont remplacées par des fausses, la table par un faux qui demande
-des dés, docker par un faux exécuteur. Le jeu réel des 16 étapes se rejoue sur la pile locale :
+des dés, docker par un faux exécuteur. Le jeu réel des 17 étapes se rejoue sur la pile locale :
 `scripts/recette-demo.py local` (docs/demo-de-recette.md).
 """
 import contextlib
@@ -170,6 +170,123 @@ def test_le_faux_fournisseur_joue_la_demo_et_une_partie_normale_n_est_pas_une_de
         rd.check_fake_provider(d)
 
 
+class FakeOnboardingHub:
+    """Assistant « Préparer ta première partie » du hub (docs/onboarding.md) : choix, partie, lien, barre, lancement."""
+
+    def __init__(self, leftover=False, launch_early=False):
+        self.calls, self.seated, self.joined, self.launch_early = [], {}, set(), launch_early
+        self.view = {'status': 'done', 'session_id': None, 'game': None}
+        if leftover:  # exécution interrompue : assistant resté ouvert sur sa partie, deux joueurs déjà assis
+            self.view = {'status': 'active', 'session_id': 'session/s-old', 'game': self.lobby('s-old')}
+            self.joined, self.seated = {'joueur1', 'joueur2'}, {'joueur1': 'c/1', 'joueur2': 'c/2'}
+
+    def lobby(self, session):
+        return {'session_id': 'session/' + session, 'campaign_id': 'campaign/' + session, 'state': 'lobby',
+                'join_url': 'https://hub/join/jeton-' + session}
+
+    def member(self, role):
+        hub = self
+
+        class Member:
+            forgotten = 0
+
+            def forget(self):
+                self.forgotten += 1
+
+            def api(self, method, service, path, body=None, headers=None):
+                return hub.api(role, method, path, body)
+        return Member()
+
+    def progress(self):
+        accounts, characters = len(self.joined), len(self.seated)
+        ready = accounts == 4 and characters == 4
+        return {'accounts': {'done': accounts, 'expected': 4}, 'characters': {'done': characters, 'expected': 4},
+                'present': characters, 'provider': {'required': False, 'accepted': True}, 'all_ready': ready,
+                'can_launch': characters > 0}
+
+    def shown(self):
+        view = dict(self.view)
+        if view['game']:
+            view['game'] = {**view['game'], 'progress': self.progress()}
+        return 200, view
+
+    def api(self, role, method, path, body):
+        self.calls.append((role, method, path, body))
+        if path == '/api/v1/onboarding' and method == 'POST':
+            if self.view['status'] == 'done':
+                self.view = {'status': 'active', 'session_id': None, 'game': None}
+            self.view['status'] = 'active'
+            return self.shown()
+        if path == '/api/v1/onboarding' and method == 'GET':
+            return self.shown()
+        if path == '/api/v1/onboarding' and method == 'PUT':
+            if self.view['session_id'] and set(body) - {'step'}:
+                return 409, {'error': {'code': 'game_created', 'message': 'x'}}
+            if body.get('step') == 'invites' and not self.view['session_id']:
+                return 409, {'error': {'code': 'game_missing', 'message': 'x'}}
+            self.view.update(body)
+            return self.shown()
+        if path == '/api/v1/onboarding/game':
+            assert self.view.get('universe_ref') and self.view.get('gm_type') == 'human'
+            self.view.update(session_id='session/s-new', game=self.lobby('s-new'), step='invites')
+            return self.shown()
+        if path == '/api/v1/onboarding/launch':
+            if not self.progress()['all_ready'] and not (body or {}).get('anyway') and not self.launch_early:
+                return 409, {'error': {'code': 'not_ready', 'message': 'x'}}
+            self.view['status'], self.view['game'] = 'done', {**self.view['game'], 'state': 'running'}
+            return self.shown()
+        if path == '/api/v1/join':
+            assert body['token'] == 'jeton-' + self.view['session_id'].split('/')[1]
+            self.joined.add(role)
+            return 200, {}
+        if method == 'PUT' and path.endswith('/seat'):
+            self.seated[role] = 'characters:character/' + role
+            return 200, {'character_ref': self.seated[role]}
+        raise AssertionError((method, path))
+
+
+def new_host_demo(hub, clock=None):
+    roles = ('hote', 'joueur1', 'joueur2', 'joueur3', 'joueur4')
+    times = iter(clock or [0.0, 30.0])
+    return rd.Demo({role: hub.member(role) for role in roles}, DEMO, 7, slugs={'ia': 'cote-des-brumes-ia'},
+                   prepare=lambda: None, sleep=lambda s: None, clock=lambda: next(times))
+
+
+def test_un_nouvel_hote_lance_sa_partie_avec_l_assistant_et_quatre_joueurs_invites_par_le_lien():
+    """Lot 7 : du compte au lancement avec 4 joueurs, barre de progression et bouton qui ne s'allume qu'une fois prêts."""
+    hub = FakeOnboardingHub()
+    d = new_host_demo(hub)
+    observed = rd.check_new_host(d)
+    assert 'partie lancée en 30 s' in observed and '3 personnages sur 4' in observed
+    host = [(m, p, b) for r, m, p, b in hub.calls if r == 'hote' and m != 'GET']
+    assert host[0] == ('POST', '/api/v1/onboarding', None)
+    assert ('PUT', '/api/v1/onboarding', {'step': 'gm', 'universe_source': 'existing', 'expected_players': 4,
+            'universe_ref': 'codex:universe/cote-des-brumes-ia', 'edition_id': rd.preprod.EDITION,
+            'scenario': {'id': 'codex:scenario/phare-des-brumes', 'name': 'Le Phare des Brumes'}}) in host
+    assert ('PUT', '/api/v1/onboarding', {'gm_type': 'human'}) in host
+    # « Lancer la partie » refusé à 3 personnages sur 4, puis lancé sans « quand même » une fois tout prêt.
+    launches = [b for m, p, b in host if p == '/api/v1/onboarding/launch']
+    assert launches == [{}, {}]
+    assert set(hub.seated) == {'joueur1', 'joueur2', 'joueur3', 'joueur4'}
+    assert d.games['parcours']['session'] == 's-new' and d.games['parcours']['players'][0] == 'joueur1'
+    assert [e for e in d.log if e['what'] == 'partie'] == [{'step': None, 'what': 'partie', 'game': 'parcours',
+                                                             'players': 4}]
+
+
+def test_le_parcours_de_l_hote_echoue_au_dela_de_15_minutes_ou_si_le_bouton_s_allume_trop_tot():
+    with pytest.raises(rd.Failed, match='16 min.*limite du CDC : 15 min'):
+        rd.check_new_host(new_host_demo(FakeOnboardingHub(), clock=[0.0, 960.0]))
+    with pytest.raises(rd.Failed, match='3 personnages sur 4'):
+        rd.check_new_host(new_host_demo(FakeOnboardingHub(launch_early=True)))
+
+
+def test_le_parcours_reprend_la_partie_d_une_execution_interrompue_au_lieu_d_echouer_a_jamais():
+    hub = FakeOnboardingHub(leftover=True)
+    observed = rd.check_new_host(new_host_demo(hub))
+    assert 'reprise' in observed and hub.view['status'] == 'done' and len(hub.seated) == 4
+    assert not [c for c in hub.calls if c[1:3] == ('POST', '/api/v1/onboarding/game')]
+
+
 class TurnTable:
     """Table d'une partie au MJ IA dont le tour finit en `failed` : un joueur ne voit de l'erreur que « Agent turn
     failed », le MJ voit la trame d'erreur de gm-agents (rpg-table, state.project_event)."""
@@ -299,7 +416,7 @@ def test_tout_reussi_le_rapport_le_dit_en_tete(monkeypatch):
     d = demo()
     d.run_steps(STEPS, {p['id']: True for p in DEMO['passages']})
     r = rd.result(label='l', mode='local', seed=1, broken=None, started=NOW, seconds=60, demo=d, commits={})
-    assert rd.render(r).splitlines()[2].startswith('**Démo de recette : RÉUSSIE** — 16 étapes réussies, 0 échouées')
+    assert rd.render(r).splitlines()[2].startswith('**Démo de recette : RÉUSSIE** — 17 étapes réussies, 0 échouées')
 
 
 # ------------------------------------------------------------------------------------------------ mode manuel (PRS-16)
