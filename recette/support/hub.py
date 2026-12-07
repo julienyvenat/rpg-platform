@@ -3,8 +3,8 @@
 Les origines des autres services (`HUB_*_ORIGIN`) sont connues avant le démarrage. Le hub crée les comptes `admin`
 (créatrice de l'univers et hôte de la partie), `alice` (joueuse), `bob` et `carol` (membres qui font tourner leur Claude
 comme MJ, recette Claude MJ), `dave` (quatrième joueur du parcours du nouvel hôte, démo de recette), puis les clients
-de service de la plateforme avec les droits de production (`docs/identity.md` du hub, préparation du scénario comprise). Il écrit une ligne JSON sur stdout puis répond à des
-commandes JSON, une par ligne :
+de service de la plateforme avec les droits de production (`docs/identity.md` du hub, préparation du scénario
+comprise). Il écrit une ligne JSON sur stdout puis répond à des commandes JSON, une par ligne :
   {"op": "user_token", "user": "admin"|"alice"|"bob"|"carol"|"dave", "aud": "rpg-codex"}  -> {"token": ...}
   {"op": "membership_files"}  -> réécrit `<dir>/<service>.token` (jetons rpg-hub de 5 min)
   {"op": "cookie", "user": ...}  -> {"cookie": ..., "name": ...} (session du navigateur du membre, pour son profil)

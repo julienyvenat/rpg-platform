@@ -182,7 +182,7 @@ class FakeOnboardingHub:
 
     def lobby(self, session):
         return {'session_id': 'session/' + session, 'campaign_id': 'campaign/' + session, 'state': 'open',
-                'name': 'Le Phare des Brumes', 'gm_type': 'human',
+                'name': 'Le Phare des Brumes', 'gm_type': 'human', 'universe_ref': 'codex:universe/cote-des-brumes-ia',
                 'scenario': {'id': 'codex:scenario/phare-des-brumes', 'name': 'Le Phare des Brumes'},
                 'join_url': 'https://hub/join/jeton-' + session}
 
@@ -296,7 +296,7 @@ def test_une_partie_laissee_par_une_execution_interrompue_est_close_puis_le_parc
     assert [p for r, m, p, b in hub.calls if p == '/api/v1/onboarding/game'] == ['/api/v1/onboarding/game']
 
 
-@pytest.mark.parametrize('foreign', [{'gm_type': 'ai'}, {'state': 'closed'},
+@pytest.mark.parametrize('foreign', [{'gm_type': 'ai'}, {'state': 'closed'}, {'universe_ref': 'codex:universe/autre'},
                                      {'scenario': {'id': 'codex:scenario/autre', 'name': 'Autre'}}])
 def test_une_partie_de_l_assistant_qui_n_est_pas_celle_de_la_recette_n_est_jamais_touchee(foreign):
     hub = FakeOnboardingHub(leftover=foreign)

@@ -71,8 +71,8 @@ barre (3 personnages sur 4, « Lancer la partie » refusé), puis le lancement u
 au-delà de 15 minutes (CDC, § 7). Une partie de la recette laissée ouverte par une exécution interrompue est d'abord
 lancée « quand même », pour clore l'assistant, puis le parcours est rejoué en entier ; toute autre partie de l'assistant
 de `preprod-hote` fait échouer l'étape sans être touchée. Chaque exécution laisse une partie lancée de plus à
-`preprod-hote` et quatre personnages prêts aux joueurs, comme les autres mises en place. La préprod ne crée
-aucun compte (`preprod verify`) : de l'inscription à l'assistant, c'est le test navigateur du hub
+`preprod-hote` et quatre personnages prêts aux joueurs, comme les autres mises en place. La préprod ne crée aucun compte
+(`preprod verify`) : de l'inscription à l'assistant, c'est le test navigateur du hub
 (`tests/test_parcours_hote_browser.py`). Sur la pile locale : `admin` et `alice`, `bob`, `carol`, `dave` ; 9 s mesurées.
 
 ## Jouer la démo à la main (PRS-16)
@@ -81,10 +81,10 @@ aucun compte (`preprod verify`) : de l'inscription à l'assistant, c'est le test
 colonne de commentaire. Après `preprod seed`, se connecter au hub de la préprod avec `preprod-hote` (partie au MJ IA) ou
 `preprod-mj` (MJ humain) et un à trois comptes `preprod-joueur*`, choisir un personnage prêt, jouer les scènes dans
 l'ordre, cocher et commenter. Avant de jouer la partie au MJ humain à la main, confirmer dans le Studio le portrait et la
-voix de Corentin, si l'exécution automatique ne l'a pas déjà fait. L'assistant « Préparer ta première partie » de `preprod-hote` est celui
-de l'exécution automatique, qui le remet à zéro : essayer l'assistant à la main avec `preprod-mj`, et le finir (ou
-lancer quand même) avant la prochaine exécution automatique si on l'essaie avec `preprod-hote`. La liste remplie rejoint le rapport de mise en
-production.
+voix de Corentin, si l'exécution automatique ne l'a pas déjà fait. L'assistant « Préparer ta première partie » de
+`preprod-hote` est celui de l'exécution automatique, qui le remet à zéro : essayer l'assistant à la main avec
+`preprod-mj`, et le finir (ou lancer quand même) avant la prochaine exécution automatique si on l'essaie avec
+`preprod-hote`. La liste remplie rejoint le rapport de mise en production.
 
 Un débutant seul joue aussi la démo en deux clics, sans clé : « Essayer une démo » sur l'accueil du hub, puis un
 personnage prêt (étapes `arrivee-deux-clics` et `arrivee-faux-fournisseur`). La partie est hébergée par le compte

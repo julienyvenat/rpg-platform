@@ -443,7 +443,8 @@ def finish_leftover(d, game):
     ours = {d.team[role].name for role in NEW_HOST_PLAYERS}
     found = {p.get('username') for p in game.get('players') or []}
     if game.get('gm_type') != 'human' or (game.get('scenario') or {}).get('id') != 'codex:' + d.demo['scenario'] \
-            or game.get('state') != 'open' or not found <= ours:
+            or game.get('universe_ref') != f"codex:universe/{d.slugs['ia']}" or game.get('state') != 'open' \
+            or not found <= ours:
         raise Failed(f"l'assistant de {d.team['hote'].name} tient une partie qui n'est pas celle de la recette "
                      f"({game.get('name')}, {game.get('state')}) : la terminer ou la lancer quand même, puis rejouer")
     seat_new_host_players(d, game)
