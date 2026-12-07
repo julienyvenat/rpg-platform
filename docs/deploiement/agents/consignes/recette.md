@@ -33,8 +33,15 @@ passage.
    Une réponse `refus : …` (code 64) est un échec de l'étape : ne reformule pas la commande pour la faire passer.
    Refus « copie installée … en retard » : les scripts de la commande, installés sur le NAS, sont plus anciens que
    le rpg-platform à jouer, et rien n'a été lancé. Ce n'est ni un échec du passage ni un défaut de code : ne lance pas
-   `remettre`, ne crée pas de rapport d'échec. Commente le passage avec la ligne du refus, assigne-le à Julien (il
-   relance `install.sh`, voir `acces.md`, « Installer ») et arrête-toi ; il te le rend ensuite et tu reprends l'étape.
+   `remettre`, ne crée pas de rapport d'échec. Commente le passage avec la ligne du refus et ces lignes, à copier telles
+   quelles par Julien dans un terminal du NAS :
+   ```
+   rm -rf /tmp/rpg-install && git clone -q https://github.com/julienyvenat/rpg-platform /tmp/rpg-install
+   cd /tmp/rpg-install && C=$(git rev-parse HEAD) && echo "commit $C"
+   sudo bash deploy/preprod/agent/install.sh --preprod <PREPROD> --production <PRODUCTION> --commit $C
+   cd ~ && rm -rf /tmp/rpg-install
+   ```
+   puis assigne-le à Julien et arrête-toi ; il te le rend ensuite et tu reprends l'étape.
 3. **Recette Claude API**, seulement si le passage la demande : modèle et plafond du passage, jamais plus de **2 $** en
    Haiku ni **10 $** en Sonnet, et jamais au-delà de **20 $** dépensés dans la journée (fais le total des passages du jour
    avant de lancer). La clé se lit et se passe **dans une seule commande**, qui ne l'affiche jamais (la commande exacte est
