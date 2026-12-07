@@ -26,9 +26,18 @@ from rpg_hub.core.observability import configure_logging
 data, members, port = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])
 origin = f"http://127.0.0.1:{port}"
 PASSWORD = "A-private-long-password"
-settings = Settings(data, "sqlite:///" + str(data / "hub.sqlite"), origin=origin, development=True)
+# Clé maître des clés d'IA des membres (recette des fournisseurs d'IA) : sans elle, leur enregistrement est désactivé.
+settings = Settings(data, "sqlite:///" + str(data / "hub.sqlite"), origin=origin, development=True,
+                    provider_key_file=os.environ.get("HUB_PROVIDER_KEY_FILE") or None)
 configure_logging()  # journaux JSON sur stderr, comme `rpg-hub serve`
-app = create_app(settings)
+transport = None
+if os.environ.get("RECETTE_FOURNISSEUR_SIMULE") == "1":
+    import httpx
+
+    # « Tester » sans réseau (recette des fournisseurs d'IA, --simule) : une clé « invalide » est refusée, les autres valides.
+    transport = httpx.MockTransport(lambda request: httpx.Response(
+        401 if "invalide" in request.headers.get("x-api-key", "") else 200, json={}))
+app = create_app(settings, provider_transport=transport)
 accounts, issuer = app.state.accounts, app.state.issuer
 admin = accounts.bootstrap("admin", PASSWORD)
 alice = accounts.register("alice", PASSWORD, accounts.invite(admin.id))

@@ -10,6 +10,7 @@ par ligne, une réponse JSON) :
 """
 import asyncio
 import json
+import os
 import sys
 import threading
 import time
@@ -19,6 +20,12 @@ from rpg_gm_agents.api.app import create_app
 from rpg_gm_agents.services import build_services
 
 svc = build_services()
+if os.environ.get("RECETTE_FOURNISSEUR_SIMULE") == "1":
+    from rpg_gm_agents.llm.reactive import ReactiveFakeProvider
+
+    # Recette des fournisseurs d'IA sans clé (--simule) : réservation, plafonds, relève et passage de main sont ceux de
+    # production ; seul l'appel au modèle avec la clé déchiffrée du membre est remplacé par le faux fournisseur réactif.
+    svc.llm.router.factory = lambda kind, key, settings, http: ReactiveFakeProvider()
 provider = svc.llm.provider
 complete, pending = provider.complete, {"seconds": 0.0}
 

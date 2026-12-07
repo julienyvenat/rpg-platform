@@ -27,7 +27,7 @@ passage.
    `ssh -i <clé> rpg-preprod@<NAS> <sous-commande>`, la clé venant de `JDR_RECETTE_SSH_KEY` (fichier en mode 600 du
    dossier temporaire de l'exécution, supprimé à la fin). Sous-commandes : `etat`, `sante`, `securite-roles`,
    `recette-claude <modèle> <plafond>`, `recette-demo` (option `--graine <nombre>`), `recette-demo-capture <exécution> <étape>`,
-   `recette-demo-manuel`, `journaux <début> <fin>` (lecture seule, voir « Journaux d'un échec »).
+   `recette-demo-manuel`, `recette-fournisseurs <plafond>`, `journaux <début> <fin>` (lecture seule, voir « Journaux d'un échec »).
    Connexion toujours vérifiée : `-o StrictHostKeyChecking=yes -o UserKnownHostsFile=<fichier>`, le fichier contenant
    la seule ligne `<NAS> <CLE_HOTE_NAS>` ; une clé d'hôte différente est un échec de l'étape, jamais contourné.
    Une réponse `refus : …` (code 64) est un échec de l'étape : ne reformule pas la commande pour la faire passer.
@@ -48,7 +48,10 @@ passage.
    dans `agents/acces.md`, section « Clé Claude API ») : `curl … /api/agents/me/secrets/claude_api_preprod/value | jq -r
    .value | ssh … recette-claude <modèle> <plafond>`. Si le passage demande la **démo de recette avec Claude API**, la
    fin de cette même commande devient `ssh … recette-demo --claude <modèle> <plafond>` (case 8 jouée avec Claude, au
-   lieu du faux fournisseur). Ne lance jamais ce `curl` seul, ne mets jamais la clé dans une
+   lieu du faux fournisseur). Si le passage demande la **recette des fournisseurs d'IA** (« fournisseurs, plafond
+   0.04 $ »), la fin devient `ssh … recette-fournisseurs <plafond>`, plafond écrit avec un point (`0.04`, 1 $ au plus ; elle dépense au plus deux fois ce
+   plafond) : recopie dans le passage son tableau des contrôles et son coût mesuré ; code 1 (un contrôle en échec) est
+   un échec de l'étape. Ne lance jamais ce `curl` seul, ne mets jamais la clé dans une
    variable, un fichier ou un commentaire. Note le coût réel.
 4. **Démo de recette** (case 8), à chaque passage : `ssh … recette-demo` (graine 1, sauf si le passage en donne une ;
    jamais `--casser`, réservé au test du rapport). La sortie est le rapport de la démo ; recopie-le dans le passage.

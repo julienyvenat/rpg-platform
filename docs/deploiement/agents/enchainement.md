@@ -66,7 +66,7 @@ Modèle de passage (titre : `Passage en préprod — <AAAA-MM-JJ> — <résumé>
 - rpg-<service>=<sha complet>
 
 ## Recette Claude API
-non            <!-- ou : haiku, plafond 2 $ ; sonnet, plafond 10 $ -->
+non            <!-- ou : haiku, plafond 2 $ ; sonnet, plafond 10 $ ; fournisseurs, plafond 0.04 $ (fournisseurs d'IA, point décimal) -->
 
 ## À blanc
 non            <!-- oui : test de bon fonctionnement, aucun commit nouveau -->

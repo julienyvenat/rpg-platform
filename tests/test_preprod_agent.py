@@ -98,6 +98,12 @@ def call(config, role, command, run=None):
     ('recette', 'recette-demo-capture ../preprod-comptes porte-jet-cache'),
     ('recette', 'recette-demo-capture recette-demo-20261204T101500Z'),
     ('recette', 'recette-demo-manuel --out /tmp'),
+    ('preprod', 'recette-fournisseurs 0.04'),     # recette des fournisseurs d'IA : réservée à l'agent de recette
+    ('recette', 'recette-fournisseurs'),
+    ('recette', 'recette-fournisseurs 1.5'),       # 1 $ au plus
+    ('recette', 'recette-fournisseurs 0'),
+    ('recette', 'recette-fournisseurs 0.04 --simule'),
+    ('recette', 'recette-fournisseurs local 0.04'),
 ])
 def test_refused_before_any_action(config, role, command):
     code, err, run = call(config, role, command)
@@ -127,6 +133,7 @@ def test_allowed_commands_use_the_installed_scripts_on_the_preprod(config):
         ('recette', 'recette-demo-capture recette-demo-20261204T101500Z porte-jet-cache'): [
             [lib, '-p', 'rpgplat-preprod', 'recette-demo-capture', 'recette-demo-20261204T101500Z', 'porte-jet-cache']],
         ('recette', 'recette-demo-manuel'): [[lib, '-p', 'rpgplat-preprod', 'recette-demo-manuel']],
+        ('recette', 'recette-fournisseurs 0.04'): [[lib, '-p', 'rpgplat-preprod', 'recette-fournisseurs', '0.04']],
     }
     for (role, command), argvs in expected.items():
         code, err, run = call(config, role, command)
@@ -626,16 +633,17 @@ def test_deployer_accepts_when_the_installed_copy_follows(config, platform, inst
     assert run.calls[-1][0][3:] == ['deploy', '--yes', f'rpg-platform={shas[target]}']
 
 
-def test_recette_demo_refuses_when_the_installed_copy_is_behind_the_preprod(config, platform):
+@pytest.mark.parametrize('command', ['recette-demo', 'recette-fournisseurs 0.04'])
+def test_recette_demo_refuses_when_the_installed_copy_is_behind_the_preprod(config, platform, command):
     root, shas = platform
     git(root, 'checkout', '-q', shas['v3'])
     install(config, shas['v1'])
-    code, err, run = call(config, 'recette', 'recette-demo', GitRunner())
+    code, err, run = call(config, 'recette', command, GitRunner())
     assert code == agent.REFUSED and 'en retard' in err
     assert not [argv for argv, _, _ in run.calls if argv[0] != 'git']
     install(config, shas['v3'])
-    code, err, run = call(config, 'recette', 'recette-demo', GitRunner())
-    assert (code, err) == (0, '') and run.calls[-1][0][3:] == ['recette-demo']
+    code, err, run = call(config, 'recette', command, GitRunner())
+    assert (code, err) == (0, '') and run.calls[-1][0][3:] == command.split()
 
 
 def test_unreadable_version_is_refused(config, platform):
