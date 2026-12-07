@@ -288,6 +288,23 @@ les erreurs gardées compressées de 14 à 60 jours.
 Un lecteur du voyant affiche « état inconnu » si le collecteur ne répond pas
 ou si `computed_at` date de plus de 90 s.
 
+### Voyant des membres et page admin (page santé, lots 2 et 3, SA-1 à SA-12)
+
+Seul le hub lit le collecteur (`HUB_SANTE_URL=http://rpg-sante:8000`,
+`HUB_SANTE_API_TOKEN=${SANTE_API_TOKEN}`). Il expose aux membres
+`GET /api/v1/health/status` (compte connecté ou jeton de service `hub:read`) :
+`level` (`green`, `orange`, `red`, `unknown`), `message` `{fr, en}`, `notice`
+(message manuel de l'admin `{text, ends_at}` ou `null`) et `computed_at`. Rien
+d'autre : ni services, ni raisons, ni journaux. La page admin
+(`/api/v1/admin/health/*`, rpg-hub `docs/health.md`) n'accepte que la session
+navigateur du compte admin ; aucun outil MCP ne la relaie.
+
+La table relit ce voyant toutes les 30 s avec son jeton de service et l'envoie
+en événement WebSocket `health.status` (`payload` = `level`, `message`,
+`notice`) à chaque connexion (premier événement, avant `session.ready`), puis à toutes les
+parties quand il change. Hub injoignable ou réponse illisible : `unknown`,
+jamais un faux vert.
+
 ## Dépôts et workflow
 
 Chaque service est un dépôt Git indépendant sous

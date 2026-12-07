@@ -29,7 +29,7 @@ Emplacements :
 | `BACKUP_AGE_RECIPIENT` | `.env` | clé **publique** age (non secrète, mais elle désigne qui peut lire les sauvegardes) | `scripts/backup.sh` |
 | `BACKUP_AGE_RECIPIENTS_FILE` | `.env` : chemin d'un fichier de clés publiques age, une par ligne | Julien | `scripts/backup.sh` |
 | `SANTE_PROBE_TOKEN` | `.env` (devient `RPG_SANTE_TOKEN` dans les sept services et `rpg-sante`) | généré par `env-init` ; à ajouter à la main dans un `.env` plus ancien : `python3 -c 'import secrets; print(secrets.token_hex(24))'` | `rpg-sante` : mesures détaillées et journaux de `GET /healthz` ; vide = le collecteur ne voit que la sonde publique |
-| `SANTE_API_TOKEN` | `.env` | généré par `env-init` (même commande à la main sinon) | API du collecteur `rpg-sante`, réservée au hub (page admin, voyant) ; vide = API fermée |
+| `SANTE_API_TOKEN` | `.env` (devient `HUB_SANTE_API_TOKEN` dans `rpg-hub`) | généré par `env-init` (même commande à la main sinon) | API du collecteur `rpg-sante`, réservée au hub (page admin, voyant) ; vide = API fermée et voyant « état inconnu » |
 | `PUSHOVER_APP_TOKEN` | `.env.production` seulement (vide en local et en préprod) | Julien : jeton d'une application créée sur son compte Pushover (pushover.net, « Create an Application/API Token ») | `rpg-sante` : alertes de la page santé (lot 4, SA-13 à SA-18) ; vide = alertes notées dans l'historique, rien n'est envoyé |
 | `PUSHOVER_USER_KEY` | `.env.production` seulement | Julien : « Your User Key » de son compte Pushover | `rpg-sante` : destinataire des alertes |
 | `RESTORE_AGE_IDENTITY` | variable d'environnement au moment de la restauration : chemin de l'identité **privée** age (ou `--identity`) | poste de Julien, copie hors site | `scripts/restore.sh` |

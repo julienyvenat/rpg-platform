@@ -67,7 +67,8 @@ Un lecteur du voyant affiche « état inconnu » si le collecteur ne répond pas
 | `PUSHOVER_APP_TOKEN` / `PUSHOVER_USER_KEY` | vides | clé Pushover (production seulement) ; vides = aucune alerte envoyée |
 
 `python -m rpg_sante alerte-test` envoie une notification de test (vérification de la clé après une mise en production).
-La page admin et le voyant sont au hub (lots 2 et 3).
+La page admin et le voyant des membres (lots 2 et 3) sont au hub (`HUB_SANTE_URL`, `HUB_SANTE_API_TOKEN`, rpg-hub
+`docs/health.md`) ; la table les reçoit du hub.
 
 ## Surcoût
 
