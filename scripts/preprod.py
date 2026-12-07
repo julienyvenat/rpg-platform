@@ -50,6 +50,10 @@ ACCOUNTS = [ADMIN, MJ, HOTE, *JOUEURS]
 # (seul le créateur d'un univers peut y rattacher une campagne).
 GAMES = {MJ: ('cote-des-brumes', 'human'), HOTE: ('cote-des-brumes-ia', 'ai')}
 SECRETS = '.local/preprod-comptes.json'
+# Laissés par la démo en deux clics du hub (rpg_hub/core/demo.py) : son compte système, inscriptible par personne, et
+# un univers par version du paquet de démo. Ni vrai compte ni vrai univers.
+DEMO_HOST = '@demo'
+DEMO_UNIVERSE = re.compile(r'universe/demo-[0-9a-f]{12}')
 
 
 class Refused(Exception):
@@ -334,11 +338,12 @@ def verify(root, platform, query, out=print):
     report, data = Report(out), load_secrets(root)
     accounts = data.get('accounts', {})
     report.check(f'comptes du hub = {", ".join(ACCOUNTS)} (aucun vrai compte)',
-                 query('hub', 'SELECT username FROM "user"') == sorted(ACCOUNTS))
+                 [u for u in query('hub', 'SELECT username FROM "user"') if u != DEMO_HOST] == sorted(ACCOUNTS))
     expected = sorted('universe/' + slug for slug, _ in GAMES.values())
     # Chaque partie a sa version de l'univers (ligne `<base>-v-<hex>` de codex_universe) : ramenée à sa base.
     found = query('codex', 'SELECT DISTINCT COALESCE(v.base_id, u.id) FROM codex_universe u '
                            'LEFT JOIN codex_universe_version v ON v.universe_id = u.id')
+    found = [ref for ref in found if not DEMO_UNIVERSE.fullmatch(ref)]
     report.check(f'univers du codex = {", ".join(expected)} (aucun vrai univers)'
                  + ('' if found == expected else f' ; trouvés : {", ".join(found) or "aucun"}'), found == expected)
     members = {}

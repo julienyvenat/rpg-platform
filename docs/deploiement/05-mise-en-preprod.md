@@ -167,6 +167,8 @@ s'arrêter et le signaler, ne pas contourner.
     Attendu : que des `PASS`, code 0, dont `comptes du hub = preprod-admin, preprod-mj, … (aucun vrai compte)`,
     `univers du codex = universe/cote-des-brumes, universe/cote-des-brumes-ia (aucun vrai univers)` et les deux lignes
     `liste de contrôle : …` (chaque passage activé de la démo a ses étapes, chaque étape vise un passage de la démo).
+    Ce que laisse la démo en deux clics du hub (compte système `@demo`, univers `universe/demo-<12 caractères hexa>`)
+    n'est pas compté comme vraie donnée.
 14. **Accès humain** : ouvrir `https://hub.preprod.jdr.yvenat.eu`, se connecter avec un compte de test. Les mots de passe
     se lisent sur le NAS, dans un terminal privé, avec
     `python3 -c "import json; print(json.load(open('.local/preprod-comptes.json'))['accounts']['preprod-mj']['password'])"` ;

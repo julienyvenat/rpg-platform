@@ -321,6 +321,24 @@ def test_verify_fails_when_a_real_account_or_universe_is_present(tmp_path):
         'trouvés : universe/cote-des-brumes, universe/cote-des-brumes-ia, universe/mon-vrai-monde']
 
 
+def test_verify_accepts_what_the_two_click_demo_leaves_behind(tmp_path):
+    """La démo en deux clics du hub (rpg_hub/core/demo.py) crée le compte système « @demo » et un univers
+    `demo-<empreinte>` par version du paquet de démo : ce ne sont pas de vraies données (YVE-291)."""
+    stack = seeded(tmp_path)
+    stack.passwords['@demo'] = 'aléatoire'
+    stack.universes['universe/demo-d97e435a9ce6'] = '@demo'
+    stack.universes['universe/demo-0123456789ab'] = '@demo'
+    lines = []
+    assert preprod.verify(tmp_path, preprod.Platform(DOMAIN, stack), query_for(stack), out=lines.append) == 0, lines
+
+
+def test_verify_still_fails_on_a_real_universe_named_like_a_demo(tmp_path):
+    stack = seeded(tmp_path)
+    stack.universes['universe/demo-de-julien'] = 'julien'
+    lines = []
+    assert preprod.verify(tmp_path, preprod.Platform(DOMAIN, stack), query_for(stack), out=lines.append) == 1
+
+
 def test_verify_fails_when_an_enabled_passage_has_no_checklist_step(tmp_path):
     stack = seeded(tmp_path)
     stack.package['passages'] += [{'id': 'tables-aleatoires', 'enabled': True}, {'id': 'pupitre', 'enabled': False}]
