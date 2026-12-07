@@ -1,6 +1,9 @@
 {
   "version": 1,
   "steps": [
+    {"id": "arrivee-nouvel-hote", "passage": "arrivee", "service": "hub",
+     "expected": {"fr": "Un nouvel hôte prépare sa première partie avec l'assistant (univers et scénario, MJ, invitations) ; quatre joueurs rejoignent par le lien et prennent un personnage ; la barre indique 3 personnages sur 4 avec « Lancer la partie » éteint, puis tout prêt ; la partie est lancée en moins de 15 minutes.",
+                  "en": "A new host prepares their first game with the wizard (universe and scenario, GM, invitations); four players join through the link and pick a character; the bar shows 3 characters out of 4 with “Launch the game” off, then all ready; the game starts in under 15 minutes."}},
     {"id": "arrivee-deux-clics", "passage": "arrivee", "service": "hub",
      "expected": {"fr": "Depuis l'accueil, « Essayer une démo » puis un personnage prêt ouvrent la table sur le quai, sans clé d'IA ; le joueur n'y voit aucune de ses vraies campagnes.",
                   "en": "From the home page, \"Try a demo\" then a ready-made character open the table on the quay, with no AI key; the player sees none of their real campaigns there."}},

@@ -1,6 +1,6 @@
 # Démo de recette
 
-CDC « Parcours jusqu'à la première séance et démo de recette » (v1.0), lots 0 et 1. La démo « Le Phare des Brumes » est la
+CDC « Parcours jusqu'à la première séance et démo de recette » (v1.0), lots 0, 1 et 7. La démo « Le Phare des Brumes » est la
 recette de référence de chaque nouvelle version en préprod (PRS-11) : environ 30 minutes, quatre personnages prêts, MJ
 IA, une fonctionnalité livrée par passage.
 
@@ -59,7 +59,21 @@ paquet Python `playwright` de la même version, absent de cette image), sur le s
 Le rapport met les étapes échouées **en tête**, avec leur capture, ou « capture : non disponible (<raison>) » avec
 la dernière ligne d'erreur de docker ou du navigateur ; code 1 s'il y en a, 0 sinon, 2 si le lancement est
 refusé. Il ne contient ni secret MJ de la démo ni lien d'invitation. `--casser <étape>` fait échouer une étape
-volontairement, pour vérifier le rapport. Durée mesurée sur la pile locale : environ 2 minutes pour les 16 étapes.
+volontairement, pour vérifier le rapport. Durée mesurée sur la pile locale : environ 2 minutes pour les 17 étapes.
+
+## Nouvel hôte de bout en bout (lot 7)
+
+L'étape `arrivee-nouvel-hote` joue le parcours de l'hôte du hub (`docs/onboarding.md` du hub, lots 3 et 6) avant la
+démo : `preprod-hote` ouvre l'assistant « Préparer ta première partie », choisit son univers existant et le scénario du
+Phare, un MJ humain, crée la partie ; quatre joueurs suivent le lien d'invitation et prennent un personnage prêt
+(`preprod-joueur1` à `3`, et `preprod-mj` en quatrième : la préprod n'a que trois comptes de joueur). L'étape vérifie la
+barre (3 personnages sur 4, « Lancer la partie » refusé), puis le lancement une fois tout prêt, chronométré : échec
+au-delà de 15 minutes (CDC, § 7). Une partie de la recette laissée ouverte par une exécution interrompue est d'abord
+lancée « quand même », pour clore l'assistant, puis le parcours est rejoué en entier ; toute autre partie de l'assistant
+de `preprod-hote` fait échouer l'étape sans être touchée. Chaque exécution laisse une partie lancée de plus à
+`preprod-hote` et quatre personnages prêts aux joueurs, comme les autres mises en place. La préprod ne crée aucun compte
+(`preprod verify`) : de l'inscription à l'assistant, c'est le test navigateur du hub
+(`tests/test_parcours_hote_browser.py`). Sur la pile locale : `admin` et `alice`, `bob`, `carol`, `dave` ; 9 s mesurées.
 
 ## Jouer la démo à la main (PRS-16)
 
@@ -67,8 +81,10 @@ volontairement, pour vérifier le rapport. Durée mesurée sur la pile locale : 
 colonne de commentaire. Après `preprod seed`, se connecter au hub de la préprod avec `preprod-hote` (partie au MJ IA) ou
 `preprod-mj` (MJ humain) et un à trois comptes `preprod-joueur*`, choisir un personnage prêt, jouer les scènes dans
 l'ordre, cocher et commenter. Avant de jouer la partie au MJ humain à la main, confirmer dans le Studio le portrait et la
-voix de Corentin, si l'exécution automatique ne l'a pas déjà fait. La liste remplie rejoint le rapport de mise en
-production.
+voix de Corentin, si l'exécution automatique ne l'a pas déjà fait. L'assistant « Préparer ta première partie » de
+`preprod-hote` est celui de l'exécution automatique, qui le remet à zéro : essayer l'assistant à la main avec
+`preprod-mj`, et le finir (ou lancer quand même) avant la prochaine exécution automatique si on l'essaie avec
+`preprod-hote`. La liste remplie rejoint le rapport de mise en production.
 
 Un débutant seul joue aussi la démo en deux clics, sans clé : « Essayer une démo » sur l'accueil du hub, puis un
 personnage prêt (étapes `arrivee-deux-clics` et `arrivee-faux-fournisseur`). La partie est hébergée par le compte

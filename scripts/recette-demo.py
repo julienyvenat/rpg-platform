@@ -56,8 +56,13 @@ CAPTURE_DOCKERFILE = SCRIPTS.parent / 'recette/demo/capture.Dockerfile'
 CAPTURE_IMAGE = 'rpg-recette-capture'
 DEFAULT_SEED = 1
 PREGENS = ('magicien-humain', 'guerriere-naine')  # personnages prêts proposés par le hub au siège d'un joueur
-LOCAL_USERS = {'hote': 'admin', 'mj': 'admin', 'joueur1': 'alice', 'joueur2': 'bob'}
-PREPROD_USERS = {'hote': preprod.HOTE, 'mj': preprod.MJ, 'joueur1': preprod.JOUEURS[0], 'joueur2': preprod.JOUEURS[1]}
+LOCAL_USERS = {'hote': 'admin', 'mj': 'admin', 'joueur1': 'alice', 'joueur2': 'bob',
+               'joueur3': 'carol', 'joueur4': 'dave'}
+# Quatre joueurs pour le parcours du nouvel hôte : la préprod n'a que trois comptes de joueur, le MJ fait le quatrième.
+PREPROD_USERS = {'hote': preprod.HOTE, 'mj': preprod.MJ, 'joueur1': preprod.JOUEURS[0], 'joueur2': preprod.JOUEURS[1],
+                 'joueur3': preprod.JOUEURS[2], 'joueur4': preprod.MJ}
+NEW_HOST_PLAYERS = ('joueur1', 'joueur2', 'joueur3', 'joueur4')
+NEW_HOST_LIMIT = 15 * 60  # CDC § 7 et § 13 : du compte au lancement de la partie avec 4 joueurs
 LOCAL_PASSWORD = 'A-private-long-password'  # comptes de la pile locale (recette/support/hub.py)
 # Phrases « MJ seul » du paquet de démo : jamais à l'écran d'un joueur ni dans le rapport.
 SECRETS = ('Il paie pour que le phare reste éteint', 'elle attend que Maëlle sorte de sa cachette')
@@ -372,7 +377,16 @@ def state_tokens(d, game, role):
     return list(tokens.values()) if isinstance(tokens, dict) else tokens
 
 
-SETUPS = {'ia': setup_ai, 'mj': setup_human}
+def setup_new_host(d):
+    """Univers de l'hôte pour l'assistant (celui de sa partie au MJ IA) : semé ici sur la pile locale, par `preprod seed`
+    en préprod."""
+    slug = d.slugs['ia']
+    status, _ = d.team['hote'].api('GET', 'codex', f'/api/v1/universes/{slug}')
+    if status == 404:
+        preprod.seed_universe(d.team['hote'], slug, d.demo)
+
+
+SETUPS = {'ia': setup_ai, 'mj': setup_human, 'parcours': setup_new_host}
 
 
 # ------------------------------------------------------------------------------------------------ étapes (PRS-13)
@@ -406,6 +420,86 @@ def turn_error(d, game, action, after):
         frames = []
     found = reason(frames[-1]) if frames else ''
     return found or (f" ({action['error_code']})" if action.get('error_code') else '')
+
+
+def seat_new_host_players(d, game, before_last=None):
+    """Les 4 joueurs suivent le lien d'invitation et prennent un personnage prêt ; `before_last` avant le dernier choix."""
+    session, token = game['session_id'].split('/', 1)[1], game['join_url'].rsplit('/', 1)[1]
+    characters = {}
+    for index, role in enumerate(NEW_HOST_PLAYERS):
+        d.call(role, 'POST', 'hub', '/api/v1/join', {'token': token}, what=f"{role} suit le lien d'invitation")
+        d.team[role].forget()  # le jeton porte la campagne de la partie
+        if before_last and index == len(NEW_HOST_PLAYERS) - 1:
+            before_last()
+        seat = d.call(role, 'PUT', 'hub', f'/api/v1/games/{session}/seat', {'pregen': PREGENS[index % len(PREGENS)]},
+                      what=f'personnage de {role}')
+        characters[role] = seat['character_ref']
+    return characters
+
+
+def finish_leftover(d, game):
+    """Partie laissée par une exécution interrompue : lancée « quand même » pour clore l'assistant, qui repart alors de
+    zéro. Une autre partie (essai à la main de l'assistant avec ce compte) n'est jamais touchée."""
+    ours = {d.team[role].name for role in NEW_HOST_PLAYERS}
+    found = {p.get('username') for p in game.get('players') or []}
+    if game.get('gm_type') != 'human' or (game.get('scenario') or {}).get('id') != 'codex:' + d.demo['scenario'] \
+            or game.get('universe_ref') != f"codex:universe/{d.slugs['ia']}" or game.get('state') != 'open' \
+            or not found <= ours:
+        raise Failed(f"l'assistant de {d.team['hote'].name} tient une partie qui n'est pas celle de la recette "
+                     f"({game.get('name')}, {game.get('state')}) : la terminer ou la lancer quand même, puis rejouer")
+    seat_new_host_players(d, game)
+    d.call('hote', 'POST', 'hub', '/api/v1/onboarding/launch', {'anyway': True},
+           what="lancement de la partie d'une exécution interrompue")
+    d.call('hote', 'POST', 'hub', '/api/v1/onboarding', what="réouverture de l'assistant")
+
+
+def check_new_host(d):
+    """Nouvel hôte de bout en bout (lots 3 et 6, PRS-1 à PRS-5) : assistant, lien d'invitation, barre de progression et
+    lancement avec 4 joueurs, chronométrés. Le compte de l'hôte est un compte de test : la préprod n'en crée pas d'autre
+    (`preprod verify`) ; de l'inscription à l'assistant, c'est le test navigateur du hub (test_parcours_hote_browser)."""
+    host, slug = 'hote', d.slugs['ia']
+    d.call(host, 'POST', 'hub', '/api/v1/onboarding', what="ouverture de l'assistant")
+    view = d.call(host, 'GET', 'hub', '/api/v1/onboarding', what="lecture de l'assistant")
+    leftover = view['session_id'] is not None
+    if leftover:
+        d.team[host].forget()
+        finish_leftover(d, view['game'])
+    begin = d.clock()
+    d.call(host, 'PUT', 'hub', '/api/v1/onboarding', {
+        'step': 'gm', 'universe_source': 'existing', 'universe_ref': f'codex:universe/{slug}',
+        'edition_id': preprod.EDITION, 'expected_players': len(NEW_HOST_PLAYERS),
+        'scenario': {'id': 'codex:' + d.demo['scenario'], 'name': 'Le Phare des Brumes'}}, what='étape univers et scénario')
+    d.call(host, 'PUT', 'hub', '/api/v1/onboarding', {'gm_type': 'human'}, what='étape MJ')
+    game = d.call(host, 'POST', 'hub', '/api/v1/onboarding/game', {'lang': 'fr'}, what='création de la partie')['game']
+    d.team[host].forget()  # le jeton porte la nouvelle campagne
+    d.games['parcours'] = {'session': game['session_id'].split('/', 1)[1], 'campaign': game.get('campaign_id'),
+                           'gm': host, 'players': list(NEW_HOST_PLAYERS), 'characters': {}}
+
+    def progress():
+        return d.call(host, 'GET', 'hub', '/api/v1/onboarding', what='barre de progression')['game']['progress']
+
+    def three_of_four():  # « 3 joueurs sur 4 ont leur personnage » : le bouton reste éteint
+        bar = progress()
+        if bar['characters'] != {'done': 3, 'expected': 4} or bar['accounts'] != {'done': 4, 'expected': 4}:
+            raise Failed(f"barre à 3 personnages sur 4 : comptes {bar['accounts']}, personnages {bar['characters']}")
+        status, value = d.team[host].api('POST', 'hub', '/api/v1/onboarding/launch', {})
+        codes = [item.get('code') for item in ((value or {}).get('error') or {}).get('details') or []]
+        if status != 409 or 'not_ready' not in codes:  # le hub met son code dans `details` sous « conflict »
+            raise Failed(f'« Lancer la partie » à 3 personnages sur 4 : HTTP {status}{reason(value)}, attendu 409 not_ready')
+    d.games['parcours']['characters'] = seat_new_host_players(d, game, three_of_four)
+    bar = progress()
+    if not (bar['all_ready'] and bar['can_launch']):
+        raise Failed(f"« Lancer la partie » éteint avec 4 joueurs prêts : {bar}")
+    done = d.call(host, 'POST', 'hub', '/api/v1/onboarding/launch', {}, what='lancement de la partie')
+    if done['status'] != 'done' or (done.get('game') or {}).get('state') != 'running':
+        raise Failed(f"partie non lancée : assistant {done['status']}, partie {(done.get('game') or {}).get('state')}")
+    seconds = d.clock() - begin
+    d.note('partie', game='parcours', players=len(NEW_HOST_PLAYERS))
+    if seconds > NEW_HOST_LIMIT:
+        raise Failed(f'du compte au lancement : {seconds / 60:.0f} min (limite du CDC : 15 min)')
+    return (f"assistant suivi jusqu'au lancement : 4 joueurs par le lien, barre à 3 personnages sur 4 puis prête, "
+            f"partie lancée en {seconds:.0f} s (limite du CDC : 15 min)"
+            + (" ; partie d'une exécution interrompue close avant" if leftover else ''))
 
 
 def check_two_clicks(d):
@@ -731,6 +825,7 @@ def check_memory(d):
 
 # Étape de la liste de contrôle -> (mise en place, partie dont l'écran est capturé, vérification).
 CHECKS = {
+    'arrivee-nouvel-hote': ('parcours', 'parcours', check_new_host),
     'arrivee-deux-clics': ('ia', 'demo', check_two_clicks),
     'arrivee-faux-fournisseur': ('ia', 'demo', check_fake_provider),
     'arrivee-scene-preparee': ('ia', 'ia', check_scene),
