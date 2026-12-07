@@ -537,6 +537,46 @@ def test_une_image_de_capture_non_construite_donne_sa_raison_a_chaque_capture(mo
         'playwright')
 
 
+class SharedJarHub:
+    """Comme `preprod.Http` devant le hub : un pot de cookies par compte, chaque connexion y remplace la session ; le
+    jeton exige le CSRF de la session du pot (sinon 403 csrf_invalid)."""
+
+    def __init__(self):
+        self.jars, self.logins = {}, 0
+
+    def __call__(self, user, method, url, headers, body):
+        if url.endswith('/api/v1/auth/login'):
+            self.logins += 1
+            self.jars[user] = f'session-{self.logins}'
+            return 200, {'csrf_token': 'csrf-' + self.jars[user], 'user': {'id': 'user/' + user}}, None
+        if url.endswith('/api/v1/auth/token'):
+            if headers.get('X-CSRF-Token') != 'csrf-' + self.jars.get(user, ''):
+                return 403, {'error': {'code': 'csrf_invalid'}}, None
+            return 200, {'access_token': f'{user}:{body["audience"]}'}, None
+        return 200, {'passages': []}, None
+
+
+def test_le_compte_qui_joue_deux_roles_n_ouvre_qu_une_session(monkeypatch, tmp_path):
+    """YVE-298 : en préprod, preprod-mj joue `mj` et `joueur4` ; une seconde connexion rendait caduc le CSRF de la
+    première (jeton rpg-codex refusé, HTTP 403)."""
+    hub = SharedJarHub()
+
+    class Started(Exception):
+        pass
+
+    def play(team, *a, **k):
+        assert team['joueur4'].token('rpg-table') == 'preprod-mj:rpg-table'
+        raise Started
+    accounts = {name: {'password': 'p'} for name in rd.PREPROD_USERS.values()}
+    monkeypatch.setattr(rd.preprod, 'load_secrets', lambda root: {'accounts': accounts})
+    monkeypatch.setattr(rd.preprod, 'Http', lambda: hub)
+    monkeypatch.setattr(rd.claude, 'claude_gm_agents', lambda *a, **k: contextlib.nullcontext())
+    monkeypatch.setattr(rd, 'play', play)
+    with pytest.raises(Started):
+        rd.run_preprod(tmp_path, 'rpgplat-preprod', 'preprod.jdr.example', 1, None, {}, lambda argv, env=None: '')
+    assert hub.logins == len(set(rd.PREPROD_USERS.values()))
+
+
 def test_une_capture_manquee_dit_pourquoi_dans_le_rapport(fake_checks):
     d = demo(broken='porte-jet-cache', capture=lambda *a: 'docker: Error response from daemon: network n not found')
     d.run_steps(STEPS, {p['id']: p['enabled'] for p in DEMO['passages']})

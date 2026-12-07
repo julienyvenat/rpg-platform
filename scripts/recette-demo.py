@@ -998,7 +998,11 @@ def run_preprod(root, project, domain, seed, broken, captures, runner, paid=None
     """`paid` : (modèle Claude, plafond, clé, nom d'exécution) pour jouer avec Claude API, sinon le faux fournisseur."""
     accounts = preprod.load_secrets(root)['accounts']
     platform = preprod.Platform(domain, preprod.Http())
-    team = {role: preprod.Member(platform, name, accounts[name]['password']) for role, name in PREPROD_USERS.items()}
+    # Une session par compte : `Http` garde un pot de cookies par compte, une seconde connexion rendrait caduc le CSRF
+    # de la première (preprod-mj joue `mj` et `joueur4`).
+    members = {name: preprod.Member(platform, name, accounts[name]['password'])
+               for name in dict.fromkeys(PREPROD_USERS.values())}
+    team = {role: members[name] for role, name in PREPROD_USERS.items()}
     demo = preprod.demo_package(team['mj'])
     container = f'{project}-rpg-gm-agents-1'
 
