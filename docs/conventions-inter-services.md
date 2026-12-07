@@ -252,6 +252,7 @@ montant, un nom ni un texte saisi** :
 |---|---|
 | rpg-media | `storage` : `free_bytes`, `total_bytes` du volume ; `jobs` : `queued`, `running`, `failed_last_hour`, chacun `{image, speech, sound}` ; `gpu` : `configured`, `reachable`, `busy`, `memory_used_bytes`, `memory_total_bytes` (`null` si inconnus) ; `ai_providers` |
 | rpg-gm-agents | `ai_providers` |
+| rpg-hub | `sessions` : parties en cours (état `running`), au plus 200, `[{session_id, name}]` ; `name` = nom de la partie (français, sinon la première langue), cité dans les alertes urgentes (lot 4) |
 | rpg-table | `connections` : `active_sessions`, `connections`, `latency_ms_p50`, `latency_ms_max`, `sessions` (`[{session_id, connections, latency_ms_p50}]`) |
 | autres | `{}` |
 
@@ -280,7 +281,10 @@ les journaux toutes les 10 s, enregistre la sauvegarde la plus récente
 (`scripts/backup.sh`) et calcule le voyant (`sante/rpg_sante/etat.py`). Il ne
 garde des `metrics` que les champs ci-dessus (liste blanche). Son API (jeton
 `SANTE_API_TOKEN`, réservé au hub) : `GET /api/v1/status` (voyant),
-`/api/v1/services`, `/api/v1/measures`, `/api/v1/logs`, `/api/v1/backup`.
+`/api/v1/services`, `/api/v1/measures`, `/api/v1/logs`, `/api/v1/backup`,
+`/api/v1/alerts` (alertes Pushover, lot 4) et `/api/v1/history` (mesures
+agrégées par 5 minutes au-delà de 14 jours, lot 5). `/api/v1/logs` rend aussi
+les erreurs gardées compressées de 14 à 60 jours.
 Un lecteur du voyant affiche « état inconnu » si le collecteur ne répond pas
 ou si `computed_at` date de plus de 90 s.
 

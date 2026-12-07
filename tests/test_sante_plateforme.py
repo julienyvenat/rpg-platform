@@ -27,7 +27,12 @@ def test_compose_branche_le_collecteur_sur_le_reseau_interne():
     services = compose['services']
     assert compose['networks']['sante'] == {'internal': True}
     sante = services['rpg-sante']
-    assert sante['networks'] == ['sante'] and 'labels' not in sante  # aucune route Traefik
+    assert sante['networks'] == ['sante', 'alertes'] and 'labels' not in sante  # aucune route Traefik
+    # Réseau de sortie des alertes Pushover : le collecteur seul.
+    assert compose['networks']['alertes'] == {}
+    assert [nom for nom, svc in services.items() if 'alertes' in (svc.get('networks') or [])] == ['rpg-sante']
+    assert sante['environment']['PUSHOVER_APP_TOKEN'] == '${PUSHOVER_APP_TOKEN:-}'
+    assert sante['environment']['PUSHOVER_USER_KEY'] == '${PUSHOVER_USER_KEY:-}'
     assert sante['environment']['SANTE_API_TOKEN'] == '${SANTE_API_TOKEN:-}'
     cibles = dict(c.split('=', 1) for c in sante['environment']['SANTE_TARGETS'].split(','))
     assert set(cibles) == set(SERVICES)

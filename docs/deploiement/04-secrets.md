@@ -30,6 +30,8 @@ Emplacements :
 | `BACKUP_AGE_RECIPIENTS_FILE` | `.env` : chemin d'un fichier de clés publiques age, une par ligne | Julien | `scripts/backup.sh` |
 | `SANTE_PROBE_TOKEN` | `.env` (devient `RPG_SANTE_TOKEN` dans les sept services et `rpg-sante`) | généré par `env-init` ; à ajouter à la main dans un `.env` plus ancien : `python3 -c 'import secrets; print(secrets.token_hex(24))'` | `rpg-sante` : mesures détaillées et journaux de `GET /healthz` ; vide = le collecteur ne voit que la sonde publique |
 | `SANTE_API_TOKEN` | `.env` | généré par `env-init` (même commande à la main sinon) | API du collecteur `rpg-sante`, réservée au hub (page admin, voyant) ; vide = API fermée |
+| `PUSHOVER_APP_TOKEN` | `.env.production` seulement (vide en local et en préprod) | Julien : jeton d'une application créée sur son compte Pushover (pushover.net, « Create an Application/API Token ») | `rpg-sante` : alertes de la page santé (lot 4, SA-13 à SA-18) ; vide = alertes notées dans l'historique, rien n'est envoyé |
+| `PUSHOVER_USER_KEY` | `.env.production` seulement | Julien : « Your User Key » de son compte Pushover | `rpg-sante` : destinataire des alertes |
 | `RESTORE_AGE_IDENTITY` | variable d'environnement au moment de la restauration : chemin de l'identité **privée** age (ou `--identity`) | poste de Julien, copie hors site | `scripts/restore.sh` |
 
 Les mots de passe Postgres sont aussi intégrés aux URL de connexion `HUB_DATABASE_URL`, `CODEX_DATABASE_URL`,
@@ -208,6 +210,7 @@ Clés de fournisseurs d'images et de voix : `OPENROUTER_API_KEY`, `OPENAI_API_KE
 | Secrets de clients machine | `.local/hub-identity/` du dossier de test | `.local/hub-identity/` du dossier de préprod (clients créés dans le hub de préprod) | `.local/hub-identity/` et `secrets-prod/` |
 | Clés d'IA | valeurs factices (`env-init --local`) | clés de test, plafonds bas ; clé Claude API de test **hors** `.env`, fournie à chaque recette par l'agent de recette ([agents](agents/acces.md#clé-claude-api)) | clés de production |
 | Clé maître des fournisseurs d'IA (`master.key`) | `.local/provider-key/{hub,media}/` du dossier de test, jetable | `/var/lib/rpg-preprod/binds/provider-key/{hub,media}/` (copie de root), propre à la préprod | `.local/provider-key/{hub,media}/` du dossier de production, plus la copie hors site de Julien |
+| Clé Pushover (`PUSHOVER_APP_TOKEN`, `PUSHOVER_USER_KEY`) | vide | vide (pas d'alerte de la préprod sur le téléphone) | `.env.production` ; vérifiée après chaque mise en production par `alerte-test` ([7](07-migration-production.md)) |
 | Identité age privée | jetable | poste de Julien, plus la paire propre à la préprod, lisible par `root` seulement ([agents](agents/acces.md#compte-de-préprod-sur-le-nas)) | poste de Julien |
 
 ## Rotation
@@ -224,3 +227,6 @@ ajouter `-p rpgplat-preprod` à chaque `scripts/platform.sh`.
 3. **Clé d'IA** : la changer chez le fournisseur, mettre la nouvelle dans `.env`, `scripts/platform.sh up --no-deps rpg-gm-agents`
    (et `rpg-media` si elle sert aussi), révoquer l'ancienne chez le fournisseur.
 4. **Clés de signature du hub** : procédure du hub (`rpg-hub identity-rotate`, `rpg-hub/docs/identity.md`), sauvegarde avant.
+5. **Clé Pushover** : créer un nouveau jeton d'application sur pushover.net, le mettre dans `.env.production`,
+   `scripts/platform.sh up --no-deps rpg-sante`, puis `docker exec rpgplat-rpg-sante-1 python -m rpg_sante alerte-test`
+   (attendu : `alerte-test : notification envoyée` et la notification reçue), enfin supprimer l'ancienne application.

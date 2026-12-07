@@ -57,10 +57,11 @@ def maintenant_utc():
 
 class Collecteur:
     def __init__(self, stockage, cibles, jeton, intervalle_mesures=30, intervalle_journaux=10, delai=10,
-                 ouvrir=ouvrir_http, horloge=maintenant_utc):
+                 ouvrir=ouvrir_http, horloge=maintenant_utc, alertes=None, intervalle_retention=3600):
         self.stockage, self.cibles, self.jeton = stockage, cibles, jeton
         self.intervalle_mesures, self.intervalle_journaux, self.delai = intervalle_mesures, intervalle_journaux, delai
-        self.ouvrir, self.horloge = ouvrir, horloge
+        self.intervalle_retention = intervalle_retention
+        self.ouvrir, self.horloge, self.alertes = ouvrir, horloge, alertes
         self.derniere_passe = None
         self._arret = threading.Event()
 
@@ -94,6 +95,8 @@ class Collecteur:
         for mesure in mesures:
             self.stockage.ajouter_mesure(mesure)
         self.derniere_passe = self.horloge()
+        if self.alertes is not None:
+            self.alertes.verifier(self._recents(self.derniere_passe), self.derniere_passe)
         return mesures
 
     # ------------------------------------------------------------------ journaux
@@ -121,12 +124,21 @@ class Collecteur:
         return sum(self.relever(cible) for cible in self.cibles)
 
     # ------------------------------------------------------------------ voyant
+    def _recents(self, maintenant):
+        """Relevés des 15 dernières minutes de chaque service, du plus ancien au plus récent."""
+        depuis = iso(maintenant - timedelta(seconds=FENETRE_ETAT_S))
+        return {c.nom: list(reversed(self.stockage.mesures(c.nom, depuis=depuis, limite=200))) for c in self.cibles}
+
     def etat(self):
         maintenant = self.horloge()
-        depuis = iso(maintenant - timedelta(seconds=FENETRE_ETAT_S))
-        par_service = {c.nom: list(reversed(self.stockage.mesures(c.nom, depuis=depuis, limite=200)))
-                       for c in self.cibles}
-        return calculer(par_service, maintenant, self.derniere_passe, self.intervalle_mesures)
+        return calculer(self._recents(maintenant), maintenant, self.derniere_passe, self.intervalle_mesures)
+
+    # ------------------------------------------------------------------ rétention (lot 5)
+    def compacter(self):
+        bilan = self.stockage.compacter(self.horloge())
+        print(json.dumps({'timestamp': iso(self.horloge()), 'level': 'INFO', 'service': 'rpg-sante',
+                          'event': 'retention_pass', 'message': 'Retention pass done', **bilan}), flush=True)
+        return bilan
 
     # ------------------------------------------------------------------ boucles
     def _boucle(self, action, intervalle):
@@ -140,7 +152,8 @@ class Collecteur:
             self._arret.wait(intervalle)
 
     def demarrer(self):
-        for action, intervalle in ((self.mesurer, self.intervalle_mesures), (self.relever_tout, self.intervalle_journaux)):
+        for action, intervalle in ((self.mesurer, self.intervalle_mesures), (self.relever_tout, self.intervalle_journaux),
+                                   (self.compacter, self.intervalle_retention)):
             threading.Thread(target=self._boucle, args=(action, intervalle), daemon=True).start()
 
     def arreter(self):

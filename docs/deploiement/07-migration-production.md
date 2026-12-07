@@ -49,7 +49,10 @@ export COMPOSE_ENV_FILES=.env.production
    et affiche la commande de retour arrière. Julien décide : corriger tout de suite, ou revenir en arrière avec
    [8. Retour arrière](08-retour-arriere.md).
 5. Vérifier les journaux des services mis à jour : `docker logs rpgplat-rpg-<service>-1 --since 10m`. Attendu : aucun
-   `service_token` en erreur. Noter dans le rapport l'heure de fin et le résultat.
+   `service_token` en erreur. Puis les alertes de la page santé : `docker exec rpgplat-rpg-sante-1 python -m rpg_sante alerte-test`.
+   Attendu : `alerte-test : notification envoyée` et la notification « Test des alertes JDR 4.0 » sur le téléphone de
+   Julien (code 1 : clé Pushover absente ou refusée, voir [4. Secrets](04-secrets.md)). Noter dans le rapport l'heure de
+   fin et le résultat.
 
 Durée et coupure : de l'arrêt des services (étape 3.2) à la fin de l'étape 3.4, soit la sauvegarde (quelques minutes selon
 la taille des médias) plus la construction des images qui changent. Choisir un moment sans partie en cours.
