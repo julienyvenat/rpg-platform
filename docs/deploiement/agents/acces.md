@@ -91,6 +91,9 @@ Paperclip, ou y copier un `.env`. L'accès à Docker vaut un accès administrate
     sa base, réutiliser ses volumes, remplacer ses images ou capter son trafic ;
   - vide les caches BuildKit (`RUN --mount=type=cache`, partagés avec la production par le même démon Docker) avant et
     après chaque construction de la préprod : la production ne réutilise jamais ce qu'un Dockerfile de `main` y a écrit ;
+  - `recette-demo` construit hors compose l'image de capture `rpg-recette-capture` depuis
+    `recette/demo/capture.Dockerfile` de la copie installée (jamais de la préprod) : image Playwright épinglée par
+    empreinte, plus le paquet `playwright` de PyPI ;
   - n'exécute qu'une action à la fois (verrou ; `etat` n'est jamais bloqué) ;
   - prend ses scripts dans sa **copie installée** (`/usr/local/lib/rpg-preprod`, commit dans `VERSION`), pas dans la
     préprod : un changement de `scripts/`, `deploy/`, `recette/` ou `sante/` n'agit qu'après une réinstallation.

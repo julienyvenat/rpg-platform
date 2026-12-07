@@ -856,7 +856,7 @@ def docker_capture(project, domain, network, accounts, folder, runner=subprocess
                           'username': name, 'password': password, 'map_to': 'traefik', 'domain': domain})
         argv = ['docker', 'run', '--rm', '-i', '--name', f'{project}-capture-{uuid4().hex[:8]}', '--network', network,
                 '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only', '--tmpfs', '/tmp',
-                '--user', 'pwuser', '-e', 'HOME=/tmp', '--memory', '1g', '--pids-limit', '512',
+                '--user', 'pwuser', '-e', 'HOME=/tmp', '--memory', '1g', '--pids-limit', '512', '--pull', 'never',
                 '-v', f'{CAPTURE}:/capture.py:ro', CAPTURE_IMAGE, 'python3', '/capture.py']
         try:
             done = runner(argv, input=job.encode(), capture_output=True, timeout=180)
@@ -920,8 +920,11 @@ def run_preprod(root, project, domain, seed, broken, captures, runner, paid=None
     slugs = {'ia': preprod.GAMES[preprod.HOTE][0], 'mj': preprod.GAMES[preprod.MJ][0]}
     try:  # image de la capture construite d'avance : sa construction ne compte pas dans le délai d'une capture
         runner(['docker', 'build', '-q', '-t', CAPTURE_IMAGE, '-f', str(CAPTURE_DOCKERFILE), str(CAPTURE_DOCKERFILE.parent)])
-    except RuntimeError:
-        pass
+    except RuntimeError as error:  # la démo joue quand même ; chaque capture manquée en donne la raison
+        why = f'image de capture non construite : {str(error)[-200:]}'
+
+        def capture(step, role, session):
+            return why
     gm = claude.claude_gm_agents(project, root, claude.gm_env(*paid[:2], paid[3]), paid[2], runner) if paid else \
         claude.claude_gm_agents(project, root, {}, None, runner, override=OVERRIDE)
     costs = None
