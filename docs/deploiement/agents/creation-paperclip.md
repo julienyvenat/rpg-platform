@@ -54,13 +54,16 @@ AGENT=preprod
 CHIEF=<id de l'agent Chief of Staff>
 NAS=<adresse du NAS joignable en SSH depuis Paperclip, ex. 192.168.0.4>
 HOTE="<clé d'hôte affichée par install.sh, ex. ssh-ed25519 AAAA…>"
-python3 - "$AGENT" "$CHIEF" "$NAS" "$HOTE" > /tmp/embauche.json <<'PY'
+PREPROD=<dossier de la préprod sur le NAS, ex. /home/julieny/rpg-platform-preprod>
+PRODUCTION=<dossier de production sur le NAS, ex. /home/julieny/rpg-platform>
+python3 - "$AGENT" "$CHIEF" "$NAS" "$HOTE" "$PREPROD" "$PRODUCTION" > /tmp/embauche.json <<'PY'
 import json, sys
-agent, chief, nas, hote = sys.argv[1:5]
+agent, chief, nas, hote, preprod, production = sys.argv[1:7]
 base = 'docs/deploiement/agents/'
 hire = json.load(open(f'{base}embauche/{agent}.json'))
 hire['reportsTo'] = chief
 consigne = open(f'{base}consignes/{agent}.md').read().replace('<NAS>', nas).replace('<CLE_HOTE_NAS>', hote)
+consigne = consigne.replace('<PREPROD>', preprod).replace('<PRODUCTION>', production)
 hire['instructionsBundle'] = {'entryFile': 'AGENTS.md', 'files': {'AGENTS.md': consigne}}
 print(json.dumps(hire, ensure_ascii=False))
 PY

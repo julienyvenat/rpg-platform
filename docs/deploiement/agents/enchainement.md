@@ -36,10 +36,25 @@ Le passage est créé par l'agent de développement (ou l'Ingénieur JDR) qui cl
 > **Réinstallation avant la préprod.** La commande des agents sur le NAS joue ses scripts depuis une copie installée par
 > Julien, pas depuis la préprod. Si les commits rpg-platform du passage changent `scripts/`, `deploy/`, `recette/` ou
 > `sante/` (`git diff --name-only <commit de rpg-platform du passage précédent> <nouveau> -- scripts deploy recette sante`),
-> écris dans les Notes « Réinstallation nécessaire : `install.sh` au commit <sha> ou plus récent » et assigne le passage
-> à **Julien** au lieu de l'Agent de préprod JDR, en commentant ce qu'il doit faire (`acces.md`, « Installer »). Une
-> fois réinstallé, Julien l'assigne à l'Agent de préprod JDR. Sinon, la commande refuse le passage
-> (« copie installée … en retard ») et la préprod attend.
+> mets en tête de la description du passage la section ci-dessous, recopiée telle quelle (seuls `<sha>` et les deux
+> dossiers changent), et assigne le passage à **Julien** au lieu de l'Agent de préprod JDR. Julien copie les lignes dans
+> un terminal du NAS, sans rien adapter. Sinon, la commande refuse le passage (« copie installée … en retard ») et la
+> préprod attend.
+>
+> ````markdown
+> ## À faire par Julien avant la préprod : réinstaller la commande des agents
+> Sur le NAS, depuis n'importe quel dossier (jamais besoin d'être dans la préprod), copier-coller :
+> ```
+> rm -rf /tmp/rpg-install && git clone -q https://github.com/julienyvenat/rpg-platform /tmp/rpg-install
+> cd /tmp/rpg-install && C=$(git rev-parse HEAD) && echo "commit $C"
+> sudo bash deploy/preprod/agent/install.sh --preprod <PREPROD> --production <PRODUCTION> --commit $C
+> cd ~ && rm -rf /tmp/rpg-install
+> ```
+> Attendu : `commit <sha>…` (ou plus récent), puis « Réinstallation terminée au commit … ».
+> Ensuite : assigner ce passage à l'Agent de préprod JDR.
+> ````
+>
+> `<PREPROD>` et `<PRODUCTION>` : dossiers de la préprod et de la production sur le NAS (consigne de l'agent).
 
 Modèle de passage (titre : `Passage en préprod — <AAAA-MM-JJ> — <résumé>`) :
 

@@ -22,8 +22,15 @@ Tu es réveillé quand un passage (« Passage en préprod — … ») t'est assi
    Une réponse `refus : …` (code 64) est un échec de l'étape : ne reformule pas la commande pour la faire passer.
    Refus « copie installée … en retard » : les scripts de la commande, installés sur le NAS, sont plus anciens que
    le rpg-platform à jouer, et rien n'a été lancé. Ce n'est ni un échec du passage ni un défaut de code : ne lance pas
-   `remettre`, ne crée pas de rapport d'échec. Commente le passage avec la ligne du refus, assigne-le à Julien (il
-   relance `install.sh`, voir `acces.md`, « Installer ») et arrête-toi ; il te le rend ensuite et tu reprends l'étape.
+   `remettre`, ne crée pas de rapport d'échec. Commente le passage avec la ligne du refus et ces lignes, à copier telles
+   quelles par Julien dans un terminal du NAS :
+   ```
+   rm -rf /tmp/rpg-install && git clone -q https://github.com/julienyvenat/rpg-platform /tmp/rpg-install
+   cd /tmp/rpg-install && C=$(git rev-parse HEAD) && echo "commit $C"
+   sudo bash deploy/preprod/agent/install.sh --preprod <PREPROD> --production <PRODUCTION> --commit $C
+   cd ~ && rm -rf /tmp/rpg-install
+   ```
+   puis assigne-le à Julien et arrête-toi ; il te le rend ensuite et tu reprends l'étape.
    Durée : `deployer`, `test-restauration` et `remettre` reconstruisent et redémarrent les services, soit plusieurs
    minutes. Attends toujours la fin et le code de sortie : jamais de `timeout` sous 1800 s ; si ton outil d'exécution
    coupe plus tôt, lance la commande en arrière-plan, sa sortie dans un fichier du dossier temporaire, et attends qu'elle

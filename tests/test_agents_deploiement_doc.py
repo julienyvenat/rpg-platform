@@ -85,14 +85,16 @@ def test_documented_hire_command_builds_a_valid_request(tmp_path):
     script = re.search(r"<<'PY'\n(.*?)\nPY\n", page, re.S).group(1)
     for name in NAMES:
         result = subprocess.run(['python3', '-', name, '00000000-0000-0000-0000-000000000001', 'nas.example',
-                                 'ssh-ed25519 AAAAtest'],
+                                 'ssh-ed25519 AAAAtest', '/srv/preprod', '/srv/production'],
                                 input=script, text=True, capture_output=True, cwd=ROOT, check=True)
         payload = json.loads(result.stdout)
         assert payload['name'] == hire(name)['name']
         assert payload['reportsTo'] == '00000000-0000-0000-0000-000000000001'
         instructions = payload['instructionsBundle']['files']['AGENTS.md']
-        assert instructions == consigne(name).replace('<NAS>', 'nas.example').replace('<CLE_HOTE_NAS>', 'ssh-ed25519 AAAAtest')
-        assert '<NAS>' not in instructions and '<CLE_HOTE_NAS>' not in instructions
+        assert instructions == consigne(name).replace('<NAS>', 'nas.example').replace(
+            '<CLE_HOTE_NAS>', 'ssh-ed25519 AAAAtest').replace('<PREPROD>', '/srv/preprod').replace('<PRODUCTION>', '/srv/production')
+        for placeholder in ('<NAS>', '<CLE_HOTE_NAS>', '<PREPROD>', '<PRODUCTION>'):
+            assert placeholder not in instructions
 
 
 def slug(title):
