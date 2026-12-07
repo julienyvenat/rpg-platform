@@ -633,16 +633,17 @@ def test_deployer_accepts_when_the_installed_copy_follows(config, platform, inst
     assert run.calls[-1][0][3:] == ['deploy', '--yes', f'rpg-platform={shas[target]}']
 
 
-def test_recette_demo_refuses_when_the_installed_copy_is_behind_the_preprod(config, platform):
+@pytest.mark.parametrize('command', ['recette-demo', 'recette-fournisseurs 0.04'])
+def test_recette_demo_refuses_when_the_installed_copy_is_behind_the_preprod(config, platform, command):
     root, shas = platform
     git(root, 'checkout', '-q', shas['v3'])
     install(config, shas['v1'])
-    code, err, run = call(config, 'recette', 'recette-demo', GitRunner())
+    code, err, run = call(config, 'recette', command, GitRunner())
     assert code == agent.REFUSED and 'en retard' in err
     assert not [argv for argv, _, _ in run.calls if argv[0] != 'git']
     install(config, shas['v3'])
-    code, err, run = call(config, 'recette', 'recette-demo', GitRunner())
-    assert (code, err) == (0, '') and run.calls[-1][0][3:] == ['recette-demo']
+    code, err, run = call(config, 'recette', command, GitRunner())
+    assert (code, err) == (0, '') and run.calls[-1][0][3:] == command.split()
 
 
 def test_unreadable_version_is_refused(config, platform):
