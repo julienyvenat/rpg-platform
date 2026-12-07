@@ -41,3 +41,5 @@ Le même script joue aussi la recette « Claude comme MJ IA » sur la partie de 
 recette manuelle avec un vrai Claude suit [docs/recette-claude-mj.md](docs/recette-claude-mj.md).
 Il joue enfin la recette de la mémoire de campagne : deux séances du Phare des Brumes avec le MJ IA, voir
 [docs/recette-memoire.md](docs/recette-memoire.md).
+Il joue aussi la recette de la page santé : panne simulée de gm-agents en partie, alerte Pushover, diagnostic depuis la
+page admin et rétention 14/60 jours, voir [docs/recette-sante.md](docs/recette-sante.md).

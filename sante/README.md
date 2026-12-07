@@ -82,3 +82,5 @@ arrêtée, aucune clé ni montant dans les mesures, journaux filtrables, API fer
 `tests/test_sante_alertes.py` (panne simulée de gm-agents en partie : une seule alerte urgente en 2 à 3 minutes puis
 retour à la normale ; alertes normales ; pas de doublon après redémarrage ou envoi raté), `tests/test_sante_retention.py`
 (compressé après 14 jours, effacé après 60) et `tests/test_sante_plateforme.py` (compose, version déployée, jetons).
+Recette sur la vraie pile (panne de gm-agents en partie, voyant, alerte, diagnostic par identifiant de requête,
+refus du non-admin, secrets, rétention) : [`../docs/recette-sante.md`](../docs/recette-sante.md).

@@ -14,6 +14,7 @@ import signal
 import socket
 import struct
 import subprocess
+import threading
 import time
 import wave
 from dataclasses import dataclass, field
@@ -70,6 +71,8 @@ class Stack:
     hub: dict = field(default_factory=dict)
     files: list = field(default_factory=list)
     env: dict = field(default_factory=dict)  # variables propres à une recette, par service (ex. passerelle Claude)
+    spawned: dict = field(default_factory=dict)  # lancement de chaque service, pour restart()
+    commands: threading.Lock = field(default_factory=threading.Lock)  # une commande à la fois sur stdin d'un service
 
     # ---- cycle de vie ----
     def start(self) -> "Stack":
@@ -101,12 +104,26 @@ class Stack:
         except OSError:
             return ""
 
+    def kill(self, name: str) -> None:
+        """Panne franche d'un service (recette de la page santé) : processus tué sans arrêt propre."""
+        os.killpg(self.procs[name].pid, signal.SIGKILL)
+        self.procs[name].wait(timeout=10)
+
+    def restart(self, name: str) -> None:
+        """Relance un service avec les mêmes réglages, sur le même port ; son journal continue dans le même fichier."""
+        self._spawn(name, *self.spawned[name][:2], piped=self.spawned[name][2])
+        if self.spawned[name][2]:
+            self._ready_line(name)
+        else:
+            self._wait(name)
+
     # ---- pilotage par stdin (hub, gm-agents) ----
     def command(self, name: str, **cmd) -> dict:
         p = self.procs[name]
-        p.stdin.write(json.dumps(cmd) + "\n")
-        p.stdin.flush()
-        line = p.stdout.readline()
+        with self.commands:  # un fil de fond (présence) et le test peuvent commander en même temps
+            p.stdin.write(json.dumps(cmd) + "\n")
+            p.stdin.flush()
+            line = p.stdout.readline()
         if not line:
             raise RuntimeError(f"{name} s'est arrêté : {self.log_tail(name)}")
         return json.loads(line)
@@ -123,9 +140,10 @@ class Stack:
 
     def _spawn(self, name: str, argv: list[str], env: dict[str, str], *, piped: bool = False) -> None:
         self.logs[name] = self.tmp / f"{name}.log"
+        self.spawned[name] = (argv, env, piped)
         (self.tmp / name).mkdir(exist_ok=True)
         base = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHONPATH", "VIRTUAL_ENV"))}
-        log = open(self.logs[name], "w")
+        log = open(self.logs[name], "a")
         self.files.append(log)
         # Groupe de processus à part : stop() arrête aussi ce que le service aurait lancé.
         self.procs[name] = subprocess.Popen(
