@@ -52,8 +52,9 @@ empreinte dans le rapport. Les dés que la table tire elle-même (jet caché, in
 | Pile locale (développement) | `scripts/recette-demo.py local --out <dossier>` (pile de [`recette/`](recette-preparation.md)) | même forme ; captures si Playwright est installé |
 
 En préprod, gm-agents est recréé au faux fournisseur (`deploy/preprod/recette-demo.yaml`) le temps de la démo, puis
-sans cette surcharge, même en cas d'échec. La capture tourne dans un conteneur Playwright épinglé par empreinte, sur le
-seul réseau Traefik de la préprod ; le joueur s'y connecte avec son compte de test, comme dans un navigateur.
+sans cette surcharge, même en cas d'échec. La capture tourne dans un conteneur construit sur la préprod
+([`recette/demo/capture.Dockerfile`](../recette/demo/capture.Dockerfile) : image Playwright épinglée par empreinte, plus le
+paquet Python `playwright` de la même version, absent de cette image), sur le seul réseau Traefik de la préprod ; le joueur s'y connecte avec son compte de test, comme dans un navigateur.
 
 Le rapport met les étapes échouées **en tête**, avec leur capture, ou « capture : non disponible (<raison>) » avec
 la dernière ligne d'erreur de docker ou du navigateur ; code 1 s'il y en a, 0 sinon, 2 si le lancement est

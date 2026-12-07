@@ -4,10 +4,12 @@ Aucun service, conteneur ni réseau : les vérifications sont remplacées par de
 des dés, docker par un faux exécuteur. Le jeu réel des 16 étapes se rejoue sur la pile locale :
 `scripts/recette-demo.py local` (docs/demo-de-recette.md).
 """
+import contextlib
 import importlib.util
 import io
 import json
 import os
+import re
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -319,7 +321,8 @@ def test_la_capture_tourne_dans_un_conteneur_epingle_sur_le_reseau_de_la_preprod
                                 {'joueur1': ('preprod-joueur1', 'mot-de-passe-de-test')}, folder, runner)
     assert capture('combat-zone', 'joueur1', 's1') is True and folder == {'combat-zone': b'\x89PNGimage'}
     argv, stdin = seen[0]
-    assert '@sha256:' in rd.CAPTURE_IMAGE and argv[argv.index(rd.CAPTURE_IMAGE) - 2:] [0] != ''
+    assert argv[argv.index(rd.CAPTURE_IMAGE) + 1:] == ['python3', '/capture.py']
+    assert argv[argv.index('--pull') + 1] == 'never'  # l'image construite sur la préprod, jamais un homonyme tiré
     assert argv[argv.index('--network') + 1] == 'proxy-rpg-preprod' and argv[argv.index('--name') + 1].startswith('rpgplat-preprod-')
     assert {'--read-only', '--rm'} <= set(argv) and 'ALL' == argv[argv.index('--cap-drop') + 1]
     assert 'mot-de-passe-de-test' not in ' '.join(argv)  # jamais en argument (visible dans ps) : sur l'entrée standard
@@ -340,6 +343,63 @@ def test_la_capture_tourne_dans_un_conteneur_epingle_sur_le_reseau_de_la_preprod
     def late(*a, **k):
         raise rd.subprocess.TimeoutExpired(a[0], 180)
     assert 'délai de 180 s' in rd.docker_capture('p', 'd', 'n', {'joueur1': ('u', 'p')}, folder, late)('x', 'joueur1', 's')
+
+
+def test_l_image_de_capture_ajoute_le_paquet_playwright_des_navigateurs_de_l_image_epinglee():
+    # L'image Playwright officielle n'a que les navigateurs : sans le paquet Python, « No module named 'playwright' »
+    # (YVE-294). Le paquet est installé par-dessus, à la version de ses navigateurs.
+    lines = rd.CAPTURE_DOCKERFILE.read_text().splitlines()
+    base = next(line.split()[1] for line in lines if line.startswith('FROM '))
+    version = re.search(r':v(\d+\.\d+\.\d+)-noble@sha256:[0-9a-f]{64}$', base).group(1)
+    assert f'playwright=={version}' in next(line for line in lines if line.startswith('RUN ')).split()
+
+
+def test_la_demo_en_preprod_construit_l_image_de_capture_avant_de_jouer(monkeypatch, tmp_path):
+    seen = []
+
+    def runner(argv, env=None):
+        seen.append(argv)
+        return ''
+
+    class Started(Exception):
+        pass
+
+    def stop(*a, **k):
+        raise Started
+    accounts = {name: {'password': 'p'} for name in rd.PREPROD_USERS.values()}
+    monkeypatch.setattr(rd.preprod, 'load_secrets', lambda root: {'accounts': accounts})
+    monkeypatch.setattr(rd.preprod, 'Member', lambda *a: None)
+    monkeypatch.setattr(rd.preprod, 'demo_package', lambda mj: {})
+    monkeypatch.setattr(rd.claude, 'claude_gm_agents', stop)
+    with pytest.raises(Started):
+        rd.run_preprod(tmp_path, 'rpgplat-preprod', 'preprod.jdr.example', 1, None, {}, runner)
+    assert seen[0] == ['docker', 'build', '-q', '-t', rd.CAPTURE_IMAGE, '-f', str(rd.CAPTURE_DOCKERFILE),
+                       str(rd.CAPTURE_DOCKERFILE.parent)]
+
+
+def test_une_image_de_capture_non_construite_donne_sa_raison_a_chaque_capture(monkeypatch, tmp_path):
+    played = {}
+
+    def runner(argv, env=None):
+        raise RuntimeError('docker build … : code 1 : ERROR: Could not find a version that satisfies playwright')
+
+    class Started(Exception):
+        pass
+
+    def play(*a, capture=None, **k):
+        played['capture'] = capture
+        raise Started
+    accounts = {name: {'password': 'p'} for name in rd.PREPROD_USERS.values()}
+    monkeypatch.setattr(rd.preprod, 'load_secrets', lambda root: {'accounts': accounts})
+    monkeypatch.setattr(rd.preprod, 'Member', lambda *a: None)
+    monkeypatch.setattr(rd.preprod, 'demo_package', lambda mj: {})
+    monkeypatch.setattr(rd.claude, 'claude_gm_agents', lambda *a, **k: contextlib.nullcontext())
+    monkeypatch.setattr(rd, 'play', play)
+    with pytest.raises(Started):
+        rd.run_preprod(tmp_path, 'rpgplat-preprod', 'preprod.jdr.example', 1, None, {}, runner)
+    assert played['capture']('arrivee-narration', 'joueur1', 's') == (
+        'image de capture non construite : docker build … : code 1 : ERROR: Could not find a version that satisfies '
+        'playwright')
 
 
 def test_une_capture_manquee_dit_pourquoi_dans_le_rapport(fake_checks):
