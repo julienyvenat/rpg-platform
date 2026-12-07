@@ -56,7 +56,8 @@ CAPTURE_DOCKERFILE = SCRIPTS.parent / 'recette/demo/capture.Dockerfile'
 CAPTURE_IMAGE = 'rpg-recette-capture'
 DEFAULT_SEED = 1
 PREGENS = ('magicien-humain', 'guerriere-naine')  # personnages prêts proposés par le hub au siège d'un joueur
-LOCAL_USERS = {'hote': 'admin', 'mj': 'admin', 'joueur1': 'alice', 'joueur2': 'bob', 'joueur3': 'carol', 'joueur4': 'dave'}
+LOCAL_USERS = {'hote': 'admin', 'mj': 'admin', 'joueur1': 'alice', 'joueur2': 'bob',
+               'joueur3': 'carol', 'joueur4': 'dave'}
 # Quatre joueurs pour le parcours du nouvel hôte : la préprod n'a que trois comptes de joueur, le MJ fait le quatrième.
 PREPROD_USERS = {'hote': preprod.HOTE, 'mj': preprod.MJ, 'joueur1': preprod.JOUEURS[0], 'joueur2': preprod.JOUEURS[1],
                  'joueur3': preprod.JOUEURS[2], 'joueur4': preprod.MJ}
@@ -421,43 +422,70 @@ def turn_error(d, game, action, after):
     return found or (f" ({action['error_code']})" if action.get('error_code') else '')
 
 
+def seat_new_host_players(d, game, before_last=None):
+    """Les 4 joueurs suivent le lien d'invitation et prennent un personnage prêt ; `before_last` avant le dernier choix."""
+    session, token = game['session_id'].split('/', 1)[1], game['join_url'].rsplit('/', 1)[1]
+    characters = {}
+    for index, role in enumerate(NEW_HOST_PLAYERS):
+        d.call(role, 'POST', 'hub', '/api/v1/join', {'token': token}, what=f"{role} suit le lien d'invitation")
+        d.team[role].forget()  # le jeton porte la campagne de la partie
+        if before_last and index == len(NEW_HOST_PLAYERS) - 1:
+            before_last()
+        seat = d.call(role, 'PUT', 'hub', f'/api/v1/games/{session}/seat', {'pregen': PREGENS[index % len(PREGENS)]},
+                      what=f'personnage de {role}')
+        characters[role] = seat['character_ref']
+    return characters
+
+
+def finish_leftover(d, game):
+    """Partie laissée par une exécution interrompue : lancée « quand même » pour clore l'assistant, qui repart alors de
+    zéro. Une autre partie (essai à la main de l'assistant avec ce compte) n'est jamais touchée."""
+    ours = {d.team[role].name for role in NEW_HOST_PLAYERS}
+    found = {p.get('username') for p in game.get('players') or []}
+    if game.get('gm_type') != 'human' or (game.get('scenario') or {}).get('id') != 'codex:' + d.demo['scenario'] \
+            or game.get('state') != 'open' or not found <= ours:
+        raise Failed(f"l'assistant de {d.team['hote'].name} tient une partie qui n'est pas celle de la recette "
+                     f"({game.get('name')}, {game.get('state')}) : la terminer ou la lancer quand même, puis rejouer")
+    seat_new_host_players(d, game)
+    d.call('hote', 'POST', 'hub', '/api/v1/onboarding/launch', {'anyway': True},
+           what="lancement de la partie d'une exécution interrompue")
+    d.call('hote', 'POST', 'hub', '/api/v1/onboarding', what="réouverture de l'assistant")
+
+
 def check_new_host(d):
     """Nouvel hôte de bout en bout (lots 3 et 6, PRS-1 à PRS-5) : assistant, lien d'invitation, barre de progression et
     lancement avec 4 joueurs, chronométrés. Le compte de l'hôte est un compte de test : la préprod n'en crée pas d'autre
     (`preprod verify`) ; de l'inscription à l'assistant, c'est le test navigateur du hub (test_parcours_hote_browser)."""
     host, slug = 'hote', d.slugs['ia']
-    begin = d.clock()
     d.call(host, 'POST', 'hub', '/api/v1/onboarding', what="ouverture de l'assistant")
     view = d.call(host, 'GET', 'hub', '/api/v1/onboarding', what="lecture de l'assistant")
-    resumed = view['session_id'] is not None  # exécution interrompue : sa partie est reprise, comme le ferait l'hôte
-    if not resumed:
-        d.call(host, 'PUT', 'hub', '/api/v1/onboarding', {
-            'step': 'gm', 'universe_source': 'existing', 'universe_ref': f'codex:universe/{slug}',
-            'edition_id': preprod.EDITION, 'expected_players': len(NEW_HOST_PLAYERS),
-            'scenario': {'id': 'codex:' + d.demo['scenario'], 'name': 'Le Phare des Brumes'}}, what='étape univers et scénario')
-        d.call(host, 'PUT', 'hub', '/api/v1/onboarding', {'gm_type': 'human'}, what='étape MJ')
-        view = d.call(host, 'POST', 'hub', '/api/v1/onboarding/game', {'lang': 'fr'}, what='création de la partie')
-    session = view['session_id'].split('/', 1)[1]
-    token = view['game']['join_url'].rsplit('/', 1)[1]
+    leftover = view['session_id'] is not None
+    if leftover:
+        d.team[host].forget()
+        finish_leftover(d, view['game'])
+    begin = d.clock()
+    d.call(host, 'PUT', 'hub', '/api/v1/onboarding', {
+        'step': 'gm', 'universe_source': 'existing', 'universe_ref': f'codex:universe/{slug}',
+        'edition_id': preprod.EDITION, 'expected_players': len(NEW_HOST_PLAYERS),
+        'scenario': {'id': 'codex:' + d.demo['scenario'], 'name': 'Le Phare des Brumes'}}, what='étape univers et scénario')
+    d.call(host, 'PUT', 'hub', '/api/v1/onboarding', {'gm_type': 'human'}, what='étape MJ')
+    game = d.call(host, 'POST', 'hub', '/api/v1/onboarding/game', {'lang': 'fr'}, what='création de la partie')['game']
     d.team[host].forget()  # le jeton porte la nouvelle campagne
-    d.games['parcours'] = {'session': session, 'campaign': view['game'].get('campaign_id'), 'gm': host,
-                           'players': list(NEW_HOST_PLAYERS), 'characters': {}}
+    d.games['parcours'] = {'session': game['session_id'].split('/', 1)[1], 'campaign': game.get('campaign_id'),
+                           'gm': host, 'players': list(NEW_HOST_PLAYERS), 'characters': {}}
 
     def progress():
         return d.call(host, 'GET', 'hub', '/api/v1/onboarding', what='barre de progression')['game']['progress']
-    for index, role in enumerate(NEW_HOST_PLAYERS):
-        d.call(role, 'POST', 'hub', '/api/v1/join', {'token': token}, what=f"{role} suit le lien d'invitation")
-        d.team[role].forget()
-        if index == len(NEW_HOST_PLAYERS) - 1 and not resumed:  # « 3 joueurs sur 4 ont leur personnage »
-            bar = progress()
-            if bar['characters'] != {'done': 3, 'expected': 4} or bar['accounts'] != {'done': 4, 'expected': 4}:
-                raise Failed(f"barre à 3 personnages sur 4 : comptes {bar['accounts']}, personnages {bar['characters']}")
-            status, _ = d.team[host].api('POST', 'hub', '/api/v1/onboarding/launch', {})
-            if status != 409:
-                raise Failed(f'« Lancer la partie » allumé à 3 personnages sur 4 (HTTP {status})')
-        seat = d.call(role, 'PUT', 'hub', f'/api/v1/games/{session}/seat', {'pregen': PREGENS[index % len(PREGENS)]},
-                      what=f'personnage de {role}')
-        d.games['parcours']['characters'][role] = seat['character_ref']
+
+    def three_of_four():  # « 3 joueurs sur 4 ont leur personnage » : le bouton reste éteint
+        bar = progress()
+        if bar['characters'] != {'done': 3, 'expected': 4} or bar['accounts'] != {'done': 4, 'expected': 4}:
+            raise Failed(f"barre à 3 personnages sur 4 : comptes {bar['accounts']}, personnages {bar['characters']}")
+        status, value = d.team[host].api('POST', 'hub', '/api/v1/onboarding/launch', {})
+        codes = [item.get('code') for item in ((value or {}).get('error') or {}).get('details') or []]
+        if status != 409 or 'not_ready' not in codes:  # le hub met son code dans `details` sous « conflict »
+            raise Failed(f'« Lancer la partie » à 3 personnages sur 4 : HTTP {status}{reason(value)}, attendu 409 not_ready')
+    d.games['parcours']['characters'] = seat_new_host_players(d, game, three_of_four)
     bar = progress()
     if not (bar['all_ready'] and bar['can_launch']):
         raise Failed(f"« Lancer la partie » éteint avec 4 joueurs prêts : {bar}")
@@ -468,9 +496,9 @@ def check_new_host(d):
     d.note('partie', game='parcours', players=len(NEW_HOST_PLAYERS))
     if seconds > NEW_HOST_LIMIT:
         raise Failed(f'du compte au lancement : {seconds / 60:.0f} min (limite du CDC : 15 min)')
-    bar = 'partie d’une exécution interrompue reprise' if resumed else 'barre à 3 personnages sur 4 puis prête'
-    return (f"assistant suivi jusqu'au lancement : 4 joueurs par le lien, {bar}, partie lancée en {seconds:.0f} s "
-            f"(limite du CDC : 15 min)")
+    return (f"assistant suivi jusqu'au lancement : 4 joueurs par le lien, barre à 3 personnages sur 4 puis prête, "
+            f"partie lancée en {seconds:.0f} s (limite du CDC : 15 min)"
+            + (" ; partie d'une exécution interrompue close avant" if leftover else ''))
 
 
 def check_two_clicks(d):

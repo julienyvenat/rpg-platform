@@ -173,22 +173,31 @@ def test_le_faux_fournisseur_joue_la_demo_et_une_partie_normale_n_est_pas_une_de
 class FakeOnboardingHub:
     """Assistant « Préparer ta première partie » du hub (docs/onboarding.md) : choix, partie, lien, barre, lancement."""
 
-    def __init__(self, leftover=False, launch_early=False):
+    def __init__(self, leftover=None, launch_early=False):
         self.calls, self.seated, self.joined, self.launch_early = [], {}, set(), launch_early
         self.view = {'status': 'done', 'session_id': None, 'game': None}
-        if leftover:  # exécution interrompue : assistant resté ouvert sur sa partie, deux joueurs déjà assis
-            self.view = {'status': 'active', 'session_id': 'session/s-old', 'game': self.lobby('s-old')}
+        if leftover is not None:  # assistant resté ouvert sur une partie, deux joueurs déjà assis
+            self.view = {'status': 'active', 'session_id': 'session/s-old', 'game': {**self.lobby('s-old'), **leftover}}
             self.joined, self.seated = {'joueur1', 'joueur2'}, {'joueur1': 'c/1', 'joueur2': 'c/2'}
 
     def lobby(self, session):
-        return {'session_id': 'session/' + session, 'campaign_id': 'campaign/' + session, 'state': 'lobby',
+        return {'session_id': 'session/' + session, 'campaign_id': 'campaign/' + session, 'state': 'open',
+                'name': 'Le Phare des Brumes', 'gm_type': 'human',
+                'scenario': {'id': 'codex:scenario/phare-des-brumes', 'name': 'Le Phare des Brumes'},
                 'join_url': 'https://hub/join/jeton-' + session}
+
+    def shown(self):
+        view = dict(self.view)
+        if view['game']:
+            players = [{'username': role} for role in sorted(self.joined)]
+            view['game'] = {**view['game'], 'progress': self.progress(), 'players': players}
+        return 200, view
 
     def member(self, role):
         hub = self
 
         class Member:
-            forgotten = 0
+            forgotten, name = 0, role
 
             def forget(self):
                 self.forgotten += 1
@@ -204,12 +213,6 @@ class FakeOnboardingHub:
                 'present': characters, 'provider': {'required': False, 'accepted': True}, 'all_ready': ready,
                 'can_launch': characters > 0}
 
-    def shown(self):
-        view = dict(self.view)
-        if view['game']:
-            view['game'] = {**view['game'], 'progress': self.progress()}
-        return 200, view
-
     def api(self, role, method, path, body):
         self.calls.append((role, method, path, body))
         if path == '/api/v1/onboarding' and method == 'POST':
@@ -221,18 +224,21 @@ class FakeOnboardingHub:
             return self.shown()
         if path == '/api/v1/onboarding' and method == 'PUT':
             if self.view['session_id'] and set(body) - {'step'}:
-                return 409, {'error': {'code': 'game_created', 'message': 'x'}}
+                return 409, {'error': {'code': 'conflict', 'message': 'conflict', 'details': [{'code': 'game_created'}]}}
             if body.get('step') == 'invites' and not self.view['session_id']:
-                return 409, {'error': {'code': 'game_missing', 'message': 'x'}}
+                return 409, {'error': {'code': 'conflict', 'message': 'conflict', 'details': [{'code': 'game_missing'}]}}
             self.view.update(body)
             return self.shown()
         if path == '/api/v1/onboarding/game':
             assert self.view.get('universe_ref') and self.view.get('gm_type') == 'human'
             self.view.update(session_id='session/s-new', game=self.lobby('s-new'), step='invites')
+            self.joined, self.seated = set(), {}
             return self.shown()
         if path == '/api/v1/onboarding/launch':
+            if self.view['game']['state'] != 'open':
+                return 409, {'error': {'code': 'conflict', 'message': 'x'}}
             if not self.progress()['all_ready'] and not (body or {}).get('anyway') and not self.launch_early:
-                return 409, {'error': {'code': 'not_ready', 'message': 'x'}}
+                return 409, {'error': {'code': 'conflict', 'message': 'conflict', 'details': [{'code': 'not_ready'}]}}
             self.view['status'], self.view['game'] = 'done', {**self.view['game'], 'state': 'running'}
             return self.shown()
         if path == '/api/v1/join':
@@ -280,11 +286,23 @@ def test_le_parcours_de_l_hote_echoue_au_dela_de_15_minutes_ou_si_le_bouton_s_al
         rd.check_new_host(new_host_demo(FakeOnboardingHub(launch_early=True)))
 
 
-def test_le_parcours_reprend_la_partie_d_une_execution_interrompue_au_lieu_d_echouer_a_jamais():
-    hub = FakeOnboardingHub(leftover=True)
+def test_une_partie_laissee_par_une_execution_interrompue_est_close_puis_le_parcours_rejoue_en_entier():
+    """Revue : reprendre la partie sauterait la barre à 3 sur 4, et une régression ne serait rouge qu'une fois."""
+    hub = FakeOnboardingHub(leftover={})
     observed = rd.check_new_host(new_host_demo(hub))
-    assert 'reprise' in observed and hub.view['status'] == 'done' and len(hub.seated) == 4
-    assert not [c for c in hub.calls if c[1:3] == ('POST', '/api/v1/onboarding/game')]
+    assert 'close avant' in observed and '3 personnages sur 4' in observed and hub.view['status'] == 'done'
+    launches = [(r, b) for r, m, p, b in hub.calls if p == '/api/v1/onboarding/launch']
+    assert launches == [('hote', {'anyway': True}), ('hote', {}), ('hote', {})]  # la reste, puis 3 sur 4, puis prête
+    assert [p for r, m, p, b in hub.calls if p == '/api/v1/onboarding/game'] == ['/api/v1/onboarding/game']
+
+
+@pytest.mark.parametrize('foreign', [{'gm_type': 'ai'}, {'state': 'closed'},
+                                     {'scenario': {'id': 'codex:scenario/autre', 'name': 'Autre'}}])
+def test_une_partie_de_l_assistant_qui_n_est_pas_celle_de_la_recette_n_est_jamais_touchee(foreign):
+    hub = FakeOnboardingHub(leftover=foreign)
+    with pytest.raises(rd.Failed, match="pas celle de la recette"):
+        rd.check_new_host(new_host_demo(hub))
+    assert not [c for c in hub.calls if c[1] != 'GET' and c[2] not in ('/api/v1/onboarding',)]
 
 
 class TurnTable:
