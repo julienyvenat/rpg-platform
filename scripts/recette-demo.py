@@ -51,9 +51,9 @@ claude = import_module('recette-claude')
 
 OVERRIDE = 'deploy/preprod/recette-demo.yaml'
 CAPTURE = SCRIPTS.parent / 'recette/demo/capture.py'
-# Image de la capture d'écran, épinglée par empreinte : jamais une étiquette qui pourrait changer sous nos pieds.
-CAPTURE_IMAGE = ('mcr.microsoft.com/playwright/python:v1.65.3-noble'
-                 '@sha256:480ed4660a817474a498c4d4f8cd58871a6d4354e57aa048d8ed53c3f2cc17f6')
+# Image de la capture d'écran, construite sur la préprod depuis l'image Playwright épinglée par empreinte.
+CAPTURE_DOCKERFILE = SCRIPTS.parent / 'recette/demo/capture.Dockerfile'
+CAPTURE_IMAGE = 'rpg-recette-capture'
 DEFAULT_SEED = 1
 PREGENS = ('magicien-humain', 'guerriere-naine')  # personnages prêts proposés par le hub au siège d'un joueur
 LOCAL_USERS = {'hote': 'admin', 'mj': 'admin', 'joueur1': 'alice', 'joueur2': 'bob'}
@@ -918,8 +918,8 @@ def run_preprod(root, project, domain, seed, broken, captures, runner, paid=None
     capture = docker_capture(project, domain, network, {r: (n, accounts[n]['password']) for r, n in PREPROD_USERS.items()},
                              captures)
     slugs = {'ia': preprod.GAMES[preprod.HOTE][0], 'mj': preprod.GAMES[preprod.MJ][0]}
-    try:  # image de la capture tirée d'avance : son téléchargement ne compte pas dans le délai d'une capture
-        runner(['docker', 'pull', CAPTURE_IMAGE])
+    try:  # image de la capture construite d'avance : sa construction ne compte pas dans le délai d'une capture
+        runner(['docker', 'build', '-q', '-t', CAPTURE_IMAGE, '-f', str(CAPTURE_DOCKERFILE), str(CAPTURE_DOCKERFILE.parent)])
     except RuntimeError:
         pass
     gm = claude.claude_gm_agents(project, root, claude.gm_env(*paid[:2], paid[3]), paid[2], runner) if paid else \
