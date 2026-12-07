@@ -390,7 +390,22 @@ def ai_action(d, role, text, game='ia'):
         d.table(game, role, 'GET', f'/actions/{uuid}')), timeout=180, every=1)
     texts = [((e.get('payload') or {}).get('data') or {}).get('text') or '' for e in d.events(game, role, after)
              if e.get('type') == 'agent.narration']
+    if value['status'] != 'completed':
+        return value['status'] + turn_error(d, game, value, after), texts
     return value['status'], texts
+
+
+def turn_error(d, game, action, after):
+    """Pourquoi un tour n'a pas abouti : trame d'erreur de gm-agents vue du MJ de la partie (code, message, requête des
+    journaux ; un joueur n'en voit qu'« Agent turn failed »), sinon le code gardé par la table. Les journaux du gm-agents
+    de la démo partent avec son conteneur, recréé à la fin (YVE-294)."""
+    try:
+        frames = [(e.get('payload') or {}).get('data') or {} for e in d.events(game, d.games[game]['gm'], after)
+                  if e.get('type') == 'agent.error']
+    except (Failed, RuntimeError, KeyError):
+        frames = []
+    found = reason(frames[-1]) if frames else ''
+    return found or (f" ({action['error_code']})" if action.get('error_code') else '')
 
 
 def check_two_clicks(d):
