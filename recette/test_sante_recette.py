@@ -123,12 +123,15 @@ def stack(tmp_path_factory):
         value.logs["sante"], value.urls["sante"], value.files = tmp / "sante.log", f"http://127.0.0.1:{port}", [*value.files, log]
         recette.update(collector=collector, db=tmp / "sante-data" / "sante.sqlite")
         end = time.monotonic() + 30
-        while time.monotonic() < end:
+        while True:
             try:
                 if httpx.get(value.urls["sante"] + "/healthz", timeout=2, trust_env=False).status_code == 200:
                     break
             except httpx.HTTPError:
-                time.sleep(0.3)
+                pass
+            if time.monotonic() > end or collector.poll() is not None:
+                pytest.fail("le collecteur n'a pas démarré : " + value.log_tail("sante"))
+            time.sleep(0.3)
         yield value
     finally:
         if collector is not None and collector.poll() is None:
@@ -361,9 +364,11 @@ def test_6_apres_14_jours_compresse_apres_60_jours_efface(stack):
     collector.wait(timeout=10)
     base = Stockage(str(recette["db"]))
     rid, now = recette["request_id"], datetime.now(timezone.utc)
-    count = lambda table_name: base._lire(f"SELECT count(*) AS n FROM {table_name}")[0]["n"]  # noqa: E731
-    measures, logs = count("measures"), count("logs")
-    errors = base._lire("SELECT count(*) AS n FROM logs WHERE severity >= 40")[0]["n"]
+
+    def count(table_name, where=""):
+        with sqlite3.connect(recette["db"]) as db:
+            return db.execute(f"SELECT count(*) FROM {table_name} {where}").fetchone()[0]
+    measures, logs, errors = count("measures"), count("logs"), count("logs", "WHERE severity >= 40")
     assert measures and logs and errors < logs
 
     # J+13 : rien ne bouge.

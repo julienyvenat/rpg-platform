@@ -14,6 +14,7 @@ import signal
 import socket
 import struct
 import subprocess
+import threading
 import time
 import wave
 from dataclasses import dataclass, field
@@ -71,6 +72,7 @@ class Stack:
     files: list = field(default_factory=list)
     env: dict = field(default_factory=dict)  # variables propres à une recette, par service (ex. passerelle Claude)
     spawned: dict = field(default_factory=dict)  # lancement de chaque service, pour restart()
+    commands: threading.Lock = field(default_factory=threading.Lock)  # une commande à la fois sur stdin d'un service
 
     # ---- cycle de vie ----
     def start(self) -> "Stack":
@@ -118,9 +120,10 @@ class Stack:
     # ---- pilotage par stdin (hub, gm-agents) ----
     def command(self, name: str, **cmd) -> dict:
         p = self.procs[name]
-        p.stdin.write(json.dumps(cmd) + "\n")
-        p.stdin.flush()
-        line = p.stdout.readline()
+        with self.commands:  # un fil de fond (présence) et le test peuvent commander en même temps
+            p.stdin.write(json.dumps(cmd) + "\n")
+            p.stdin.flush()
+            line = p.stdout.readline()
         if not line:
             raise RuntimeError(f"{name} s'est arrêté : {self.log_tail(name)}")
         return json.loads(line)
