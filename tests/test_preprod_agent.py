@@ -488,6 +488,16 @@ def test_journaux_keeps_errors_and_5xx_of_the_preprod_only_with_secrets_masked(c
                for argv, _, _ in run.calls if argv[:2] == ['docker', 'logs'] for flag in ('--since', '--until'))
 
 
+def test_journaux_keeps_the_lowercase_levels_of_gm_agents(config):
+    """rpg-gm-agents écrit `"level": "warning"` (logging_utils) : ses avertissements et erreurs étaient tous écartés."""
+    lines = ['{"level": "info", "event": "turn.started"}', '{"level": "warning", "event": "memory.compaction_failed"}',
+             '{"level": "error", "event": "media.failed"}']
+    run = LogRunner('rpgplat-preprod-rpg-gm-agents-1|rpg-gm-agents|Up\n',
+                    {'rpgplat-preprod-rpg-gm-agents-1': '\n'.join(lines)})
+    code, out, _ = logs_call(config, 'journaux {} {}'.format(*_recent(30)), run)
+    assert code == 0 and '3 lignes, 2 retenues' in out and 'compaction_failed' in out and 'turn.started' not in out
+
+
 def test_journaux_caps_the_lines_per_service(config):
     many = '\n'.join(f'{{"level": "ERROR", "n": {i}}}' for i in range(agent.LOG_LINES + 20))
     run = LogRunner('rpgplat-preprod-rpg-hub-1|rpg-hub|Up\n', {'rpgplat-preprod-rpg-hub-1': many})

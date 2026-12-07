@@ -53,7 +53,8 @@ UNLOCKED = ('etat', 'journaux')  # lecture seule : ni verrou, ni parcours de la 
 # journaux : fenêtre d'au plus 2 h, dans les 7 derniers jours ; au plus LOG_LINES lignes par service, LOG_WIDTH caractères.
 LOG_SPAN, LOG_AGE, LOG_LINES, LOG_WIDTH = 120, 7 * 24 * 60, 150, 500
 STAMP = r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?Z'
-KEEP_LINE = re.compile(r'"level":\s*"(?:WARNING|ERROR|CRITICAL)"|"status":\s*5\d\d\b|Traceback|^\s+File "|'
+# Niveau JSON en capitales (rpg_kit) ou en minuscules (rpg-gm-agents, logging_utils).
+KEEP_LINE = re.compile(r'"level":\s*"(?i:WARNING|ERROR|CRITICAL)"|"status":\s*5\d\d\b|Traceback|^\s+File "|'
                        r'^\S*(?:Error|Exception)\b|\b(?:ERROR|CRITICAL|FATAL|PANIC)\b')
 Q = r'"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\''  # valeur entre guillemets, jusqu'au guillemet fermant non échappé
 SECRET_FIELD = (r'(?:[\w-]*(?:password|passwd|pwd|secret|token|key|credential|session|signature)[\w-]*'

@@ -168,6 +168,42 @@ def test_le_faux_fournisseur_joue_la_demo_et_une_partie_normale_n_est_pas_une_de
         rd.check_fake_provider(d)
 
 
+class TurnTable:
+    """Table d'une partie au MJ IA dont le tour finit en `failed` : un joueur ne voit de l'erreur que « Agent turn
+    failed », le MJ voit la trame d'erreur de gm-agents (rpg-table, state.project_event)."""
+
+    def __init__(self, frame=True):
+        self.frame = frame
+
+    def __call__(self, game, role, method, path, body=None, **kw):
+        if method == 'POST':
+            return {'action_id': 'action/a1'}
+        if path.startswith('/actions/'):
+            return {'status': 'failed', 'error_code': 'conflict'}
+        error = ({'error': {'code': 'conflict', 'message': 'Authoritative context changed',
+                            'details': [{'code': 'context_changed'}]}, 'request_id': 'req-42'}
+                 if role == 'hote' else {'code': 'service_unavailable', 'message': 'Agent turn failed'})
+        return {'items': [{'seq': 9, 'type': 'agent.error', 'payload': {'data': error}}] if self.frame else []}
+
+
+@pytest.mark.parametrize('frame, gm, expected', [
+    (True, 'hote', 'failed (conflict : Authoritative context changed ; requête req-42)'),
+    (True, 'joueur1', 'failed (conflict)'),  # trame masquée (démo : son MJ n'est qu'un joueur) : code de la table
+    (False, 'hote', 'failed (conflict)'),
+])
+def test_un_tour_du_mj_ia_en_echec_dit_pourquoi(frame, gm, expected):
+    """YVE-294 : « tour du MJ IA failed » sans plus, et les journaux de gm-agents perdus avec son conteneur recréé."""
+    d = demo()
+    d.games['ia'] = {'session': 's-ia', 'gm': gm, 'players': ['joueur1'], 'characters': {'joueur1': 'c/1'}}
+    d.present = lambda game: None
+    d.team['joueur1'] = type('M', (), {'api': lambda self, *a: (202, {'action_id': 'action/a1'})})()
+    d.table = TurnTable(frame)
+    status, texts = rd.ai_action(d, 'joueur1', 'Je demande à Yann.')
+    assert (status, texts) == (expected, [])
+    with pytest.raises(rd.Failed, match=r'tour du MJ IA failed \(conflict'):
+        rd.check_narration(d)
+
+
 def test_une_erreur_d_un_service_donne_son_identifiant_de_requete_pour_ses_journaux():
     """YVE-289 : « HTTP 409 (conflict : conflict) » sans plus ; l'identifiant retrouve la requête dans les journaux."""
     value = {'error': {'code': 'conflict', 'message': 'conflict'}, 'request_id': '3dc648c3-babf-4496-a058-0dc6d5b5fa2a'}
