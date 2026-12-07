@@ -402,7 +402,7 @@ def turn_error(d, game, action, after):
     try:
         frames = [(e.get('payload') or {}).get('data') or {} for e in d.events(game, d.games[game]['gm'], after)
                   if e.get('type') == 'agent.error']
-    except (Failed, RuntimeError, KeyError):
+    except Exception:  # noqa: BLE001 - diagnostic au mieux : jamais à la place du statut du tour
         frames = []
     found = reason(frames[-1]) if frames else ''
     return found or (f" ({action['error_code']})" if action.get('error_code') else '')

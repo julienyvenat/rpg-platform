@@ -186,14 +186,15 @@ class TurnTable:
         return {'items': [{'seq': 9, 'type': 'agent.error', 'payload': {'data': error}}] if self.frame else []}
 
 
-@pytest.mark.parametrize('frame, expected', [
-    (True, 'failed (conflict : Authoritative context changed ; requête req-42)'),
-    (False, 'failed (conflict)'),  # trame illisible (ex. MJ qui n'est qu'un joueur, partie de la démo) : code de la table
+@pytest.mark.parametrize('frame, gm, expected', [
+    (True, 'hote', 'failed (conflict : Authoritative context changed ; requête req-42)'),
+    (True, 'joueur1', 'failed (conflict)'),  # trame masquée (démo : son MJ n'est qu'un joueur) : code de la table
+    (False, 'hote', 'failed (conflict)'),
 ])
-def test_un_tour_du_mj_ia_en_echec_dit_pourquoi(frame, expected):
+def test_un_tour_du_mj_ia_en_echec_dit_pourquoi(frame, gm, expected):
     """YVE-294 : « tour du MJ IA failed » sans plus, et les journaux de gm-agents perdus avec son conteneur recréé."""
     d = demo()
-    d.games['ia'] = {'session': 's-ia', 'gm': 'hote', 'players': ['joueur1'], 'characters': {'joueur1': 'c/1'}}
+    d.games['ia'] = {'session': 's-ia', 'gm': gm, 'players': ['joueur1'], 'characters': {'joueur1': 'c/1'}}
     d.present = lambda game: None
     d.team['joueur1'] = type('M', (), {'api': lambda self, *a: (202, {'action_id': 'action/a1'})})()
     d.table = TurnTable(frame)
