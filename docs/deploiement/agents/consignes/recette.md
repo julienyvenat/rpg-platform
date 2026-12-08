@@ -60,7 +60,8 @@ passage.
    variable, un fichier ou un commentaire. Note le coût réel.
 4. **Démo de recette** (case 8), à chaque passage : `ssh … recette-demo` (graine 1, sauf si le passage en donne une ;
    jamais `--casser`, réservé au test du rapport). Elle tourne **en arrière-plan** (elle peut dépasser 10 min) : la commande répond
-   `exécution : demo-…` (code 0) et rend la main ; note ce nom et l'heure UTC. Suis-la comme la recette des
+   `exécution : demo-…` (code 0) et rend la main ; commente aussitôt le passage avec ce nom et l'heure UTC : si ton
+   run se termine avant la fin de la démo, le run suivant reprend le suivi de cette exécution, sans relancer. Suis-la comme la recette des
    fournisseurs, une commande à la fois : `sleep 240; ssh … recette-demo-suivi <exécution>` ; code **75** = encore en
    cours, recommence ; au bout de **60 min** sans fin, c'est un échec de l'étape ; ne la relance jamais pendant ce
    temps. Son code final est celui de la démo (**70** : interrompue, sans rapport). La sortie du suivi est le rapport de
