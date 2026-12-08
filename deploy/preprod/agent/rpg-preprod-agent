@@ -12,6 +12,7 @@ du rôle est refusé (code 64). Chaque appel est écrit dans le journal du NAS, 
 import datetime
 import fcntl
 import grp
+import json
 import os
 import pwd
 from pathlib import Path
@@ -590,22 +591,49 @@ def runs_folder(config):
     return Path(config['LOG']).parent / 'recette-fournisseurs'
 
 
-def start_background(argv, env, cwd, log, lock, stdin=None):
-    """Lance `argv` détaché, sortie dans `log`, suivie de « fin : code N ». La clé lue sur l'entrée standard lui passe
-    par un tube. Le processus hérite du verrou de la préprod et le garde jusqu'à sa fin, même si la commande SSH est
-    coupée : aucune autre action ne joue pendant la recette."""
+DETACHED = '--recette-detachee'  # mode interne : jamais joignable par SSH (authorized_keys impose le rôle en argument)
+RUNS_KEPT_DAYS = 30
+
+
+def start_background(argv, env, cwd, log, lock, config, stdin=None):
+    """Lance `argv` détaché (mode DETACHED de cette commande), sortie dans `log`. La clé lue sur l'entrée standard lui
+    passe par un tube, jamais par un fichier. Le processus détaché hérite du verrou de la préprod (seul : ses enfants ne
+    l'ont pas) et le garde jusqu'à sa fin, même si la commande SSH est coupée ; le verrou posé sur `log` dit au suivi
+    qu'il tourne encore."""
     key = (stdin or sys.stdin.buffer).read()
     log.parent.mkdir(mode=0o750, parents=True, exist_ok=True)
+    limit = datetime.datetime.now().timestamp() - RUNS_KEPT_DAYS * 86400
+    for old in log.parent.glob('recette-fournisseurs-*.log'):
+        if not old.is_symlink() and old.stat().st_mtime < limit:
+            old.unlink()
     out = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o640)
-    wrapper = ['/bin/bash', '-c', 'code=0; "$@" || code=$?; echo "fin : code $code"', 'recette-fournisseurs', *argv]
     try:
+        fcntl.flock(out, fcntl.LOCK_EX)  # partagé avec la sortie du processus détaché : posé avant qu'il démarre
+        spec = json.dumps({'argv': argv, 'root': cwd, 'log': config['LOG'], 'run': log.stem})
         # Sortie non tamponnée : le suivi montre les tours au fil de l'eau.
-        child = subprocess.Popen(wrapper, env=env | {'PYTHONUNBUFFERED': '1'}, cwd=cwd, stdin=subprocess.PIPE, stdout=out, stderr=subprocess.STDOUT,
-                                 start_new_session=True, pass_fds=(lock.fileno(),))
+        child = subprocess.Popen([sys.executable, '-I', os.path.abspath(__file__), DETACHED, spec],
+                                 env=env | {'PYTHONUNBUFFERED': '1'}, cwd=cwd, stdin=subprocess.PIPE, stdout=out,
+                                 stderr=subprocess.STDOUT, start_new_session=True, pass_fds=(lock.fileno(),))
     finally:
         os.close(out)
-    child.stdin.write(key)
-    child.stdin.close()
+    try:
+        child.stdin.write(key)
+        child.stdin.close()
+    except BrokenPipeError:  # arrêté avant de lire la clé : sa fin est dans le journal
+        pass
+
+
+def detached(spec):
+    """Processus détaché : joue la recette, rend la préprod à son propriétaire, puis écrit « fin : code N »."""
+    spec = json.loads(spec)
+    code = subprocess.run(spec['argv'], cwd=spec['root'], stdin=sys.stdin).returncode
+    try:
+        restore_owner(Path(spec['root']))
+    except OSError as exc:
+        print(f'alerte : propriétaires de la préprod non rendus à Julien : {exc}')
+    log({'LOG': spec['log']}, 'recette', spec['run'], code, 'fin de la recette en arrière-plan')
+    print(f'fin : code {code}', flush=True)
+    return code
 
 
 def follow_run(config, run_id, stdout):
@@ -613,14 +641,14 @@ def follow_run(config, run_id, stdout):
     log = runs_folder(config) / (run_id + '.log')
     if log.is_symlink() or not log.is_file():
         raise Refused(f'exécution introuvable : {run_id}')
-    text = log.read_text(errors='replace')
-    stdout.write(text)
-    end = re.search(r'^fin : code (\d+)$', text, re.M)
-    if end:
-        return int(end[1])
-    with open(config['LOCK'], 'a') as lock:
+    with open(log, 'rb') as handle:
+        text = handle.read().decode(errors='replace')
+        stdout.write(text)
+        end = re.fullmatch(r'fin : code (\d+)', text.rstrip('\n').rsplit('\n', 1)[-1])
+        if end:
+            return int(end[1])
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
         except BlockingIOError:
             print('en cours : relancer le suivi dans quelques minutes', file=stdout)
             return RUNNING
@@ -686,7 +714,7 @@ def main(argv=None, environ=None, config=None, run=run_command, stderr=sys.stder
         if sub == 'recette-fournisseurs':
             run_id = 'recette-fournisseurs-' + datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
             (action,) = todo
-            start(action, env, str(root), runs_folder(config) / (run_id + '.log'), lock)
+            start(action, env, str(root), runs_folder(config) / (run_id + '.log'), lock, config)
             todo = []
             print(f'exécution : {run_id}', file=stdout)
             log(config, role, command, 'arrière-plan', run_id)
@@ -700,7 +728,9 @@ def main(argv=None, environ=None, config=None, run=run_command, stderr=sys.stder
         try:  # après l'action aussi : un lien posé par le code déployé est signalé tout de suite
             check_paths(root)
             try:
-                if sub not in UNLOCKED:  # actions sans verrou : jamais de parcours de la préprod pendant un deploy
+                # Actions sans verrou : jamais de parcours de la préprod pendant un deploy. recette-fournisseurs : rendue
+                # par le processus détaché, à la fin de la recette (jamais pendant).
+                if sub not in UNLOCKED and sub != 'recette-fournisseurs':
                     restore_owner(root)
             except OSError as exc:  # l'action a eu lieu : on le signale sans changer son code
                 print(f'alerte : propriétaires de la préprod non rendus à Julien : {exc}', file=stderr)
@@ -717,4 +747,4 @@ def main(argv=None, environ=None, config=None, run=run_command, stderr=sys.stder
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    sys.exit(detached(sys.argv[2]) if sys.argv[1:2] == [DETACHED] and len(sys.argv) == 3 else main())

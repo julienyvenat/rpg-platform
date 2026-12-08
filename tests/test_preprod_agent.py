@@ -54,7 +54,7 @@ def call(config, role, command, run=None, stdout=None):
     err = io.StringIO()
     run = run or Runner()
     # Recette lancée en arrière-plan : notée comme une action ordinaire (start_background est testé à part).
-    start = lambda argv, env, cwd, log, lock: run.calls.append((argv, env, cwd))  # noqa: E731
+    start = lambda argv, env, cwd, log, lock, config: run.calls.append((argv, env, cwd))  # noqa: E731
     code = agent.main([role], {'SSH_ORIGINAL_COMMAND': command}, config, run, err, stdout or io.StringIO(), start=start)
     return code, err.getvalue(), run
 
@@ -715,22 +715,39 @@ def wait_for(predicate, seconds=10):
         time.sleep(0.05)
 
 
-def test_the_background_run_gets_the_key_and_holds_the_preprod_lock_until_it_ends(tmp_path):
+def test_the_background_run_gets_the_key_holds_the_preprod_lock_and_gives_the_preprod_back_at_the_end(
+        tmp_path, monkeypatch):
     # YVE-198 : coupée par l'outil de l'agent, la commande rendait le verrou alors que la recette tournait encore ;
-    # une deuxième recette a joué en même temps. Le processus détaché garde le verrou jusqu'à sa fin.
+    # une deuxième recette a joué en même temps. Le processus détaché garde le verrou jusqu'à sa fin, ses enfants non.
+    root = tmp_path / 'preprod'
+    root.mkdir()
     lock = open(tmp_path / 'agent.lock', 'a')
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    log = tmp_path / 'suivi/recette-fournisseurs-20261208T101500Z.log'
-    script = 'read -r key; echo "clé de ${#key} caractères, PYTHONUNBUFFERED=$PYTHONUNBUFFERED"; sleep 0.5; exit 3'
-    agent.start_background(['bash', '-c', script], dict(os.environ), str(tmp_path), log, lock,
-                           stdin=io.BytesIO(b'sk-ant-test-0123\n'))
+    log = tmp_path / 'log/recette-fournisseurs/recette-fournisseurs-20261208T101500Z.log'
+    old = log.parent / 'recette-fournisseurs-20261001T101500Z.log'
+    old.parent.mkdir(parents=True)
+    old.write_text('ancienne\n')
+    os.utime(old, (time.time() - 31 * 86400,) * 2)
+    script = ('read -r key; echo "clé de ${#key} caractères, PYTHONUNBUFFERED=$PYTHONUNBUFFERED"; '
+              'ls -l /proc/self/fd | grep -c agent.lock; touch rendu; sleep 0.5; exit 3')
+    agent.start_background(['bash', '-c', script], dict(os.environ), str(root), log, lock,
+                           {'LOG': str(tmp_path / 'log/agents.log')}, stdin=io.BytesIO(b'sk-ant-test-0123\n'))
     lock.close()  # la commande SSH a rendu la main
+    assert not old.exists()  # suivis de plus de 30 jours effacés
     with open(tmp_path / 'agent.lock', 'a') as other:
-        with pytest.raises(BlockingIOError):
-            fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert locked(other)
         wait_for(lambda: 'fin : code' in log.read_text())
         wait_for(lambda: not locked(other))
-    assert log.read_text() == 'clé de 16 caractères, PYTHONUNBUFFERED=1\nfin : code 3\n'
+    assert log.read_text() == 'clé de 16 caractères, PYTHONUNBUFFERED=1\n0\nfin : code 3\n'
+    assert (root / 'rendu').exists()
+    journal = (tmp_path / 'log/agents.log').read_text()
+    assert "code=3 commande='recette-fournisseurs-20261208T101500Z'" in journal and 'sk-ant' not in journal
+
+
+def test_the_preprod_is_not_walked_by_the_ssh_command_while_the_recette_runs(config, monkeypatch):
+    walked = []
+    monkeypatch.setattr(agent, 'restore_owner', lambda root: walked.append(root))
+    assert call(config, 'recette', 'recette-fournisseurs 0.04')[0] == 0 and walked == []
 
 
 def locked(handle):
@@ -754,11 +771,13 @@ def test_suivi_prints_the_run_and_returns_its_code_75_while_it_runs_70_if_interr
         assert err == '' and run.calls == []
         return code, out.getvalue()
 
-    with open(config['LOCK'], 'a') as held:  # la recette détachée tient le verrou
+    with open(folder / (run_id + '.log'), 'a') as held:  # le processus détaché tient sa sortie
         fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
         assert suivi() == (75, 'tour 1 : completed\nen cours : relancer le suivi dans quelques minutes\n')
     code, out = suivi()
     assert code == 70 and out.endswith('interrompue : ni fin ni processus (étape en échec)\n')
+    (folder / (run_id + '.log')).write_text('fin : code 0\ntour 1 : completed\n')  # pas la dernière ligne
+    assert suivi()[0] == 70
     (folder / (run_id + '.log')).write_text('tour 1 : completed\nRecette : ÉCHEC\nfin : code 1\n')
     assert suivi() == (1, 'tour 1 : completed\nRecette : ÉCHEC\nfin : code 1\n')
     code, err, _ = call(config, 'recette', 'recette-fournisseurs-suivi recette-fournisseurs-20261208T101501Z')
