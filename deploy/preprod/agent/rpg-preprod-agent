@@ -609,7 +609,9 @@ def start_background(argv, env, cwd, log, lock, config, stdin=None):
     out = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o640)
     try:
         fcntl.flock(out, fcntl.LOCK_EX)  # partagé avec la sortie du processus détaché : posé avant qu'il démarre
-        spec = json.dumps({'argv': argv, 'root': cwd, 'log': config['LOG'], 'run': log.stem})
+        spec = json.dumps({'argv': argv, 'root': cwd, 'log': config['LOG'], 'run': log.stem,
+                           'user': os.environ.get('SUDO_USER') or os.environ.get('USER') or '?',
+                           'client': os.environ.get('SSH_CLIENT') or ''})
         # Sortie non tamponnée : le suivi montre les tours au fil de l'eau.
         child = subprocess.Popen([sys.executable, '-I', os.path.abspath(__file__), DETACHED, spec],
                                  env=env | {'PYTHONUNBUFFERED': '1'}, cwd=cwd, stdin=subprocess.PIPE, stdout=out,
@@ -627,12 +629,20 @@ def detached(spec):
     """Processus détaché : joue la recette, rend la préprod à son propriétaire, puis écrit « fin : code N »."""
     spec = json.loads(spec)
     code = subprocess.run(spec['argv'], cwd=spec['root'], stdin=sys.stdin).returncode
+    os.environ.update(SUDO_USER=spec['user'], SSH_CLIENT=spec['client'])  # pour le journal des agents
+    note = 'fin de la recette en arrière-plan'
     try:
-        restore_owner(Path(spec['root']))
-    except OSError as exc:
-        print(f'alerte : propriétaires de la préprod non rendus à Julien : {exc}')
-    log({'LOG': spec['log']}, 'recette', spec['run'], code, 'fin de la recette en arrière-plan')
-    print(f'fin : code {code}', flush=True)
+        root = Path(spec['root'])
+        check_paths(root)  # comme après toute action : un lien posé pendant la recette est signalé, rien n'est rendu
+        restore_owner(root)
+    except Exception as exc:  # la fin doit rester lisible par le suivi
+        note = f'alerte : propriétaires de la préprod non rendus à Julien : {exc}'
+        print('\n' + note)
+    finally:
+        try:
+            log({'LOG': spec['log']}, 'recette', spec['run'], code, note)
+        finally:
+            print(f'\nfin : code {code}', flush=True)  # ligne à part, même si la recette n'a pas fini la sienne
     return code
 
 
@@ -652,6 +662,11 @@ def follow_run(config, run_id, stdout):
         except BlockingIOError:
             print('en cours : relancer le suivi dans quelques minutes', file=stdout)
             return RUNNING
+        rest = handle.read().decode(errors='replace')  # fini entre la lecture et le verrou
+        stdout.write(rest)
+        end = re.fullmatch(r'fin : code (\d+)', (text + rest).rstrip('\n').rsplit('\n', 1)[-1])
+        if end:
+            return int(end[1])
     print('interrompue : ni fin ni processus (étape en échec)', file=stdout)
     return INTERRUPTED
 

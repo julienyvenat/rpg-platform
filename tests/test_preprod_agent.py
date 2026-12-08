@@ -720,7 +720,8 @@ def test_the_background_run_gets_the_key_holds_the_preprod_lock_and_gives_the_pr
     # YVE-198 : coupée par l'outil de l'agent, la commande rendait le verrou alors que la recette tournait encore ;
     # une deuxième recette a joué en même temps. Le processus détaché garde le verrou jusqu'à sa fin, ses enfants non.
     root = tmp_path / 'preprod'
-    root.mkdir()
+    for repo in ('.', *agent.REPOS[1:]):
+        (root / repo / '.git').mkdir(parents=True)
     lock = open(tmp_path / 'agent.lock', 'a')
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     log = tmp_path / 'log/recette-fournisseurs/recette-fournisseurs-20261208T101500Z.log'
@@ -738,7 +739,7 @@ def test_the_background_run_gets_the_key_holds_the_preprod_lock_and_gives_the_pr
         assert locked(other)
         wait_for(lambda: 'fin : code' in log.read_text())
         wait_for(lambda: not locked(other))
-    assert log.read_text() == 'clé de 16 caractères, PYTHONUNBUFFERED=1\n0\nfin : code 3\n'
+    assert log.read_text() == 'clé de 16 caractères, PYTHONUNBUFFERED=1\n0\n\nfin : code 3\n'
     assert (root / 'rendu').exists()
     journal = (tmp_path / 'log/agents.log').read_text()
     assert "code=3 commande='recette-fournisseurs-20261208T101500Z'" in journal and 'sk-ant' not in journal
