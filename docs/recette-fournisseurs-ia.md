@@ -42,6 +42,8 @@ rapprochement, relève, MJ humain, annonces) est le code de production.
   `compose.yaml` et `.env.example`). Un `.env` créé avant ces valeurs garde les anciennes (60 000 et 1 500 000) : la
   recette refuse alors de démarrer (code 2, avant la clé de test) et nomme les valeurs à écrire. À 60 000 jetons, un test
   de compétence avec jet caché finit `budget_exceeded`, que le joueur voit comme une erreur `rate_limited` (YVE-313).
+  Même relèvement dans `.env.production` pour les parties jouées avec la clé Claude d'un membre ; les plafonds de jetons
+  sont fixés à la création d'une séance (une séance déjà ouverte garde les anciens).
 
 ## Contrôles
 

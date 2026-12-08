@@ -73,8 +73,9 @@ class Refused(Exception):
 
 def check_token_caps(read):
     """Préprod : gm-agents doit jouer avec au moins TOKEN_CAPS, sinon des tours échouent pour les joueurs (YVE-313)."""
-    low = [f'{name}={read(name) or "?"}' for name, least in TOKEN_CAPS.items()
-           if not (read(name) or '').isdigit() or int(read(name)) < least]
+    values = {name: read(name) or '' for name in TOKEN_CAPS}
+    low = [f'{name}={values[name] or "?"}' for name, least in TOKEN_CAPS.items()
+           if not re.fullmatch(r'[0-9]{1,12}', values[name]) or int(values[name]) < least]
     if low:
         raise Refused(f"plafonds de jetons de gm-agents trop bas : {', '.join(low)} ; dans le .env de la préprod : "
                       + ', '.join(f'{name}={least}' for name, least in TOKEN_CAPS.items()) + ', puis redémarrer rpg-gm-agents')
@@ -463,17 +464,16 @@ def production_refusals(report, gm_runner, runner=subprocess.run):
 
 # ------------------------------------------------------------------------------------------------ préprod
 def run_preprod(report, root, project, domain, key, cap):
+    def setting(name):
+        done = subprocess.run(['docker', 'exec', f'{project}-rpg-gm-agents-1', 'printenv', name], capture_output=True,
+                              text=True)
+        return done.stdout.strip() if done.returncode == 0 else None
+    check_token_caps(setting)  # avant toute connexion et la clé de test : rien n'est enregistré ni dépensé
     recorded = Recorded()
     accounts = preprod.load_secrets(root)['accounts']
     platform = preprod.Platform(domain, RecordingHttp(recorded))
     team = {role: PreprodMember(platform, name, accounts[name]['password']) for role, name in claude.PREPROD_USERS.items()}
     since = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
-
-    def setting(name):
-        done = subprocess.run(['docker', 'exec', f'{project}-rpg-gm-agents-1', 'printenv', name], capture_output=True,
-                              text=True)
-        return done.stdout.strip() if done.returncode == 0 else None
-    check_token_caps(setting)  # avant la clé de test : rien n'est enregistré ni dépensé
     turns, session = [], None
     try:
         keys(report, team, key)

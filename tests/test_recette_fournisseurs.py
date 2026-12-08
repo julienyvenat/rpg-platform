@@ -63,11 +63,28 @@ def test_la_plateforme_joue_claude_avec_les_plafonds_de_jetons_des_recettes():
 @pytest.mark.parametrize('values,missing', [
     ({'MAX_TOKENS_PER_TURN': '60000', 'MAX_TOKENS_PER_SESSION': '5000000'}, 'MAX_TOKENS_PER_TURN=60000'),
     ({'MAX_TOKENS_PER_TURN': '150000', 'MAX_TOKENS_PER_SESSION': '1500000'}, 'MAX_TOKENS_PER_SESSION=1500000'),
-    ({'MAX_TOKENS_PER_TURN': '150000'}, 'MAX_TOKENS_PER_SESSION=?')])
+    ({'MAX_TOKENS_PER_TURN': '150000'}, 'MAX_TOKENS_PER_SESSION=?'),
+    ({'MAX_TOKENS_PER_TURN': '²', 'MAX_TOKENS_PER_SESSION': '5000000'}, 'MAX_TOKENS_PER_TURN=²')])
 def test_plafonds_de_jetons_de_la_preprod_trop_bas_refuses_avant_toute_depense(values, missing):
     with pytest.raises(rf.Refused, match=missing.replace('?', r'\?')) as refused:
         rf.check_token_caps(values.get)
     assert '.env' in str(refused.value)
+
+
+def test_preprod_sous_les_plafonds_de_jetons_refusee_avant_la_cle_de_test(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(rf.preprod, 'target', lambda root, project, environ: 'preprod.example.org')
+    seen = []
+
+    def docker(argv, **kw):
+        seen.append(argv)
+        return subprocess.CompletedProcess(argv, 0, {'MAX_TOKENS_PER_TURN': '60000\n'}.get(argv[-1], '5000000\n'), '')
+    monkeypatch.setattr(rf.subprocess, 'run', docker)
+    monkeypatch.setattr(rf, 'keys', lambda *a: pytest.fail('clé de test enregistrée'))
+    assert rf.main(['preprod', '-p', 'rpgplat-preprod', '0.04', '--out', str(tmp_path)], stdin=io.StringIO(KEY + '\n'),
+                   root=tmp_path, environ={}) == 2
+    assert 'MAX_TOKENS_PER_TURN=60000' in capsys.readouterr().err
+    assert seen[0][:3] == ['docker', 'exec', 'rpgplat-preprod-rpg-gm-agents-1'] and len(seen) == 2
+    assert not (tmp_path / 'historique.jsonl').read_text().strip()  # la ligne provisoire est retirée
 
 
 def test_plafonds_de_jetons_de_la_preprod_admis():
