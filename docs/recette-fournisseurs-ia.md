@@ -12,7 +12,7 @@ temps de la recette, puis elle est supprimée, même en cas d'échec.
 
 | Où | Commande | Clé |
 |---|---|---|
-| Préprod (Agent de recette, commande restreinte) | `… \| ssh … recette-fournisseurs 0.04` ([`deploiement/agents/acces.md`](deploiement/agents/acces.md)) | entrée standard |
+| Préprod (Agent de recette, commande restreinte) | `… \| ssh … recette-fournisseurs 0.04`, en arrière-plan, puis `ssh … recette-fournisseurs-suivi <exécution>` ([`deploiement/agents/acces.md`](deploiement/agents/acces.md)) | entrée standard |
 | Préprod (Julien, sur le NAS) | `… \| scripts/platform.sh -p rpgplat-preprod recette-fournisseurs 0.04` | entrée standard |
 | Pile locale, vrai Claude | `printf '%s\n' "$CLE" \| <python de la recette> scripts/recette-fournisseurs.py local 0.04 --out <dossier>` | entrée standard |
 | Pile locale, sans clé | `<python de la recette> scripts/recette-fournisseurs.py local 0.01 --simule --out <dossier>` | aucune |

@@ -27,7 +27,7 @@ passage.
    `ssh -i <clé> rpg-preprod@<NAS> <sous-commande>`, la clé venant de `JDR_RECETTE_SSH_KEY` (fichier en mode 600 du
    dossier temporaire de l'exécution, supprimé à la fin). Sous-commandes : `etat`, `sante`, `securite-roles`,
    `recette-claude <modèle> <plafond>`, `recette-demo` (option `--graine <nombre>`), `recette-demo-capture <exécution> <étape>`,
-   `recette-demo-manuel`, `recette-fournisseurs <plafond>`, `journaux <début> <fin>` (lecture seule, voir « Journaux d'un échec »).
+   `recette-demo-manuel`, `recette-fournisseurs <plafond>`, `recette-fournisseurs-suivi <exécution>`, `journaux <début> <fin>` (lecture seule, voir « Journaux d'un échec »).
    Connexion toujours vérifiée : `-o StrictHostKeyChecking=yes -o UserKnownHostsFile=<fichier>`, le fichier contenant
    la seule ligne `<NAS> <CLE_HOTE_NAS>` ; une clé d'hôte différente est un échec de l'étape, jamais contourné.
    Une réponse `refus : …` (code 64) est un échec de l'étape : ne reformule pas la commande pour la faire passer.
@@ -50,8 +50,12 @@ passage.
    fin de cette même commande devient `ssh … recette-demo --claude <modèle> <plafond>` (case 8 jouée avec Claude, au
    lieu du faux fournisseur). Si le passage demande la **recette des fournisseurs d'IA** (« fournisseurs, plafond
    0.04 $ »), la fin devient `ssh … recette-fournisseurs <plafond>`, plafond écrit avec un point (`0.04`, 1 $ au plus ; elle dépense au plus deux fois ce
-   plafond) : recopie dans le passage son tableau des contrôles et son coût mesuré ; code 1 (un contrôle en échec) est
-   un échec de l'étape. Ne lance jamais ce `curl` seul, ne mets jamais la clé dans une
+   plafond). Elle tourne **en arrière-plan** (plus de 20 min) : la commande répond `exécution : recette-fournisseurs-…`
+   (code 0) et rend la main ; note ce nom et l'heure UTC. Suis-la ensuite, une commande à la fois, par
+   `sleep 240; ssh … recette-fournisseurs-suivi <exécution>` (sans la clé) : code **75** = encore en cours, recommence ;
+   tout autre code est sa fin. Au bout de **60 min** sans fin, c'est un échec de l'étape. Ne la relance jamais pendant
+   ce temps : la préprod reste verrouillée jusqu'à sa fin. À la fin, recopie dans le passage son tableau des contrôles et
+   son coût mesuré ; code 1 (un contrôle en échec) ou 70 (recette interrompue) est un échec de l'étape. Ne lance jamais ce `curl` seul, ne mets jamais la clé dans une
    variable, un fichier ou un commentaire. Note le coût réel.
 4. **Démo de recette** (case 8), à chaque passage : `ssh … recette-demo` (graine 1, sauf si le passage en donne une ;
    jamais `--casser`, réservé au test du rapport). La sortie est le rapport de la démo ; recopie-le dans le passage.
@@ -82,7 +86,8 @@ mets-en le lien dans le passage. Un écart qui empêche une étape est un échec
 ## Si une étape échoue
 
 Lance les commandes **une par une** et lis le code de sortie de chacune avant la suivante ; jamais deux en parallèle
-ni en arrière-plan. Au premier code non nul : arrête-toi, ne relance pas l'étape (même à l'identique), ne lance pas les
+ni en arrière-plan de ton côté (seule la commande du NAS met la recette des fournisseurs en arrière-plan ; son suivi
+rend 75 tant qu'elle tourne, ce n'est pas un échec). Au premier code non nul : arrête-toi, ne relance pas l'étape (même à l'identique), ne lance pas les
 étapes suivantes, ne corrige rien. Commente l'étape en cause avec les seules lignes d'erreur
 utiles, récupère les journaux (« Journaux d'un échec »), puis assigne le passage à l'Agent de rapport JDR.
 
