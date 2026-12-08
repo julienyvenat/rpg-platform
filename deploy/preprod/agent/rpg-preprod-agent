@@ -12,6 +12,7 @@ du rôle est refusé (code 64). Chaque appel est écrit dans le journal du NAS, 
 import datetime
 import fcntl
 import grp
+import io
 import json
 import os
 import pwd
@@ -29,7 +30,8 @@ ROLES = {
     'preprod': ('etat', 'sauvegarder', 'deployer', 'donnees-de-test', 'sante', 'test-restauration', 'remettre',
                 'journaux'),
     'recette': ('etat', 'sante', 'securite-roles', 'recette-claude', 'recette-demo', 'recette-demo-capture',
-                'recette-demo-manuel', 'recette-fournisseurs', 'recette-fournisseurs-suivi', 'journaux'),
+                'recette-demo-manuel', 'recette-demo-suivi', 'recette-fournisseurs', 'recette-fournisseurs-suivi',
+                'journaux'),
 }
 CAPS = {'haiku': 2.0, 'sonnet': 10.0}  # CDC « Claude API pour les tests et la préprod » : plafond par lancement, en $
 PROVIDER_CAP = 1.0  # recette des fournisseurs d'IA : plafond de séance de l'hôte, en $ (scripts/recette-fournisseurs.py)
@@ -51,11 +53,13 @@ NO_SYMLINK = ['.env', '.local', '.local/hub-identity', '.local/hub-identity/medi
               'deploy/postgres', 'deploy/postgres/init', 'compose.yaml', 'compose.override.yaml'] + REPOS[1:]
 REFUSED = 64
 STEP = r'[a-z0-9]+(?:-[a-z0-9]+){0,7}'  # identifiant d'une étape de la liste de contrôle de la démo
-UNLOCKED = ('etat', 'journaux', 'recette-fournisseurs-suivi')  # lecture seule : ni verrou, ni parcours (restore_owner)
-# Recette des fournisseurs d'IA : plus longue que l'outil de l'agent (≈ 1 min par tour), elle tourne en arrière-plan ;
-# son suivi se lit par `recette-fournisseurs-suivi <exécution>`. Codes du suivi tant qu'elle n'a pas fini :
-RUNNING, INTERRUPTED = 75, 70
-RUN_ID = r'recette-fournisseurs-\d{8}T\d{6}Z'
+UNLOCKED = ('etat', 'journaux', 'recette-fournisseurs-suivi', 'recette-demo-suivi')  # lecture seule : ni verrou, ni
+# parcours (restore_owner).
+# Recettes plus longues que l'outil ou le run de l'agent de recette (fournisseurs ≈ 1 min par tour, démo plus de 10 min,
+# YVE-308) : elles tournent en arrière-plan, sous le nom d'exécution <préfixe>-AAAAMMJJTHHMMSSZ (« demo- » : distinct du
+# nom recette-demo-… que la démo donne à ses captures) ; leur suivi se lit par `<recette>-suivi <exécution>`.
+BACKGROUND = {'recette-fournisseurs': 'recette-fournisseurs', 'recette-demo': 'demo'}
+RUNNING, INTERRUPTED = 75, 70  # codes du suivi tant qu'elle n'a pas fini
 # journaux : fenêtre d'au plus 2 h, dans les 7 derniers jours ; au plus LOG_LINES lignes par service, LOG_WIDTH caractères.
 LOG_SPAN, LOG_AGE, LOG_LINES, LOG_WIDTH = 120, 7 * 24 * 60, 150, 500
 STAMP = r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?Z'
@@ -184,8 +188,12 @@ def parse(role, command):
             raise Refused(f'plafond {args[0]} $ refusé : {PROVIDER_CAP:g} $ au plus')
         return sub, args
     if sub == 'recette-fournisseurs-suivi':
-        if len(args) != 1 or not re.fullmatch(RUN_ID, args[0]):
+        if len(args) != 1 or not re.fullmatch(r'recette-fournisseurs-\d{8}T\d{6}Z', args[0]):
             raise Refused('recette-fournisseurs-suivi <recette-fournisseurs-AAAAMMJJTHHMMSSZ> attendu')
+        return sub, args
+    if sub == 'recette-demo-suivi':
+        if len(args) != 1 or not re.fullmatch(r'demo-\d{8}T\d{6}Z', args[0]):
+            raise Refused('recette-demo-suivi <demo-AAAAMMJJTHHMMSSZ> attendu')
         return sub, args
     if sub == 'recette-demo':  # démo de recette (CDC Parcours, lot 1) : graine, étape cassée, Claude API, rien d'autre
         usage = 'recette-demo [--graine <nombre>] [--casser <étape>] [--claude <haiku|sonnet> <plafond en $>] attendu'
@@ -587,8 +595,8 @@ def actions(config, sub, args, root, env, run):
     raise Refused(sub)
 
 
-def runs_folder(config):
-    return Path(config['LOG']).parent / 'recette-fournisseurs'
+def runs_folder(config, recette):
+    return Path(config['LOG']).parent / recette
 
 
 DETACHED = '--recette-detachee'  # mode interne : jamais joignable par SSH (authorized_keys impose le rôle en argument)
@@ -603,7 +611,7 @@ def start_background(argv, env, cwd, log, lock, config, stdin=None):
     key = (stdin or sys.stdin.buffer).read()
     log.parent.mkdir(mode=0o750, parents=True, exist_ok=True)
     limit = datetime.datetime.now().timestamp() - RUNS_KEPT_DAYS * 86400
-    for old in log.parent.glob('recette-fournisseurs-*.log'):
+    for old in log.parent.glob('*.log'):
         if not old.is_symlink() and old.stat().st_mtime < limit:
             old.unlink()
     out = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o640)
@@ -646,9 +654,9 @@ def detached(spec):
     return code
 
 
-def follow_run(config, run_id, stdout):
+def follow_run(config, recette, run_id, stdout):
     """Journal d'une recette lancée en arrière-plan ; son code à la fin, RUNNING ou INTERRUPTED avant."""
-    log = runs_folder(config) / (run_id + '.log')
+    log = runs_folder(config, recette) / (run_id + '.log')
     if log.is_symlink() or not log.is_file():
         raise Refused(f'exécution introuvable : {run_id}')
     with open(log, 'rb') as handle:
@@ -720,16 +728,18 @@ def main(argv=None, environ=None, config=None, run=run_command, stderr=sys.stder
             except BlockingIOError:
                 raise Refused('journaux déjà en cours de lecture : réessayer quand la lecture est finie')
         code = 0
-        todo = [] if sub in ('journaux', 'recette-fournisseurs-suivi') else actions(config, sub, args, root, env, run)
+        todo = [] if sub == 'journaux' or sub.endswith('-suivi') else actions(config, sub, args, root, env, run)
         log(config, role, command, 'début')
         if sub == 'journaux':
             code = service_logs(root, args, env, run, stdout, stream, config['BINDS_ROOT'])
-        if sub == 'recette-fournisseurs-suivi':
-            code = follow_run(config, args[0], stdout)
-        if sub == 'recette-fournisseurs':
-            run_id = 'recette-fournisseurs-' + datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+        if sub.endswith('-suivi'):
+            code = follow_run(config, sub.removesuffix('-suivi'), args[0], stdout)
+        if sub in BACKGROUND:
+            run_id = BACKGROUND[sub] + '-' + datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
             (action,) = todo
-            start(action, env, str(root), runs_folder(config) / (run_id + '.log'), lock, config)
+            # Clé Claude API sur l'entrée standard : fournisseurs toujours, démo avec --claude ; sinon rien n'est attendu.
+            key = None if sub == 'recette-fournisseurs' or '--claude' in args else io.BytesIO()
+            start(action, env, str(root), runs_folder(config, sub) / (run_id + '.log'), lock, config, stdin=key)
             todo = []
             print(f'exécution : {run_id}', file=stdout)
             log(config, role, command, 'arrière-plan', run_id)
@@ -743,9 +753,9 @@ def main(argv=None, environ=None, config=None, run=run_command, stderr=sys.stder
         try:  # après l'action aussi : un lien posé par le code déployé est signalé tout de suite
             check_paths(root)
             try:
-                # Actions sans verrou : jamais de parcours de la préprod pendant un deploy. recette-fournisseurs : rendue
-                # par le processus détaché, à la fin de la recette (jamais pendant).
-                if sub not in UNLOCKED and sub != 'recette-fournisseurs':
+                # Actions sans verrou : jamais de parcours de la préprod pendant un deploy. Recettes en arrière-plan :
+                # rendue par le processus détaché, à la fin de la recette (jamais pendant).
+                if sub not in UNLOCKED and sub not in BACKGROUND:
                     restore_owner(root)
             except OSError as exc:  # l'action a eu lieu : on le signale sans changer son code
                 print(f'alerte : propriétaires de la préprod non rendus à Julien : {exc}', file=stderr)

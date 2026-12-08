@@ -111,7 +111,7 @@ Paperclip, ou y copier un `.env`. L'accès à Docker vaut un accès administrate
 | Clé | Rôle passé à la commande | Sous-commandes autorisées |
 |---|---|---|
 | clé préprod | `preprod` | `etat`, `sauvegarder`, `deployer <dépôt>=<commit>…`, `donnees-de-test`, `sante`, `test-restauration`, `remettre <sauvegarde>`, `journaux <début> <fin>` |
-| clé recette | `recette` | `etat`, `sante`, `securite-roles`, `recette-claude <modèle> <plafond>`, `recette-demo [--graine <n>] [--casser <étape>] [--claude <modèle> <plafond>]`, `recette-demo-capture <exécution> <étape>`, `recette-demo-manuel`, `recette-fournisseurs <plafond>`, `recette-fournisseurs-suivi <exécution>`, `journaux <début> <fin>` |
+| clé recette | `recette` | `etat`, `sante`, `securite-roles`, `recette-claude <modèle> <plafond>`, `recette-demo [--graine <n>] [--casser <étape>] [--claude <modèle> <plafond>]`, `recette-demo-suivi <exécution>`, `recette-demo-capture <exécution> <étape>`, `recette-demo-manuel`, `recette-fournisseurs <plafond>`, `recette-fournisseurs-suivi <exécution>`, `journaux <début> <fin>` |
 
 `remettre <sauvegarde>` prend un nom `rpgplat-preprod-AAAAMMJJTHHMMSS` de `$PREPROD/backups/` (aucun chemin) et
 restaure cette sauvegarde **de la préprod**, chiffrée aussi pour la paire age propre à la préprod : son identité privée
@@ -136,9 +136,13 @@ ligne est `fin : code N`, **75** tant qu'elle tourne, **70** si elle s'est arrê
 `recette-demo` n'accepte que `--graine <nombre>`, `--casser <étape>` (identifiant de la liste de contrôle) et
 `--claude <haiku|sonnet> <plafond>` (mêmes plafonds que `recette-claude`, clé sur l'entrée standard) : aucun chemin,
 aucun projet. Il recrée gm-agents au faux fournisseur (`deploy/preprod/recette-demo.yaml`) le temps de la démo,
-puis sans cette surcharge, et range les résultats dans `$PREPROD/.local/recettes-demo/`. `recette-demo-capture` rend sur
-la sortie standard le PNG d'une étape échouée, désigné par son nom d'exécution `recette-demo-AAAAMMJJTHHMMSSZ` et son
-étape (aucun chemin, aucun lien suivi). `recette-demo-manuel` affiche la liste à cocher de Julien.
+puis sans cette surcharge, et range les résultats dans `$PREPROD/.local/recettes-demo/`. Elle peut dépasser 10 minutes,
+plus que le run de l'agent de recette (YVE-308) : comme la recette des fournisseurs, elle tourne **en arrière-plan**
+(réponse `exécution : demo-AAAAMMJJTHHMMSSZ`, clé lue sur l'entrée standard seulement avec `--claude`), garde le verrou
+jusqu'à sa fin, et `recette-demo-suivi <exécution>` affiche sa sortie (`/var/log/rpg-preprod/recette-demo/`) avec les
+mêmes codes (75 en cours, 70 interrompue, sinon celui de la démo). `recette-demo-capture` rend sur
+la sortie standard le PNG d'une étape échouée, désigné par le nom `recette-demo-AAAAMMJJTHHMMSSZ` que le rapport de la
+démo donne à son exécution (pas le nom `demo-…` du suivi) et son étape (aucun chemin, aucun lien suivi). `recette-demo-manuel` affiche la liste à cocher de Julien.
 `journaux <début> <fin>` (UTC, `AAAA-MM-JJTHH:MMZ`, fenêtre de 2 h au plus dans les 7 derniers jours) lit, sans verrou
 ni modification, les journaux des seuls conteneurs `rpgplat-preprod-*` et n'en garde que les avertissements, erreurs,
 réponses 5xx et traces d'exception (150 lignes par service au plus) ; avant affichage, la commande masque toute valeur
