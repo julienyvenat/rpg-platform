@@ -434,6 +434,8 @@ services:
       # Imports de portraits et voix des PNJ, médias du Studio, cartes générées : relayés vers rpg-media avec le jeton de
       # service du codex (media:read, media:prepare, media:generate). Absent, tout import répond 503.
       CODEX_MEDIA_ORIGIN: https://media.${PLATFORM_DOMAIN}
+      # IA intégrée au Studio avec la clé du membre (univers par chat, lot 7) : relayée à rpg-gm-agents, au nom du membre.
+      CODEX_GM_AGENTS_ORIGIN: https://gm-agents.${PLATFORM_DOMAIN}
     depends_on:
       rpg-codex-migrate:
         condition: service_completed_successfully

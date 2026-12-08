@@ -191,7 +191,9 @@ class Stack:
         codex = self._identity("CODEX", "codex") | {
             "CODEX_DATABASE_URL": "sqlite:///" + str(self.tmp / "codex.sqlite"), "CODEX_RULES_ORIGIN": urls["rules"],
             "CODEX_HUB_MEMBERSHIP_TOKEN_FILE": str(members / "codex.token"), "CODEX_UI_ORIGIN": urls["codex"],
-            "CODEX_HUB_SECRET_FILE": str(members / "codex.secret"), "CODEX_MEDIA_ORIGIN": urls["media"]}
+            "CODEX_HUB_SECRET_FILE": str(members / "codex.secret"), "CODEX_MEDIA_ORIGIN": urls["media"],
+            # IA intégrée au Studio avec la clé du membre (univers par chat, lot 7) : relayée à rpg-gm-agents.
+            "CODEX_GM_AGENTS_ORIGIN": urls["gm-agents"]}
         migrate = subprocess.run([str(python("codex")), "-m", "rpg_codex.cli", "migrate"], capture_output=True, text=True,
                                  cwd=str(self.tmp), env=os.environ | codex)
         if migrate.returncode != 0:
@@ -235,7 +237,9 @@ class Stack:
             **{f"{name.upper()}_MCP_URL": urls[name] + "/mcp" for name in ("hub", "rules", "characters", "codex", "media", "table")},
             # Préparation du scénario : médias demandés à rpg-media (voix et image factices, banque de sons réelle).
             "GM_AGENTS_PREPARER_MEDIA": "on", "GM_AGENTS_PREPARER_SPEECH_PROVIDER": "fake-speech",
-            "GM_AGENTS_PREPARER_IMAGE_PROVIDER": "fake-image", "GM_AGENTS_PREPARER_SOUND_PROVIDER": "default"}
+            "GM_AGENTS_PREPARER_IMAGE_PROVIDER": "fake-image", "GM_AGENTS_PREPARER_SOUND_PROVIDER": "default",
+            # Identité des PNJ et images des lieux (liste de tâches de l'univers) : fichiers factices de rpg-media.
+            "GM_AGENTS_IDENTITY_IMAGE_PROVIDER": "fake-image", "GM_AGENTS_IDENTITY_SPEECH_PROVIDER": "fake-speech"}
         self._spawn("gm-agents", [str(SUPPORT / "gm_agents.py"), str(ports["gm-agents"])], self.gm_env, piped=True)
         self._ready_line("gm-agents")
 
@@ -250,6 +254,16 @@ class Stack:
                              | self.gm_env | {"GM_AGENTS_DATABASE_URL": "sqlite:///" + str(self.tmp / "preparer.sqlite")})
         if run.returncode not in (0, 1):
             raise RuntimeError("rpg-gm-agents prepare : " + (run.stdout + run.stderr)[-1500:])
+        return json.loads(run.stdout)
+
+    def identities(self, universe: str) -> dict:
+        """Un passage de `rpg-gm-agents identities` : portraits, voix et images de lieux de la liste de tâches."""
+        run = subprocess.run([str(python("gm-agents")), "-m", "rpg_gm_agents.cli", "identities", "--universe", universe,
+                              "--limit", "50"], capture_output=True, text=True, cwd=str(self.tmp / "gm-agents"), timeout=300,
+                             env={k: v for k, v in os.environ.items() if not k.startswith(("PYTHONPATH", "VIRTUAL_ENV"))}
+                             | self.gm_env | {"GM_AGENTS_DATABASE_URL": "sqlite:///" + str(self.tmp / "identities.sqlite")})
+        if run.returncode not in (0, 1):
+            raise RuntimeError("rpg-gm-agents identities : " + (run.stdout + run.stderr)[-1500:])
         return json.loads(run.stdout)
 
     # ---- HTTP ----
