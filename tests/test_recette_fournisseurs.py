@@ -51,6 +51,29 @@ def test_refus_avant_toute_action(tmp_path, capsys, monkeypatch, argv, reason):
     assert reason in capsys.readouterr().err
 
 
+def test_la_plateforme_joue_claude_avec_les_plafonds_de_jetons_des_recettes():
+    # YVE-313 : à 60 000 jetons par tour (relectures du cache comprises), un test de compétence avec jet caché finit
+    # `budget_exceeded`, montré au joueur comme `rate_limited` ; la clé Claude d'un membre joue avec ces défauts.
+    compose, example = (ROOT / 'compose.yaml').read_text(), (ROOT / '.env.example').read_text()
+    for name, value in rf.TOKEN_CAPS.items():
+        assert f'{name}: ${{{name}:-{value}}}' in compose
+        assert f'\n{name}={value}\n' in example
+
+
+@pytest.mark.parametrize('values,missing', [
+    ({'MAX_TOKENS_PER_TURN': '60000', 'MAX_TOKENS_PER_SESSION': '5000000'}, 'MAX_TOKENS_PER_TURN=60000'),
+    ({'MAX_TOKENS_PER_TURN': '150000', 'MAX_TOKENS_PER_SESSION': '1500000'}, 'MAX_TOKENS_PER_SESSION=1500000'),
+    ({'MAX_TOKENS_PER_TURN': '150000'}, 'MAX_TOKENS_PER_SESSION=?')])
+def test_plafonds_de_jetons_de_la_preprod_trop_bas_refuses_avant_toute_depense(values, missing):
+    with pytest.raises(rf.Refused, match=missing.replace('?', r'\?')) as refused:
+        rf.check_token_caps(values.get)
+    assert '.env' in str(refused.value)
+
+
+def test_plafonds_de_jetons_de_la_preprod_admis():
+    rf.check_token_caps({'MAX_TOKENS_PER_TURN': '150000', 'MAX_TOKENS_PER_SESSION': '6000000'}.get)
+
+
 def test_le_credit_de_test_garde_son_plafond_du_jour(tmp_path, capsys):
     now = datetime.now(timezone.utc).replace(microsecond=0)
     (tmp_path / 'historique.jsonl').write_text(json.dumps({'date': now.isoformat(), 'label': 'recette-claude-sonnet-x',

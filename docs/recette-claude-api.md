@@ -20,10 +20,10 @@ Les plafonds du lot 3 s'appliquent : au plafond du lancement (ou du jour, ou du 
 bascule sur le faux fournisseur réactif et la partie continue ; les bascules apparaissent dans le résultat.
 
 Plafonds de séance du service pendant la recette : coût d'une séance = plafond du lancement, coût d'un tour = un
-dixième, **150 000 jetons par tour** (60 000 dans `compose.yaml`). Les relectures du cache comptent dans les jetons d'un
+dixième, **150 000 jetons par tour** (comme `compose.yaml` depuis YVE-313). Les relectures du cache comptent dans les jetons d'un
 tour : la boucle d'outils de l'arbitre relit environ 12 000 jetons par étape, et un test de compétence avec jet caché
-dépassait 60 000 jetons (tour refusé `budget_exceeded`, en Haiku comme en Sonnet, pour moins d'un centime). Une préprod
-qui joue avec Claude en dehors de la recette doit relever `MAX_TOKENS_PER_TURN` de même.
+dépassait 60 000 jetons (tour refusé `budget_exceeded`, en Haiku comme en Sonnet, pour moins d'un centime). Un `.env`
+créé avant YVE-313 garde 60 000 jetons par tour et 1 500 000 par séance : les relever à 150 000 et 5 000 000.
 
 | Modèle | Usage | Plafond par lancement |
 |---|---|---|

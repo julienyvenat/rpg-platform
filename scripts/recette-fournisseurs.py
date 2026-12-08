@@ -61,11 +61,23 @@ SIMULATED_KEY = 'sk-ant-api03-recette-simulee-cle-de-test-5678'  # --simule : cl
 SERVICES = ('hub', 'rules', 'characters', 'codex', 'media', 'table', 'gm-agents')
 AMOUNT = re.compile(r'usd|cost|spent|percent|price|amount|montant|cout|coût', re.I)
 MAX_TURNS = 40  # tours joués au plus avant la relève
+# Plafonds de jetons de gm-agents avec lesquels Claude joue (docs/recette-claude-api.md) : les relectures du cache comptent,
+# un test de compétence avec jet caché dépasse 60 000 jetons et finit `budget_exceeded` (`rate_limited` pour le joueur).
+TOKEN_CAPS = {'MAX_TOKENS_PER_TURN': 150000, 'MAX_TOKENS_PER_SESSION': 5000000}
 TURN_TIMEOUT = 180.0
 
 
 class Refused(Exception):
     """Lancement refusé avant toute action (code 2)."""
+
+
+def check_token_caps(read):
+    """Préprod : gm-agents doit jouer avec au moins TOKEN_CAPS, sinon des tours échouent pour les joueurs (YVE-313)."""
+    low = [f'{name}={read(name) or "?"}' for name, least in TOKEN_CAPS.items()
+           if not (read(name) or '').isdigit() or int(read(name)) < least]
+    if low:
+        raise Refused(f"plafonds de jetons de gm-agents trop bas : {', '.join(low)} ; dans le .env de la préprod : "
+                      + ', '.join(f'{name}={least}' for name, least in TOKEN_CAPS.items()) + ', puis redémarrer rpg-gm-agents')
 
 
 def check_cap(cap):
@@ -456,6 +468,12 @@ def run_preprod(report, root, project, domain, key, cap):
     platform = preprod.Platform(domain, RecordingHttp(recorded))
     team = {role: PreprodMember(platform, name, accounts[name]['password']) for role, name in claude.PREPROD_USERS.items()}
     since = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+    def setting(name):
+        done = subprocess.run(['docker', 'exec', f'{project}-rpg-gm-agents-1', 'printenv', name], capture_output=True,
+                              text=True)
+        return done.stdout.strip() if done.returncode == 0 else None
+    check_token_caps(setting)  # avant la clé de test : rien n'est enregistré ni dépensé
     turns, session = [], None
     try:
         keys(report, team, key)
@@ -500,7 +518,7 @@ def run_local(report, key, cap, out, simulated=False):
     with os.fdopen(fd, 'wb') as handle:
         handle.write(base64.urlsafe_b64encode(os.urandom(32)))
     gm_env = {'LLM_PROVIDER': 'none', 'GM_AGENTS_FREE_ONLY': 'false', 'GM_AGENTS_PROVIDER_KEY_FILE': str(master),
-              'MAX_TOKENS_PER_TURN': '150000', 'MAX_TOKENS_PER_SESSION': '5000000'}
+              **{name: str(value) for name, value in TOKEN_CAPS.items()}}
     sounds = json.loads(preprod.DEMO.read_text(encoding='utf-8'))['sounds']
     simulate = {'RECETTE_FOURNISSEUR_SIMULE': '1'} if simulated else {}
     stack = Stack(tmp, sounds, env={'hub': {'HUB_PROVIDER_KEY_FILE': str(master)} | simulate,
