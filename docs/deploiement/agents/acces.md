@@ -111,7 +111,7 @@ Paperclip, ou y copier un `.env`. L'accès à Docker vaut un accès administrate
 | Clé | Rôle passé à la commande | Sous-commandes autorisées |
 |---|---|---|
 | clé préprod | `preprod` | `etat`, `sauvegarder`, `deployer <dépôt>=<commit>…`, `donnees-de-test`, `sante`, `test-restauration`, `remettre <sauvegarde>`, `journaux <début> <fin>` |
-| clé recette | `recette` | `etat`, `sante`, `securite-roles`, `recette-claude <modèle> <plafond>`, `recette-demo [--graine <n>] [--casser <étape>] [--claude <modèle> <plafond>]`, `recette-demo-capture <exécution> <étape>`, `recette-demo-manuel`, `recette-fournisseurs <plafond>`, `journaux <début> <fin>` |
+| clé recette | `recette` | `etat`, `sante`, `securite-roles`, `recette-claude <modèle> <plafond>`, `recette-demo [--graine <n>] [--casser <étape>] [--claude <modèle> <plafond>]`, `recette-demo-capture <exécution> <étape>`, `recette-demo-manuel`, `recette-fournisseurs <plafond>`, `recette-fournisseurs-suivi <exécution>`, `journaux <début> <fin>` |
 
 `remettre <sauvegarde>` prend un nom `rpgplat-preprod-AAAAMMJJTHHMMSS` de `$PREPROD/backups/` (aucun chemin) et
 restaure cette sauvegarde **de la préprod**, chiffrée aussi pour la paire age propre à la préprod : son identité privée
@@ -127,6 +127,12 @@ renommage de la campagne du MJ, restauration, nom d'avant revenu, santé.
 arrive sur l'entrée standard, que la commande transmet telle quelle à la recette sans l'écrire nulle part.
 `recette-fournisseurs <plafond>` (recette des fournisseurs d'IA) refuse un plafond nul ou supérieur à 1 $ et toute autre
 option ; même clé, même entrée standard ([`../../recette-fournisseurs-ia.md`](../../recette-fournisseurs-ia.md)).
+Elle dure plus que l'outil de l'agent (environ une minute par tour) : la commande la lance **en arrière-plan**, répond
+`exécution : recette-fournisseurs-AAAAMMJJTHHMMSSZ` et rend la main. La recette garde le verrou de la préprod jusqu'à sa
+fin, même si la connexion SSH est coupée : aucune autre commande à verrou ne joue pendant ce temps (« préprod occupée »).
+`recette-fournisseurs-suivi <exécution>` (lecture seule, sans verrou) affiche sa sortie, gardée dans
+`/var/log/rpg-preprod/recette-fournisseurs/<exécution>.log`, et rend son code : celui de la recette quand la dernière
+ligne est `fin : code N`, **75** tant qu'elle tourne, **70** si elle s'est arrêtée sans fin (NAS redémarré, processus tué).
 `recette-demo` n'accepte que `--graine <nombre>`, `--casser <étape>` (identifiant de la liste de contrôle) et
 `--claude <haiku|sonnet> <plafond>` (mêmes plafonds que `recette-claude`, clé sur l'entrée standard) : aucun chemin,
 aucun projet. Il recrée gm-agents au faux fournisseur (`deploy/preprod/recette-demo.yaml`) le temps de la démo,

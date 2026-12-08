@@ -2,12 +2,15 @@
 docs/deploiement/agents/test-de-bon-fonctionnement.md, journal du NAS, Git durci."""
 import importlib.machinery
 import importlib.util
+import fcntl
 import getpass
 import io
 import os
+import re
 import shutil
 from pathlib import Path
 import subprocess
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -47,10 +50,12 @@ class Runner:
         return SimpleNamespace(returncode=self.code, stdout='', stderr='')
 
 
-def call(config, role, command, run=None):
+def call(config, role, command, run=None, stdout=None):
     err = io.StringIO()
     run = run or Runner()
-    code = agent.main([role], {'SSH_ORIGINAL_COMMAND': command}, config, run, err)
+    # Recette lancée en arrière-plan : notée comme une action ordinaire (start_background est testé à part).
+    start = lambda argv, env, cwd, log, lock: run.calls.append((argv, env, cwd))  # noqa: E731
+    code = agent.main([role], {'SSH_ORIGINAL_COMMAND': command}, config, run, err, stdout or io.StringIO(), start=start)
     return code, err.getvalue(), run
 
 
@@ -104,6 +109,10 @@ def call(config, role, command, run=None):
     ('recette', 'recette-fournisseurs 0'),
     ('recette', 'recette-fournisseurs 0.04 --simule'),
     ('recette', 'recette-fournisseurs local 0.04'),
+    ('recette', 'recette-fournisseurs-suivi'),
+    ('recette', 'recette-fournisseurs-suivi ../agents'),
+    ('recette', 'recette-fournisseurs-suivi recette-demo-20261204T101500Z'),
+    ('preprod', 'recette-fournisseurs-suivi recette-fournisseurs-20261208T101500Z'),
 ])
 def test_refused_before_any_action(config, role, command):
     code, err, run = call(config, role, command)
@@ -116,6 +125,7 @@ def test_refused_before_any_action(config, role, command):
 def test_allowed_commands_use_the_installed_scripts_on_the_preprod(config):
     lib = config['LIB'] + '/scripts/platform.sh'
     expected = {
+        ('recette', 'etat'): [[lib, '-p', 'rpgplat-preprod', 'ps']],
         ('preprod', 'sauvegarder'): [[lib, '-p', 'rpgplat-preprod', 'backup']],
         ('preprod', 'donnees-de-test'): [[lib, '-p', 'rpgplat-preprod', 'preprod', 'seed']],
         ('preprod', 'sante'): [[lib, '-p', 'rpgplat-preprod', 'smoke'], [lib, '-p', 'rpgplat-preprod', 'preprod', 'verify']],
@@ -688,3 +698,68 @@ def test_etat_fetches_when_the_installed_commit_is_newer_than_the_preprod_clone(
     out = io.StringIO()
     code = agent.main(['preprod'], {'SSH_ORIGINAL_COMMAND': 'etat'}, config, FetchingRunner(), io.StringIO(), out)
     assert code == 0 and 'à jour' in out.getvalue(), out.getvalue()
+
+
+def test_recette_fournisseurs_starts_in_background_and_gives_its_run(config):
+    out = io.StringIO()
+    code, err, run = call(config, 'recette', 'recette-fournisseurs 0.04', stdout=out)
+    assert (code, err) == (0, '')
+    run_id = re.fullmatch(r'exécution : (recette-fournisseurs-\d{8}T\d{6}Z)\n', out.getvalue())[1]
+    assert 'arrière-plan' in Path(config['LOG']).read_text() and run_id in Path(config['LOG']).read_text()
+
+
+def wait_for(predicate, seconds=10):
+    end = time.monotonic() + seconds
+    while not predicate():
+        assert time.monotonic() < end
+        time.sleep(0.05)
+
+
+def test_the_background_run_gets_the_key_and_holds_the_preprod_lock_until_it_ends(tmp_path):
+    # YVE-198 : coupée par l'outil de l'agent, la commande rendait le verrou alors que la recette tournait encore ;
+    # une deuxième recette a joué en même temps. Le processus détaché garde le verrou jusqu'à sa fin.
+    lock = open(tmp_path / 'agent.lock', 'a')
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    log = tmp_path / 'suivi/recette-fournisseurs-20261208T101500Z.log'
+    script = 'read -r key; echo "clé de ${#key} caractères, PYTHONUNBUFFERED=$PYTHONUNBUFFERED"; sleep 0.5; exit 3'
+    agent.start_background(['bash', '-c', script], dict(os.environ), str(tmp_path), log, lock,
+                           stdin=io.BytesIO(b'sk-ant-test-0123\n'))
+    lock.close()  # la commande SSH a rendu la main
+    with open(tmp_path / 'agent.lock', 'a') as other:
+        with pytest.raises(BlockingIOError):
+            fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        wait_for(lambda: 'fin : code' in log.read_text())
+        wait_for(lambda: not locked(other))
+    assert log.read_text() == 'clé de 16 caractères, PYTHONUNBUFFERED=1\nfin : code 3\n'
+
+
+def locked(handle):
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    fcntl.flock(handle, fcntl.LOCK_UN)
+    return False
+
+
+def test_suivi_prints_the_run_and_returns_its_code_75_while_it_runs_70_if_interrupted(config):
+    run_id = 'recette-fournisseurs-20261208T101500Z'
+    folder = Path(config['LOG']).parent / 'recette-fournisseurs'
+    folder.mkdir(parents=True)
+    (folder / (run_id + '.log')).write_text('tour 1 : completed\n')
+
+    def suivi():
+        out = io.StringIO()
+        code, err, run = call(config, 'recette', f'recette-fournisseurs-suivi {run_id}', stdout=out)
+        assert err == '' and run.calls == []
+        return code, out.getvalue()
+
+    with open(config['LOCK'], 'a') as held:  # la recette détachée tient le verrou
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert suivi() == (75, 'tour 1 : completed\nen cours : relancer le suivi dans quelques minutes\n')
+    code, out = suivi()
+    assert code == 70 and out.endswith('interrompue : ni fin ni processus (étape en échec)\n')
+    (folder / (run_id + '.log')).write_text('tour 1 : completed\nRecette : ÉCHEC\nfin : code 1\n')
+    assert suivi() == (1, 'tour 1 : completed\nRecette : ÉCHEC\nfin : code 1\n')
+    code, err, _ = call(config, 'recette', 'recette-fournisseurs-suivi recette-fournisseurs-20261208T101501Z')
+    assert code == agent.REFUSED and 'introuvable' in err

@@ -28,7 +28,7 @@ ROLES = {
     'preprod': ('etat', 'sauvegarder', 'deployer', 'donnees-de-test', 'sante', 'test-restauration', 'remettre',
                 'journaux'),
     'recette': ('etat', 'sante', 'securite-roles', 'recette-claude', 'recette-demo', 'recette-demo-capture',
-                'recette-demo-manuel', 'recette-fournisseurs', 'journaux'),
+                'recette-demo-manuel', 'recette-fournisseurs', 'recette-fournisseurs-suivi', 'journaux'),
 }
 CAPS = {'haiku': 2.0, 'sonnet': 10.0}  # CDC « Claude API pour les tests et la préprod » : plafond par lancement, en $
 PROVIDER_CAP = 1.0  # recette des fournisseurs d'IA : plafond de séance de l'hôte, en $ (scripts/recette-fournisseurs.py)
@@ -50,7 +50,11 @@ NO_SYMLINK = ['.env', '.local', '.local/hub-identity', '.local/hub-identity/medi
               'deploy/postgres', 'deploy/postgres/init', 'compose.yaml', 'compose.override.yaml'] + REPOS[1:]
 REFUSED = 64
 STEP = r'[a-z0-9]+(?:-[a-z0-9]+){0,7}'  # identifiant d'une étape de la liste de contrôle de la démo
-UNLOCKED = ('etat', 'journaux')  # lecture seule : ni verrou, ni parcours de la préprod (restore_owner)
+UNLOCKED = ('etat', 'journaux', 'recette-fournisseurs-suivi')  # lecture seule : ni verrou, ni parcours (restore_owner)
+# Recette des fournisseurs d'IA : plus longue que l'outil de l'agent (≈ 1 min par tour), elle tourne en arrière-plan ;
+# son suivi se lit par `recette-fournisseurs-suivi <exécution>`. Codes du suivi tant qu'elle n'a pas fini :
+RUNNING, INTERRUPTED = 75, 70
+RUN_ID = r'recette-fournisseurs-\d{8}T\d{6}Z'
 # journaux : fenêtre d'au plus 2 h, dans les 7 derniers jours ; au plus LOG_LINES lignes par service, LOG_WIDTH caractères.
 LOG_SPAN, LOG_AGE, LOG_LINES, LOG_WIDTH = 120, 7 * 24 * 60, 150, 500
 STAMP = r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?Z'
@@ -177,6 +181,10 @@ def parse(role, command):
             raise Refused('recette-fournisseurs <plafond de séance en $> attendu')
         if not 0 < float(args[0]) <= PROVIDER_CAP:
             raise Refused(f'plafond {args[0]} $ refusé : {PROVIDER_CAP:g} $ au plus')
+        return sub, args
+    if sub == 'recette-fournisseurs-suivi':
+        if len(args) != 1 or not re.fullmatch(RUN_ID, args[0]):
+            raise Refused('recette-fournisseurs-suivi <recette-fournisseurs-AAAAMMJJTHHMMSSZ> attendu')
         return sub, args
     if sub == 'recette-demo':  # démo de recette (CDC Parcours, lot 1) : graine, étape cassée, Claude API, rien d'autre
         usage = 'recette-demo [--graine <nombre>] [--casser <étape>] [--claude <haiku|sonnet> <plafond en $>] attendu'
@@ -578,6 +586,48 @@ def actions(config, sub, args, root, env, run):
     raise Refused(sub)
 
 
+def runs_folder(config):
+    return Path(config['LOG']).parent / 'recette-fournisseurs'
+
+
+def start_background(argv, env, cwd, log, lock, stdin=None):
+    """Lance `argv` détaché, sortie dans `log`, suivie de « fin : code N ». La clé lue sur l'entrée standard lui passe
+    par un tube. Le processus hérite du verrou de la préprod et le garde jusqu'à sa fin, même si la commande SSH est
+    coupée : aucune autre action ne joue pendant la recette."""
+    key = (stdin or sys.stdin.buffer).read()
+    log.parent.mkdir(mode=0o750, parents=True, exist_ok=True)
+    out = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o640)
+    wrapper = ['/bin/bash', '-c', 'code=0; "$@" || code=$?; echo "fin : code $code"', 'recette-fournisseurs', *argv]
+    try:
+        # Sortie non tamponnée : le suivi montre les tours au fil de l'eau.
+        child = subprocess.Popen(wrapper, env=env | {'PYTHONUNBUFFERED': '1'}, cwd=cwd, stdin=subprocess.PIPE, stdout=out, stderr=subprocess.STDOUT,
+                                 start_new_session=True, pass_fds=(lock.fileno(),))
+    finally:
+        os.close(out)
+    child.stdin.write(key)
+    child.stdin.close()
+
+
+def follow_run(config, run_id, stdout):
+    """Journal d'une recette lancée en arrière-plan ; son code à la fin, RUNNING ou INTERRUPTED avant."""
+    log = runs_folder(config) / (run_id + '.log')
+    if log.is_symlink() or not log.is_file():
+        raise Refused(f'exécution introuvable : {run_id}')
+    text = log.read_text(errors='replace')
+    stdout.write(text)
+    end = re.search(r'^fin : code (\d+)$', text, re.M)
+    if end:
+        return int(end[1])
+    with open(config['LOCK'], 'a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print('en cours : relancer le suivi dans quelques minutes', file=stdout)
+            return RUNNING
+    print('interrompue : ni fin ni processus (étape en échec)', file=stdout)
+    return INTERRUPTED
+
+
 def run_command(argv, env, capture=False, cwd=None):
     return subprocess.run(argv, env=env, cwd=cwd, text=True, stdin=None if not capture else subprocess.DEVNULL,
                           capture_output=capture)
@@ -600,7 +650,7 @@ def log(config, role, command, code, note=''):
 
 
 def main(argv=None, environ=None, config=None, run=run_command, stderr=sys.stderr, stdout=sys.stdout,
-         stream=stream_command):
+         stream=stream_command, start=start_background):
     argv = sys.argv[1:] if argv is None else argv
     environ = os.environ if environ is None else environ
     config = config or load_config()
@@ -627,10 +677,19 @@ def main(argv=None, environ=None, config=None, run=run_command, stderr=sys.stder
             except BlockingIOError:
                 raise Refused('journaux déjà en cours de lecture : réessayer quand la lecture est finie')
         code = 0
-        todo = [] if sub == 'journaux' else actions(config, sub, args, root, env, run)
+        todo = [] if sub in ('journaux', 'recette-fournisseurs-suivi') else actions(config, sub, args, root, env, run)
         log(config, role, command, 'début')
         if sub == 'journaux':
             code = service_logs(root, args, env, run, stdout, stream, config['BINDS_ROOT'])
+        if sub == 'recette-fournisseurs-suivi':
+            code = follow_run(config, args[0], stdout)
+        if sub == 'recette-fournisseurs':
+            run_id = 'recette-fournisseurs-' + datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+            (action,) = todo
+            start(action, env, str(root), runs_folder(config) / (run_id + '.log'), lock)
+            todo = []
+            print(f'exécution : {run_id}', file=stdout)
+            log(config, role, command, 'arrière-plan', run_id)
         for action in todo:
             code = run(action, env, cwd=str(root)).returncode
             if code:
