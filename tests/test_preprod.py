@@ -194,6 +194,28 @@ def test_hub_commands_target_the_preprod_hub_container():
     assert preprod.hub_command('rpgplat-preprod', False)[-1] == 'create-user'
 
 
+def test_a_member_renews_a_token_before_the_hub_lets_it_expire():
+    """Le hub émet des jetons de 900 s : une recette plus longue (fournisseurs d'IA, ~22 min) doit les renouveler."""
+    stack, now, issued = FakeStack(), [0.0], []
+    stack.create('preprod-joueur2', 'secret', False)
+
+    def transport(user, method, url, headers, body):
+        if url.endswith('/api/v1/auth/token'):
+            issued.append(now[0])
+            return 200, {'access_token': f"{user}|{body['audience']}", 'expires_in': 900}, None
+        if url.endswith('/events'):
+            return (401, None, None) if now[0] - issued[-1] >= 900 else (200, {'items': []}, None)
+        return stack(user, method, url, headers, body)
+
+    member = preprod.Member(preprod.Platform(DOMAIN, transport, clock=lambda: now[0]), 'preprod-joueur2', 'secret')
+    assert member.api('GET', 'table', '/events')[0] == 200
+    now[0] = 1320.0  # 22 minutes plus tard
+    assert member.api('GET', 'table', '/events')[0] == 200
+    assert issued == [0.0, 1320.0]
+    now[0] = 1330.0  # un jeton encore valide est réutilisé
+    assert member.api('GET', 'table', '/events')[0] == 200 and len(issued) == 2
+
+
 # ------------------------------------------------------------------------------------------------ seed
 def test_seed_creates_test_accounts_demo_universes_and_games(tmp_path, capsys):
     stack = FakeStack()
