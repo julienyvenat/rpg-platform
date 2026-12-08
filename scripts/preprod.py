@@ -156,6 +156,7 @@ class Http:
 
 # Juste après un (re)démarrage du hub (restauration, up), Traefik n'a pas encore republié sa route : 404, ou 502 à 504.
 ROUTE_PENDING = (404, 502, 503, 504)
+TOKEN_MARGIN_S = 60  # jeton du hub renouvelé une minute avant son expiration
 
 
 class Member:
@@ -181,14 +182,17 @@ class Member:
         self.csrf, self.sub = body['csrf_token'], body['user']['id']
 
     def token(self, audience):
-        if audience not in self.tokens:
+        """Jeton gardé jusqu'à une minute de son expiration (900 s au plus) : une recette longue le renouvelle."""
+        token, expires = self.tokens.get(audience, (None, 0))
+        if self.platform.clock() >= expires - TOKEN_MARGIN_S:
             status, body, _ = self.platform.call(self.name, 'POST', 'hub', '/api/v1/auth/token',
                                                  {'Origin': self.platform.origin('hub'), 'X-CSRF-Token': self.csrf},
                                                  {'audience': audience})
             if status != 200:
                 raise RuntimeError(f'jeton {audience} refusé à {self.name} (HTTP {status})')
-            self.tokens[audience] = body['access_token']
-        return self.tokens[audience]
+            token = body['access_token']
+            self.tokens[audience] = token, self.platform.clock() + float(body.get('expires_in') or 300)
+        return token
 
     def forget(self):
         """Les jetons portent les univers et campagnes du compte au moment de leur émission."""
@@ -201,8 +205,8 @@ class Member:
 
 
 class Platform:
-    def __init__(self, domain, transport, sleep=time.sleep):
-        self.domain, self.transport, self.sleep = domain, transport, sleep
+    def __init__(self, domain, transport, sleep=time.sleep, clock=time.monotonic):
+        self.domain, self.transport, self.sleep, self.clock = domain, transport, sleep, clock
 
     def origin(self, service):
         return f'https://{service}.{self.domain}'
