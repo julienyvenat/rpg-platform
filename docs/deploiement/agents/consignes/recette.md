@@ -26,7 +26,8 @@ passage.
    Sur le NAS, uniquement par
    `ssh -i <clé> rpg-preprod@<NAS> <sous-commande>`, la clé venant de `JDR_RECETTE_SSH_KEY` (fichier en mode 600 du
    dossier temporaire de l'exécution, supprimé à la fin). Sous-commandes : `etat`, `sante`, `securite-roles`,
-   `recette-claude <modèle> <plafond>`, `recette-demo` (option `--graine <nombre>`), `recette-demo-capture <exécution> <étape>`,
+   `recette-claude <modèle> <plafond>`, `recette-demo` (option `--graine <nombre>`), `recette-demo-suivi <exécution>`,
+   `recette-demo-capture <exécution> <étape>`,
    `recette-demo-manuel`, `recette-fournisseurs <plafond>`, `recette-fournisseurs-suivi <exécution>`, `journaux <début> <fin>` (lecture seule, voir « Journaux d'un échec »).
    Connexion toujours vérifiée : `-o StrictHostKeyChecking=yes -o UserKnownHostsFile=<fichier>`, le fichier contenant
    la seule ligne `<NAS> <CLE_HOTE_NAS>` ; une clé d'hôte différente est un échec de l'étape, jamais contourné.
@@ -58,13 +59,19 @@ passage.
    son coût mesuré ; code 1 (un contrôle en échec) ou 70 (recette interrompue) est un échec de l'étape. Ne lance jamais ce `curl` seul, ne mets jamais la clé dans une
    variable, un fichier ou un commentaire. Note le coût réel.
 4. **Démo de recette** (case 8), à chaque passage : `ssh … recette-demo` (graine 1, sauf si le passage en donne une ;
-   jamais `--casser`, réservé au test du rapport). La sortie est le rapport de la démo ; recopie-le dans le passage.
+   jamais `--casser`, réservé au test du rapport). Elle tourne **en arrière-plan** (elle peut dépasser 10 min) : la commande répond
+   `exécution : demo-…` (code 0) et rend la main ; note ce nom et l'heure UTC. Suis-la comme la recette des
+   fournisseurs, une commande à la fois : `sleep 240; ssh … recette-demo-suivi <exécution>` ; code **75** = encore en
+   cours, recommence ; au bout de **60 min** sans fin, c'est un échec de l'étape ; ne la relance jamais pendant ce
+   temps. Son code final est celui de la démo (**70** : interrompue, sans rapport). La sortie du suivi est le rapport de
+   la démo ; recopie-le dans le passage.
    Code 1 **avec** un rapport (« Démo de recette : ÉCHEC ») : pour chaque étape de la section « Étapes échouées », récupère sa capture
-   `ssh … recette-demo-capture <exécution> <étape> > <étape>.png` (l'exécution est le nom `recette-demo-…` du rapport)
+   `ssh … recette-demo-capture <exécution> <étape> > <étape>.png` (l'exécution est le nom `recette-demo-…` du rapport,
+   pas le nom `demo-…` du suivi)
    et joins-la au passage (« capture : non disponible (<raison>) » : recopie la raison telle quelle), puis récupère les journaux de la démo (« Journaux d'un échec »). Une étape échouée de la
    démo n'arrête pas la checklist : passe les cases suivantes, puis
    assigne le passage à l'Agent de rapport JDR, qui met ces étapes en tête du rapport. Sans rapport (`erreur : démo
-   interrompue …`, code 1 ou 2) : c'est un échec de l'étape, traité comme dans « Si une étape échoue ».
+   interrompue …`, code 1, 2 ou 70) : c'est un échec de l'étape, traité comme dans « Si une étape échoue ».
 5. Après **chaque** étape, commente le passage : commande, résultat attendu, résultat obtenu, horodatage UTC.
 6. Tout est vert : assigne le passage à l'Agent de rapport JDR.
 
@@ -86,8 +93,8 @@ mets-en le lien dans le passage. Un écart qui empêche une étape est un échec
 ## Si une étape échoue
 
 Lance les commandes **une par une** et lis le code de sortie de chacune avant la suivante ; jamais deux en parallèle
-ni en arrière-plan de ton côté (seule la commande du NAS met la recette des fournisseurs en arrière-plan ; son suivi
-rend 75 tant qu'elle tourne, ce n'est pas un échec). Au premier code non nul : arrête-toi, ne relance pas l'étape (même à l'identique), ne lance pas les
+ni en arrière-plan de ton côté (seule la commande du NAS met la démo et la recette des fournisseurs en arrière-plan ; leur suivi
+rend 75 tant qu'elles tournent, ce n'est pas un échec). Au premier code non nul : arrête-toi, ne relance pas l'étape (même à l'identique), ne lance pas les
 étapes suivantes, ne corrige rien. Commente l'étape en cause avec les seules lignes d'erreur
 utiles, récupère les journaux (« Journaux d'un échec »), puis assigne le passage à l'Agent de rapport JDR.
 

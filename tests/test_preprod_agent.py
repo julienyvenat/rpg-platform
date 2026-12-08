@@ -54,7 +54,9 @@ def call(config, role, command, run=None, stdout=None):
     err = io.StringIO()
     run = run or Runner()
     # Recette lancée en arrière-plan : notée comme une action ordinaire (start_background est testé à part).
-    start = lambda argv, env, cwd, log, lock, config: run.calls.append((argv, env, cwd))  # noqa: E731
+    def start(argv, env, cwd, log, lock, config, stdin=None):
+        run.calls.append((argv, env, cwd))
+        run.started = (log, stdin)
     code = agent.main([role], {'SSH_ORIGINAL_COMMAND': command}, config, run, err, stdout or io.StringIO(), start=start)
     return code, err.getvalue(), run
 
@@ -112,6 +114,11 @@ def call(config, role, command, run=None, stdout=None):
     ('recette', 'recette-fournisseurs-suivi'),
     ('recette', 'recette-fournisseurs-suivi ../agents'),
     ('recette', 'recette-fournisseurs-suivi recette-demo-20261204T101500Z'),
+    ('recette', 'recette-fournisseurs-suivi demo-20261208T101500Z'),   # suivi d'une autre recette
+    ('recette', 'recette-demo-suivi recette-fournisseurs-20261208T101500Z'),
+    ('recette', 'recette-demo-suivi recette-demo-20261208T101500Z'),
+    ('recette', 'recette-demo-suivi ../demo-20261208T101500Z'),
+    ('preprod', 'recette-demo-suivi demo-20261208T101500Z'),
     ('preprod', 'recette-fournisseurs-suivi recette-fournisseurs-20261208T101500Z'),
 ])
 def test_refused_before_any_action(config, role, command):
@@ -708,6 +715,25 @@ def test_recette_fournisseurs_starts_in_background_and_gives_its_run(config):
     assert 'arrière-plan' in Path(config['LOG']).read_text() and run_id in Path(config['LOG']).read_text()
 
 
+def test_recette_demo_starts_in_background_and_gives_its_run(config):
+    # YVE-308 : la démo, au premier plan, durait plus que le run de l'agent de recette ; son résultat était perdu et
+    # la démo relancée était refusée (préprod occupée). Comme la recette des fournisseurs, elle tourne en arrière-plan.
+    out = io.StringIO()
+    code, err, run = call(config, 'recette', 'recette-demo --graine 1', stdout=out)
+    assert (code, err) == (0, '')
+    run_id = re.fullmatch(r'exécution : (demo-\d{8}T\d{6}Z)\n', out.getvalue())[1]
+    log, stdin = run.started
+    assert log == Path(config['LOG']).parent / 'recette-demo' / (run_id + '.log')
+    assert stdin.read() == b''  # sans --claude, aucune clé : l'entrée standard de SSH n'est pas attendue
+    assert run.calls[-1][0][3:] == ['recette-demo', '--graine', '1']
+    assert 'arrière-plan' in Path(config['LOG']).read_text() and run_id in Path(config['LOG']).read_text()
+
+
+@pytest.mark.parametrize('command', ['recette-demo --claude haiku 1', 'recette-fournisseurs 0.04'])
+def test_a_background_run_with_claude_reads_the_key_from_ssh(config, command):
+    assert call(config, 'recette', command)[2].started[1] is None  # start_background lit l'entrée standard de SSH
+
+
 def wait_for(predicate, seconds=10):
     end = time.monotonic() + seconds
     while not predicate():
@@ -745,10 +771,11 @@ def test_the_background_run_gets_the_key_holds_the_preprod_lock_and_gives_the_pr
     assert "code=3 commande='recette-fournisseurs-20261208T101500Z'" in journal and 'sk-ant' not in journal
 
 
-def test_the_preprod_is_not_walked_by_the_ssh_command_while_the_recette_runs(config, monkeypatch):
+@pytest.mark.parametrize('command', ['recette-fournisseurs 0.04', 'recette-demo'])
+def test_the_preprod_is_not_walked_by_the_ssh_command_while_the_recette_runs(config, monkeypatch, command):
     walked = []
     monkeypatch.setattr(agent, 'restore_owner', lambda root: walked.append(root))
-    assert call(config, 'recette', 'recette-fournisseurs 0.04')[0] == 0 and walked == []
+    assert call(config, 'recette', command)[0] == 0 and walked == []
 
 
 def locked(handle):
@@ -760,15 +787,18 @@ def locked(handle):
     return False
 
 
-def test_suivi_prints_the_run_and_returns_its_code_75_while_it_runs_70_if_interrupted(config):
-    run_id = 'recette-fournisseurs-20261208T101500Z'
-    folder = Path(config['LOG']).parent / 'recette-fournisseurs'
+@pytest.mark.parametrize('suivi_command, run_id', [
+    ('recette-fournisseurs-suivi', 'recette-fournisseurs-20261208T101500Z'),
+    ('recette-demo-suivi', 'demo-20261208T101500Z'),
+])
+def test_suivi_prints_the_run_and_returns_its_code_75_while_it_runs_70_if_interrupted(config, suivi_command, run_id):
+    folder = Path(config['LOG']).parent / suivi_command.removesuffix('-suivi')
     folder.mkdir(parents=True)
     (folder / (run_id + '.log')).write_text('tour 1 : completed\n')
 
     def suivi():
         out = io.StringIO()
-        code, err, run = call(config, 'recette', f'recette-fournisseurs-suivi {run_id}', stdout=out)
+        code, err, run = call(config, 'recette', f'{suivi_command} {run_id}', stdout=out)
         assert err == '' and run.calls == []
         return code, out.getvalue()
 
@@ -781,5 +811,5 @@ def test_suivi_prints_the_run_and_returns_its_code_75_while_it_runs_70_if_interr
     assert suivi()[0] == 70
     (folder / (run_id + '.log')).write_text('tour 1 : completed\nRecette : ÉCHEC\nfin : code 1\n')
     assert suivi() == (1, 'tour 1 : completed\nRecette : ÉCHEC\nfin : code 1\n')
-    code, err, _ = call(config, 'recette', 'recette-fournisseurs-suivi recette-fournisseurs-20261208T101501Z')
+    code, err, _ = call(config, 'recette', f'{suivi_command} {run_id[:-2]}1Z')
     assert code == agent.REFUSED and 'introuvable' in err
