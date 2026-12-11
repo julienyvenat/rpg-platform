@@ -217,6 +217,8 @@ class SafetyStack:
                                 'payload': {'data': {'reason': 'Yann tient bien une lanterne.'}}})
             self.journal |= {'correction.requested', kind}
             return 202, {'action_id': 'action/c1'}
+        if (method, path) == ('GET', '/api/v1/sessions/s-ia/actions/c1'):
+            return 200, {'status': 'completed'}
         if (method, path) == ('GET', '/api/v1/sessions/s-ia/console/journal'):
             return 200, {'items': [{'kind': 'safety', 'type': kind} for kind in sorted(self.journal)]}
         if (method, path) == ('POST', '/api/v1/sessions/s-ia/console/undo-turn'):

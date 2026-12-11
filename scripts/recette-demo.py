@@ -627,9 +627,14 @@ def check_correction(d):
     after = max([0] + [e.get('seq', 0) for e in d.events('ia', 'hote')])
     d.present('ia')
     d.note('correction', role='joueur1')
-    d.table('ia', 'joueur1', 'POST', '/corrections', {
+    action = d.table('ia', 'joueur1', 'POST', '/corrections', {
         'operation_id': str(uuid4()), 'character_ref': g['characters']['joueur1'],
         'text': "Yann ne tient pas de lanterne, il tient une rame.", 'lang': 'fr'}, accepted=(202,), what='correction')
+    uuid = action['action_id'].removeprefix('action/')
+    done = d.wait('tour de la correction', lambda: (lambda v: v if v.get('status') in FINAL else None)(
+        d.table('ia', 'joueur1', 'GET', f'/actions/{uuid}')), timeout=180, every=1)  # fini avant toute annulation
+    if done['status'] != 'completed':
+        raise Failed(f"tour de la correction {done['status']}")
     outcome = d.wait('issue de la correction', lambda: next((e for e in d.events('ia', 'hote', after) if e.get('type') in (
         'agent.correction.applied', 'agent.correction.refused')), None), timeout=120, every=1)
     kinds = safety_journal(d)
