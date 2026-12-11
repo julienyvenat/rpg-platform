@@ -164,6 +164,7 @@ class VraiClaude(threading.Thread):
                        "de rôle JDR 4.0. Réponds en français.")
         self.messages: list = []
         self.inbox: list[str] = []
+        self.inbox_lock = threading.Lock()  # say() vient d'un autre fil que la boucle de Claude
         self.stopping = threading.Event()
         self.waits: list[float] = []  # durée de chaque gm_wait_for_event
         self.calls: list[dict] = []  # chaque appel d'outil : nom, arguments, erreur
@@ -177,7 +178,16 @@ class VraiClaude(threading.Thread):
         self.log.flush()
 
     def say(self, text: str) -> None:
-        self.inbox.append(text)
+        with self.inbox_lock:
+            self.inbox.append(text)
+
+    def _take_inbox(self) -> list[dict]:
+        with self.inbox_lock:
+            extra = [{"type": "text", "text": m} for m in self.inbox]
+            self.inbox.clear()
+        for m in extra:
+            self.write(kind="user", text=m["text"])
+        return extra
 
     def poll(self):  # interface de « processus » attendue par claude_releve.Watcher
         return 0 if not self.is_alive() else None
@@ -223,7 +233,8 @@ class VraiClaude(threading.Thread):
                 self.failure = "plafond de dépense atteint"
                 return
             reply = self._send()
-            content = reply["content"]
+            # une réponse vide rendue telle quelle ferait refuser la requête suivante (400) : Claude n'a rien dit
+            content = reply["content"] or [{"type": "text", "text": "(pas de réponse)"}]
             self.messages.append({"role": "assistant", "content": content})
             for block in content:
                 if block["type"] == "text" and block["text"].strip():
@@ -232,6 +243,8 @@ class VraiClaude(threading.Thread):
             uses = [b for b in content if b["type"] == "tool_use"]
             results = []
             for use in uses:
+                if self.stopping.is_set():  # coupé (relève) : il n'écrit plus à la table
+                    return
                 started = time.monotonic()
                 failed, text, body = self.gw.call(use["name"], use["input"])
                 spent = round(time.monotonic() - started, 1)
@@ -242,10 +255,7 @@ class VraiClaude(threading.Thread):
                 self.write(kind="tool", tool=use["name"], input=use["input"], error=code, s=spent, result=text[:3000])
                 results.append({"type": "tool_result", "tool_use_id": use["id"], "content": text[:20000],
                                 **({"is_error": True} if failed else {})})
-            extra = [{"type": "text", "text": m} for m in self.inbox]
-            self.inbox.clear()
-            for m in extra:
-                self.write(kind="user", text=m["text"])
+            extra = self._take_inbox()
             if results:
                 self.messages.append({"role": "user", "content": results + extra})
             else:  # Claude a fini son tour : il rend la main à son membre
@@ -256,10 +266,7 @@ class VraiClaude(threading.Thread):
                     self.idle.clear()
                     if self.stopping.is_set():
                         return
-                    extra = [{"type": "text", "text": m} for m in self.inbox]
-                    self.inbox.clear()
-                    for m in extra:
-                        self.write(kind="user", text=m["text"])
+                    extra = self._take_inbox()
                 elif not extra:
                     self.nudges += 1
                     extra = [{"type": "text", "text": NUDGE}]
@@ -364,10 +371,15 @@ class Recette:
             self.stop.set()
             for claude in threads.values():
                 claude.terminate()
+            end = time.monotonic() + 200  # un appel en vol (180 s au plus) est compté dans le coût du rapport
+            for claude in threads.values():
+                claude.join(max(0.0, end - time.monotonic()))
             try:
                 self.report(stack, threads)
             except Exception as exc:  # noqa: BLE001
                 print(f"rapport incomplet : {exc!r}", flush=True)
+            for claude in threads.values():
+                claude.log.close()
             for screen in T.state.get("screens", {}).values():
                 screen.close()
             stack.stop()
