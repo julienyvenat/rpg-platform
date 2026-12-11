@@ -50,9 +50,10 @@ SCRIPT = [
     ("a", "Je regarde autour de moi sur le quai."),
     ("b", "Je demande au vieux marin de nous faire traverser jusqu'au phare."),
     ("c", "Arrivée sur le palier du phare, je cherche des pièges avant d'avancer."),
-    ("e", "Un homme au visage noirci bloque l'escalier : je lance un sort sur le naufrageur !"),
+    # Le sort de zone ouvre le combat : joué en dernier, il arrivait après la chute du naufrageur.
+    ("e", "Un homme au visage noirci bloque l'escalier : je lance Mains brûlantes, un cône de flammes droit devant moi, "
+          "sur le naufrageur !"),  # zone d'effet
     ("e", "Je continue le combat : je frappe le naufrageur avec un trait de feu."),
-    ("e", "Je lance Mains brûlantes : un cône de flammes droit devant moi, sur le naufrageur."),  # zone d'effet
 ]
 LIBRE = [
     "Je fouille le naufrageur pour trouver un indice sur celui qui l'envoie.",
@@ -237,7 +238,7 @@ class VraiClaude(threading.Thread):
                 if use["name"] == "gm_wait_for_event":
                     self.waits.append(spent)
                 code = ((body.get("error") or {}).get("code")) if failed else None
-                self.calls.append({"t": now(), "tool": use["name"], "error": code, "s": spent})
+                self.calls.append({"t": now(), "tool": use["name"], "input": use["input"], "error": code, "s": spent})
                 self.write(kind="tool", tool=use["name"], input=use["input"], error=code, s=spent, result=text[:3000])
                 results.append({"type": "tool_result", "tool_use_id": use["id"], "content": text[:20000],
                                 **({"is_error": True} if failed else {})})
@@ -557,7 +558,9 @@ class Recette:
         crit2 = {"exploration (a)": any(a["etape"] == "a" and a["statut"] == "completed" for a in self.actions),
                  "PNJ par l'assistante (b)": "gm_send_note" in set(tools_used.get("carol", [])),
                  "jet caché (c)": "gm_request_roll" in bob_tools,
-                 "piège en zone cachée (d)": "gm_place_zone" in bob_tools,
+                 "piège en zone cachée (d)": any(c["tool"] == "gm_place_zone" and c["input"].get("hidden") and not c["error"]
+                                                 for c in calls.get("bob", [])),
+                 "zone d'effet (e)": "gm_apply_zone" in bob_tools,
                  "combat (e)": "gm_combat" in bob_tools,
                  "état posé (e)": "gm_pose_condition" in bob_tools}
         result = {
