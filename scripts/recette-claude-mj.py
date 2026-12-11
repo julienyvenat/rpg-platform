@@ -52,7 +52,7 @@ SCRIPT = [
     ("c", "Arrivée sur le palier du phare, je cherche des pièges avant d'avancer."),
     ("e", "Un homme au visage noirci bloque l'escalier : je lance un sort sur le naufrageur !"),
     ("e", "Je continue le combat : je frappe le naufrageur avec un trait de feu."),
-    ("e", "Je recule hors de portée et je lance encore un sort sur lui."),
+    ("e", "Je lance Mains brûlantes : un cône de flammes droit devant moi, sur le naufrageur."),  # zone d'effet
 ]
 LIBRE = [
     "Je fouille le naufrageur pour trouver un indice sur celui qui l'envoie.",
