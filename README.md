@@ -43,3 +43,5 @@ Il joue enfin la recette de la mémoire de campagne : deux séances du Phare des
 [docs/recette-memoire.md](docs/recette-memoire.md).
 Il joue aussi la recette de la page santé : panne simulée de gm-agents en partie, alerte Pushover, diagnostic depuis la
 page admin et rétention 14/60 jours, voir [docs/recette-sante.md](docs/recette-sante.md).
+Et la recette des garde-fous de table : limites, avertissement anonyme, carte X, PNJ mort refusé, corriger et annuler
+un tour de combat, voir [docs/recette-garde-fous.md](docs/recette-garde-fous.md).

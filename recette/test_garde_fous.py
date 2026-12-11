@@ -26,7 +26,7 @@ import httpx
 import pytest
 
 from support.screen import Listener
-from support.stack import Stack, missing_reason, python
+from support.stack import ROOT, Stack, missing_reason, python
 from test_phare_des_brumes import DATA, EDITION, SCENARIO, SLUG, UNIVERSE
 
 THEME, VEIL = "confinement", "spiders-insects"  # ligne d'alice (thème du scénario) ; voile de dave
@@ -495,6 +495,8 @@ def test_la_demo_en_deux_clics_respecte_les_limites_du_joueur(stack):
 # ---------------------------------------------------------------- §13 parcours navigateur
 def test_parcours_navigateur_limites_carte_x_corriger_annuler(stack):
     sync_api = pytest.importorskip("playwright.sync_api")
+    if not (ROOT / "rpg-hub" / "frontend" / "dist" / "index.html").exists():
+        pytest.skip("pages du hub non construites (rpg-hub/frontend : npm run build)")
     with sync_api.sync_playwright() as p:
         browser = p.chromium.launch(headless=True, chromium_sandbox=False)
         try:
