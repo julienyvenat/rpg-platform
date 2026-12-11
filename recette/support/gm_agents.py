@@ -13,11 +13,13 @@ par ligne, une réponse JSON) :
   {"op": "role_prompts", "role": "narrator"}  -> {"prompts": messages de chaque requête de ce rôle, dans l'ordre}
   {"op": "script", "role": "arbiter", "items": [...]}  -> les prochaines requêtes de ce rôle (`router`, `arbiter`,
       `narrator`…) reçoivent ces réponses, une chacune (éléments du FakeProvider), avant de revenir au fournisseur réactif :
-      un tour de combat avec de vrais jets et effets, ou une narration qui cite un PNJ mort (recette des garde-fous)
+      un tour de combat avec de vrais jets et effets, ou une narration qui cite un PNJ mort (recette des garde-fous) ;
+      `$roll0`, `$roll1`… y deviennent les identifiants des jets que la requête a reçus (dés de la table)
 """
 import asyncio
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -44,7 +46,11 @@ async def thinking(request):
     queue = scripted.get(request.role)
     if queue:
         provider.requests.append(request)  # comptée et relue comme une requête du fournisseur réactif
-        return await FakeProvider([queue.pop(0)]).complete(request)
+        rolls = re.findall(r'"roll_id": ?"([^"]+)"', "\n".join(str(m.content or "") for m in request.messages))
+        item = json.dumps(queue.pop(0))
+        for index, roll in enumerate(rolls):
+            item = item.replace(f"$roll{index}", roll)
+        return await FakeProvider([json.loads(item)]).complete(request)
     return await complete(request)
 
 provider.complete = thinking
