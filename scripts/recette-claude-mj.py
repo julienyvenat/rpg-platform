@@ -433,9 +433,10 @@ class Recette:
             time.sleep(random.uniform(15, 30))  # la joueuse lit la narration
             if tag == "c" and helper is None:
                 helper = self.helper(stack, gws["alice"], consigne["alice"], threads)
-        libre = list(LIBRE)
-        while time.monotonic() - self.t0 < self.args.minutes * 60 and libre and not self.budget.over:
-            self.play(stack, "f", libre.pop(0))
+        n = 0  # la joueuse reprend ses idées en boucle jusqu'à la durée voulue (12 actions ne tiennent pas 30 minutes)
+        while time.monotonic() - self.t0 < self.args.minutes * 60 and not self.budget.over:
+            self.play(stack, "f", LIBRE[n % len(LIBRE)])
+            n += 1
             time.sleep(random.uniform(20, 40))
         self.duration = round((time.monotonic() - self.t0) / 60, 1)
         self.host(stack, threads["bob"])
@@ -475,13 +476,13 @@ class Recette:
         hidden = [e for e in entries if e["type"] == "zone.placed" and e.get("hidden")]
         self.step("5-journal", "narration.published" in by_ai and "ai.tool" in by_ai,
                   f"types au journal de l'hôte venant de Claude : {', '.join(by_ai)} ; zones cachées : {len(hidden)}")
-        screen = self.screen(stack)
         for gesture, status in (("/ai/suspend", "suspended"), ("/ai/take-over", "human")):
             body = {"reason": "Pause de l'hôte"} if gesture == "/ai/suspend" else {}
             T.command(stack, gesture, **body)
-            mark, calls = screen.mark(), len(bob.calls)
+            calls = len(bob.calls)
             time.sleep(60)
-            spoke = screen.since(mark, "narration.published")
+            # Les narrations publiées par Claude lui-même : l'écran, s'il se reconnecte, rejoue tout l'historique.
+            spoke = [c for c in bob.calls[calls:] if c["tool"] == "gm_narrate" and not c["error"]]
             refused = [c for c in bob.calls[calls:] if c["error"] == "ai_gm_suspended"]
             T.command(stack, "/ai/resume")
             self.step(f"5-{status}", not spoke,
