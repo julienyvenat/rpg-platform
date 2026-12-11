@@ -1,7 +1,7 @@
 """Démo de recette jouée par des joueurs simulés (CDC « Parcours jusqu'à la première séance et démo de recette », lot 1).
 
 Aucun service, conteneur ni réseau : les vérifications sont remplacées par des fausses, la table par un faux qui demande
-des dés, docker par un faux exécuteur. Le jeu réel des 17 étapes se rejoue sur la pile locale :
+des dés, docker par un faux exécuteur. Le jeu réel des 21 étapes se rejoue sur la pile locale :
 `scripts/recette-demo.py local` (docs/demo-de-recette.md).
 """
 import contextlib
@@ -26,7 +26,7 @@ NOW = datetime(2026, 12, 4, 15, 0, tzinfo=timezone.utc)
 STEPS = rd.checklist()
 DEMO = {'scenario': 'scenario/phare-des-brumes',
         'passages': [{'id': p, 'enabled': p != 'pupitre', 'title': {'fr': p.title(), 'en': p}}
-                     for p in ('arrivee', 'taverne', 'sentier', 'porte', 'combat', 'butin', 'fin', 'pupitre')]}
+                     for p in ('arrivee', 'garde-fous', 'taverne', 'sentier', 'porte', 'combat', 'butin', 'fin', 'pupitre')]}
 
 
 def demo(**kw):
@@ -168,6 +168,104 @@ def test_le_faux_fournisseur_joue_la_demo_et_une_partie_normale_n_est_pas_une_de
     d.games.pop('demo')  # second clic en échec : aucune démo à jouer, un message clair et non « KeyError » (YVE-290)
     with pytest.raises(rd.Failed, match='aucune démo ouverte : l’étape arrivee-deux-clics a échoué'):
         rd.check_fake_provider(d)
+
+
+class SafetyStack:
+    """Hub et table de la partie au MJ IA pour le passage garde-fous : « Mes limites » par la session du navigateur,
+    contrôle du salon, corrections, annulation et journal de l'hôte. `leak`, `named`, `silent` : un défaut à détecter."""
+
+    def __init__(self, warn=True, leak=False, named=False, refuse=False, silent=False):
+        self.warn, self.leak, self.named, self.refuse, self.silent = warn, leak, named, refuse, silent
+        self.limits, self.events, self.journal, self.calls = {}, [], set(), []
+
+    def member(self, name):
+        stack = self
+
+        class Member:
+            sub = 'user/' + name
+
+            def browser(self, method, path, body=None):
+                stack.calls.append(('browser', name, method, path))
+                if method == 'PUT':
+                    stack.limits[name] = body['items']
+                    return 200, {'items': body['items'], 'source': 'campaign'}
+                return 200, {'items': stack.limits.get('joueur1' if stack.leak else name, [])}
+
+            def api(self, method, service, path, body=None, headers=None):
+                return stack.api(name, method, service, path.split('?')[0], body)
+        member = Member()
+        member.name = name
+        return member
+
+    def api(self, user, method, service, path, body):
+        self.calls.append((user, method, service, path))
+        if service == 'hub' and path.endswith('/limits'):
+            return 401, {'error': {'code': 'unauthorized'}}
+        if (method, path) == ('POST', '/api/v1/games/s-ia/limits-check'):
+            warnings = [{'theme': 'confinement', 'label': 'Enfermement et étouffement'}] if self.warn else []
+            return 200, {'status': 'checked', 'warnings': warnings, 'complete': True, 'stale': False,
+                         **({'by': 'joueur1'} if self.named else {})}
+        if (method, path) == ('PUT', '/api/v1/sessions/s-ia/presence'):
+            return 200, {}
+        if (method, path) == ('GET', '/api/v1/sessions/s-ia/events'):
+            return 200, {'items': list(self.events)}
+        if (method, path) == ('POST', '/api/v1/sessions/s-ia/corrections'):
+            kind = 'correction.refused' if self.refuse else 'correction.applied'
+            self.events.append({'seq': len(self.events) + 1, 'type': 'agent.' + kind,
+                                'payload': {'data': {'reason': 'Yann tient bien une lanterne.'}}})
+            self.journal |= {'correction.requested', kind}
+            return 202, {'action_id': 'action/c1'}
+        if (method, path) == ('GET', '/api/v1/sessions/s-ia/console/journal'):
+            return 200, {'items': [{'kind': 'safety', 'type': kind} for kind in sorted(self.journal)]}
+        if (method, path) == ('POST', '/api/v1/sessions/s-ia/console/undo-turn'):
+            if user != 'hote':
+                return 403, {'error': {'code': 'forbidden'}}
+            if not self.silent:
+                self.events.append({'seq': len(self.events) + 1, 'type': 'turn.undone'})
+                self.journal.add('turn.undone')
+            return 200, {'undone': 'action/a1', 'since_seq': 3, 'unrestored': []}
+        raise AssertionError((user, method, service, path))
+
+
+def safety_demo(stack, monkeypatch=None):
+    team = {role: stack.member(role) for role in ('hote', 'joueur1', 'joueur2')}
+    d = rd.Demo(team, DEMO, 7, slugs={}, prepare=lambda: None, sleep=lambda s: None)
+    d.games['ia'] = {'session': 's-ia', 'campaign': 'campaign/c-ia', 'gm': 'hote', 'players': ['joueur1', 'joueur2'],
+                     'characters': {'joueur1': 'characters:character/j1', 'joueur2': 'characters:character/j2'}}
+    if monkeypatch is not None:
+        monkeypatch.setattr(rd, 'ai_action', lambda d, role, text, game='ia': ('completed', ['Yann vous regarde.']))
+    return d
+
+
+def test_la_ligne_d_un_joueur_est_posee_pour_la_campagne_et_l_hote_ne_la_voit_pas():
+    stack = SafetyStack()
+    assert "l'hôte ne la voit pas" in rd.check_limits(safety_demo(stack))
+    assert ('browser', 'joueur1', 'PUT', '/api/v1/me/campaigns/c-ia/limits') in stack.calls  # jamais le profil
+    assert stack.limits['joueur1'] == [{'type': 'line', 'theme': 'confinement'}]
+    with pytest.raises(rd.Failed, match="l'hôte relit"):
+        rd.check_limits(safety_demo(SafetyStack(leak=True)))
+
+
+def test_l_hote_est_prevenu_du_theme_sans_savoir_qui():
+    assert '« Enfermement et étouffement », sans nom' in rd.check_launch_warning(safety_demo(SafetyStack()))
+    with pytest.raises(rd.Failed, match=r"avertissements \[\]"):
+        rd.check_launch_warning(safety_demo(SafetyStack(warn=False)))
+    with pytest.raises(rd.Failed, match='nomme joueur1'):
+        rd.check_launch_warning(safety_demo(SafetyStack(named=True)))
+
+
+def test_une_correction_appliquee_ou_refusee_est_notee_au_journal_de_l_hote(monkeypatch):
+    assert 'correction appliquée' in rd.check_correction(safety_demo(SafetyStack(), monkeypatch))
+    refused = rd.check_correction(safety_demo(SafetyStack(refuse=True), monkeypatch))
+    assert 'refusée' in refused and 'Yann tient bien une lanterne.' in refused
+
+
+def test_seul_l_hote_annule_le_dernier_tour_et_la_table_l_annonce():
+    stack = SafetyStack()
+    assert 'refusé à un joueur' in rd.check_undo(safety_demo(stack))
+    assert ('joueur1', 'POST', 'table', '/api/v1/sessions/s-ia/console/undo-turn') in stack.calls
+    with pytest.raises(rd.Failed, match='non annoncée'):
+        rd.check_undo(safety_demo(SafetyStack(silent=True)))
 
 
 class FakeOnboardingHub:
@@ -434,7 +532,7 @@ def test_tout_reussi_le_rapport_le_dit_en_tete(monkeypatch):
     d = demo()
     d.run_steps(STEPS, {p['id']: True for p in DEMO['passages']})
     r = rd.result(label='l', mode='local', seed=1, broken=None, started=NOW, seconds=60, demo=d, commits={})
-    assert rd.render(r).splitlines()[2].startswith('**Démo de recette : RÉUSSIE** — 17 étapes réussies, 0 échouées')
+    assert rd.render(r).splitlines()[2].startswith('**Démo de recette : RÉUSSIE** — 21 étapes réussies, 0 échouées')
 
 
 # ------------------------------------------------------------------------------------------------ mode manuel (PRS-16)

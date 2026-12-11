@@ -413,6 +413,19 @@ class LocalMember:
         except ValueError:
             return r.status_code, None
 
+    def browser(self, method, path, body=None):
+        """Session du navigateur du membre (cookie et CSRF), comme preprod.Member.browser."""
+        import httpx
+        cookie = self.stack.command('hub', op='cookie', user=self.name)
+        with httpx.Client(base_url=self.stack.urls['hub'], cookies={cookie['name']: cookie['cookie']}, timeout=30,
+                          trust_env=False, headers={'Origin': self.stack.urls['hub']}) as client:
+            csrf = client.get('/api/v1/auth/me').json()['csrf_token']
+            r = client.request(method, path, json=body, headers={'X-CSRF-Token': csrf})
+        try:
+            return r.status_code, r.json()
+        except ValueError:
+            return r.status_code, None
+
 
 def run_local(model_id, cap, label, key, out):
     sys.path.insert(0, str(SCRIPTS.parent / 'recette'))

@@ -203,6 +203,13 @@ class Member:
         status, value, _ = self.platform.call(self.name, method, service, path, headers, body)
         return status, value
 
+    def browser(self, method, path, body=None):
+        """Page du hub ouverte par la session du navigateur (cookie et CSRF), sans jeton : « Mes limites » n'accepte que
+        celle-ci (garde-fous GF-3)."""
+        headers = {'Origin': self.platform.origin('hub'), 'X-CSRF-Token': self.csrf}
+        status, value, _ = self.platform.call(self.name, method, 'hub', path, headers, body)
+        return status, value
+
 
 class Platform:
     def __init__(self, domain, transport, sleep=time.sleep, clock=time.monotonic):
