@@ -458,10 +458,38 @@ def test_aucune_route_ni_aucun_journal_n_associe_limite_ou_carte_x_a_un_joueur(s
                 for who in (dave, alice, '"alice"', '"dave"'):
                     assert who not in line, (name, line[:300])
             assert FREE_LINE not in line, (name, line[:300])
-    # MJ (Claude d'un membre, passerelle) : l'outil des limites rend les thèmes seuls, jamais un texte libre.
+    # MJ : le MJ IA intégré reçoit les limites sans nom (test_1 ci-dessus) ; le Claude d'un membre (passerelle MCP) a ses
+    # tests par rôle dans rpg-gm-agents (tests/test_claude_review.py, lot 7).
     print("\nrecette garde-fous : relectures (ms)", state.get("review_ms"), "; annulation",
           round(state.get("undo_s", 0), 2), "s, fiches signalées non restaurées :", state.get("unrestored"),
           "; journal", state.get("journal"))
+
+
+# ---------------------------------------------------------------- « Essayer une démo »
+def test_la_demo_en_deux_clics_respecte_les_limites_du_joueur(stack):
+    """La démo n'a pas de contrôle au lancement : son hôte est le compte système `@demo` et le joueur y est seul (un
+    avertissement le désignerait). Ses limites s'appliquent quand même : le MJ IA les reçoit, sans nom."""
+    page = hub(stack, "alice", "GET", "/api/v1/demo", params={"lang": "fr"}).json()
+    started = hub(stack, "alice", "POST", "/api/v1/demo", json={"character": page["characters"][0]["id"], "lang": "fr"},
+                  expect=(201,)).json()
+    session = started["session_id"].removeprefix("session/")
+    context = hub(stack, "alice", "GET", f"/api/v1/sessions/{session}/context").json()
+    character = next(p["character_ref"] for p in context["participants"] if p.get("role") == "player")
+    hub(stack, "alice", "PUT", f"/api/v1/sessions/{session}/presence", json={"character_ref": character})
+    action = stack.api("table", "POST", f"/api/v1/sessions/{session}/actions", stack.user_token("alice", "table"), json={
+        "operation_id": str(uuid4()), "character_ref": character, "text": "Je descends du bateau.", "lang": "fr"},
+        expect=(202,)).json()
+    end = time.monotonic() + 120
+    while time.monotonic() < end:
+        value = stack.api("table", "GET", f"/api/v1/sessions/{session}/actions/" + action["action_id"].removeprefix(
+            "action/"), stack.user_token("alice", "table")).json()
+        if value["status"] in ("completed", "failed", "cancelled", "uncertain"):
+            break
+        time.sleep(0.2)
+    assert value["status"] == "completed", value
+    limits = prompts(stack)[-1].split("TABLE LIMITS (data", 1)[1].split("\n\n", 1)[0]
+    assert ("Enfermement et étouffement" in limits or THEME in limits) and "noyades" in limits, limits
+    assert "alice" not in limits and stack.hub["alice"] not in limits
 
 
 # ---------------------------------------------------------------- §13 parcours navigateur
@@ -497,8 +525,11 @@ def test_parcours_navigateur_limites_carte_x_corriger_annuler(stack):
             mark = state["screens"]["alice"].mark()
             host.goto(f"{stack.urls['table']}/sessions/{state['session']}")
             console = host.get_by_role("region", name="Console de l’hôte").get_by_label("Garde-fous de table")
+            asked = []
+            host.once("dialog", lambda dialog: (asked.append(dialog.message), dialog.accept()))  # l'hôte confirme
             console.get_by_role("button", name="↶ Annuler le dernier tour").click()
             wait_type(state["screens"]["alice"], mark, "turn.undone", timeout=20)
+            assert asked and "points de vie" in asked[0]
             player.get_by_text("L’hôte a annulé le dernier tour").first.wait_for()
         finally:
             browser.close()
