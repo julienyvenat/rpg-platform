@@ -581,21 +581,21 @@ def limits_path(d):
 
 def check_limits(d):
     """« Mes limites » (garde-fous GF-1 à GF-3) : pour la campagne de la partie au MJ IA seulement, jamais dans le profil
-    du compte de test. Chacun ne relit que les siennes, par la session de son navigateur."""
+    du compte de test. Seul le MJ IA lit les limites regroupées de la table : ni l'hôte ni un autre joueur."""
     path = limits_path(d)
     d.note('limite', role='joueur1', theme=SAFETY_THEME)
     status, saved = d.team['joueur1'].browser('PUT', path, {'items': [{'type': 'line', 'theme': SAFETY_THEME}]})
     expect(status, (200,), 'limites de joueur1')
-    if SAFETY_THEME not in json.dumps(saved):
-        raise Failed(f'ligne de joueur1 non enregistrée : {json.dumps(saved, ensure_ascii=False)[:200]}')
-    status, seen = d.team['hote'].browser('GET', path)
-    expect(status, (200,), "page « Mes limites » de l'hôte")
-    if SAFETY_THEME in json.dumps(seen):
-        raise Failed("l'hôte relit la ligne de joueur1")
-    status, _ = d.team['joueur1'].api('GET', 'hub', path)
-    if status not in (401, 403):
-        raise Failed(f'« Mes limites » ouverte par un jeton d’application : HTTP {status}')
-    return "ligne posée en privé par joueur1 ; l'hôte ne la voit pas ; un jeton d'application est refusé"
+    status, mine = d.team['joueur1'].browser('GET', path)
+    expect(status, (200,), 'limites relues par joueur1')
+    if SAFETY_THEME not in json.dumps(mine):
+        raise Failed(f'ligne de joueur1 non enregistrée : {json.dumps(mine, ensure_ascii=False)[:200]}')
+    table = f"/api/v1/campaigns/{d.games['ia']['campaign'].removeprefix('campaign/')}/limits/table"
+    for role in ('hote', 'joueur2'):
+        status, seen = d.team[role].api('GET', 'hub', table)
+        if status not in (403, 404) or SAFETY_THEME in json.dumps(seen):
+            raise Failed(f'limites de la table lues par {role} : HTTP {status}')
+    return "ligne posée en privé par joueur1 ; ni l'hôte ni l'autre joueur ne lisent les limites de la table"
 
 
 def check_launch_warning(d):

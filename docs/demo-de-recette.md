@@ -69,6 +69,10 @@ puis l'hôte annule le dernier tour. La carte X n'a pas d'étape ici : c'est une
 de route REST, par anonymat), et ce script n'utilise que la bibliothèque standard. Elle est vérifiée par la recette
 de la pile réelle ([recette-garde-fous.md](recette-garde-fous.md), navigateur compris) et par les tests navigateur
 de rpg-table.
+Le scénario de démo doit déclarer ce thème : après la fusion de rpg-codex #29, relancer `preprod seed` (il met à
+jour les fiches déjà semées). Sinon l'étape `garde-fous-avertissement` échoue (« avertissements [] »). Chaque
+exécution ajoute aussi un cas proposé au banc d'évaluation de gm-agents (la correction de joueur1) : à écarter avec
+`rpg-gm-agents bench-cases discard <id>`.
 
 ## Nouvel hôte de bout en bout (lot 7)
 

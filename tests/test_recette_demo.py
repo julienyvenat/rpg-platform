@@ -189,7 +189,7 @@ class SafetyStack:
                 if method == 'PUT':
                     stack.limits[name] = body['items']
                     return 200, {'items': body['items'], 'source': 'campaign'}
-                return 200, {'items': stack.limits.get('joueur1' if stack.leak else name, [])}
+                return 200, {'items': stack.limits.get(name, [])}
 
             def api(self, method, service, path, body=None, headers=None):
                 return stack.api(name, method, service, path.split('?')[0], body)
@@ -199,8 +199,10 @@ class SafetyStack:
 
     def api(self, user, method, service, path, body):
         self.calls.append((user, method, service, path))
-        if service == 'hub' and path.endswith('/limits'):
-            return 401, {'error': {'code': 'unauthorized'}}
+        if (method, path) == ('GET', '/api/v1/campaigns/c-ia/limits/table'):
+            if self.leak:
+                return 200, {'lines': [{'id': 'confinement'}], 'veils': [], 'free_lines': [], 'free_veils': []}
+            return 403, {'error': {'code': 'forbidden'}}
         if (method, path) == ('POST', '/api/v1/games/s-ia/limits-check'):
             warnings = [{'theme': 'confinement', 'label': 'Enfermement et étouffement'}] if self.warn else []
             return 200, {'status': 'checked', 'warnings': warnings, 'complete': True, 'stale': False,
@@ -237,12 +239,14 @@ def safety_demo(stack, monkeypatch=None):
     return d
 
 
-def test_la_ligne_d_un_joueur_est_posee_pour_la_campagne_et_l_hote_ne_la_voit_pas():
+def test_la_ligne_d_un_joueur_est_posee_pour_la_campagne_et_seul_le_mj_ia_lit_celles_de_la_table():
     stack = SafetyStack()
-    assert "l'hôte ne la voit pas" in rd.check_limits(safety_demo(stack))
+    assert "ni l'hôte ni l'autre joueur" in rd.check_limits(safety_demo(stack))
     assert ('browser', 'joueur1', 'PUT', '/api/v1/me/campaigns/c-ia/limits') in stack.calls  # jamais le profil
     assert stack.limits['joueur1'] == [{'type': 'line', 'theme': 'confinement'}]
-    with pytest.raises(rd.Failed, match="l'hôte relit"):
+    assert {('hote', 'GET', 'hub', '/api/v1/campaigns/c-ia/limits/table'),
+            ('joueur2', 'GET', 'hub', '/api/v1/campaigns/c-ia/limits/table')} <= set(stack.calls)
+    with pytest.raises(rd.Failed, match='lues par hote'):
         rd.check_limits(safety_demo(SafetyStack(leak=True)))
 
 

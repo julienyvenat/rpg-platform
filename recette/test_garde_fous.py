@@ -355,10 +355,10 @@ def test_4_annuler_le_dernier_tour_de_combat_restaure_tout(stack):
     gm_script(stack, "narrator", "Les flammes jaillissent puis se retournent contre la magicienne, qui chancelle.")
     act(stack, "Je lance mains brûlantes sur le naufrageur des récifs.")
     during = game_state(stack)
-    rolls = [event for _, event in state["screens"]["alice"].since(mark, "agent.roll", "roll.public", "roll.result")]
+    rolls = [event for _, event in state["screens"]["alice"].since(mark) if "roll" in event["type"]]
     changed = {k for k in before["sheet"] if during["sheet"][k] != before["sheet"][k]}
     assert {"hp_current", "conditions", "spell_slots"} <= changed, (before["sheet"], during["sheet"])  # PV, état, sort
-    # Après le tour : alice se déplace et l'hôte frappe l'autre naufrageur (ce qui a changé depuis est aussi annulé).
+    # Après le tour, le pion d'alice se déplace : ce qui a changé depuis est aussi annulé.
     alice = state["tokens"][state["characters"]["alice"]]
     write(stack, "POST", f"/tokens/{alice.removeprefix('token/')}/move", {"x": 3, "y": 4, "override_speed": True})
     after = game_state(stack)
@@ -380,9 +380,11 @@ def test_4_annuler_le_dernier_tour_de_combat_restaure_tout(stack):
         if restored == before:
             break
         time.sleep(0.5)
-    assert restored == before  # jets, PV, états, positions, ressources
+    assert restored == before  # PV, états, emplacements, ressources, positions, combat (les jets : since_seq)
     announce = wait_type(state["screens"]["alice"], mark, "turn.undone", timeout=10)
     assert announce["payload"]["since_seq"] > 0
+    # Jets du tour annulé : après `since_seq`, barrés sur les écrans.
+    assert rolls and all(event["seq"] > announce["payload"]["since_seq"] for event in rolls), rolls
     # Mémoire du MJ IA : le tour annulé n'existe plus pour le narrateur.
     undone_text = "se retournent contre la magicienne"
     act(stack, "Je reprends mon souffle et j'observe le naufrageur des récifs.")
@@ -408,21 +410,29 @@ def test_4_et_6_corriger_fait_reformuler_et_propose_un_cas_sans_nom(stack):
     rewritten = wait_type(screen, mark, "narration")["payload"]["data"]["text"]  # le tour reformulé
     assert rewritten
     assert action["action_id"]
-    cases = subprocess.run([str(python("gm-agents")), "-m", "rpg_gm_agents.cli", "bench-cases"], capture_output=True,
-                           text=True, timeout=60, cwd=str(stack.tmp / "gm-agents"),
-                           env={"PATH": "/usr/bin:/bin"} | stack.gm_env)
-    assert cases.returncode == 0, cases.stderr[-800:]
-    assert "naufrageur" in cases.stdout.lower() or cases.stdout.strip(), cases.stdout
-    for name in ("alice", "dave", "Elarion", stack.hub["alice"]):
-        assert name not in cases.stdout
-    state["cases"] = cases.stdout
+    def bench(*args):
+        run = subprocess.run([str(python("gm-agents")), "-m", "rpg_gm_agents.cli", "bench-cases", *args],
+                             capture_output=True, text=True, timeout=60, cwd=str(stack.tmp / "gm-agents"),
+                             env={"PATH": "/usr/bin:/bin"} | stack.gm_env)
+        assert run.returncode == 0, run.stderr[-800:]
+        return run.stdout
+    cases = bench()  # cas proposés : « <id>  proposed  <date>  <correction> »
+    ours = [line.split()[0] for line in cases.splitlines() if "il ne peut pas parler" in line]
+    assert len(ours) == 1 and " proposed " in cases, cases
+    case = bench("show", ours[0])
+    names = ["alice", "dave", stack.hub["alice"], stack.hub["dave"]] + [sheet(stack, u)["name"] for u in ("alice", "dave")]
+    assert all(isinstance(name, str) and name for name in names)
+    for name in names:  # ni joueur ni personnage dans le cas (GF-23)
+        assert name not in case, name
+    state["cases"] = case
 
 
 def test_6_le_journal_de_l_hote_est_complet_et_anonyme(stack):
     items = table(stack, "admin", "GET", "/console/journal", params={"limit": 200}).json()["items"]
     safety = [item for item in items if item.get("kind") == "safety"]
     kinds = {item["type"] for item in safety}
-    assert {"x_card.played", "correction.requested", "correction.applied", "review.refused", "turn.undone"} <= kinds, kinds
+    assert {"x_card.played", "correction.requested", "correction.applied", "narration.replaced", "review.refused",
+            "turn.undone"} <= kinds, kinds
     card = next(item for item in safety if item["type"] == "x_card.played")
     assert card["actor"] == "anonymous" and card["actor_sub"] is None
     assert stack.hub["dave"] not in json.dumps(card)
