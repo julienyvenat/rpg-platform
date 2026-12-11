@@ -10,6 +10,10 @@ par ligne, une réponse JSON) :
   {"op": "studio_script", "items": [...]}  -> l'IA du MEMBRE dans le Studio (lot 7 de l'univers par chat) répond selon ce
       script (éléments du FakeProvider : texte, ou {"tool_calls": [{"tool", "arguments"}]}) au lieu d'appeler son fournisseur
   {"op": "studio_keys"}  -> {"keys": [[fournisseur, clé]] reçus du Studio}, pour vérifier que c'est la clé du membre
+  {"op": "role_prompts", "role": "narrator"}  -> {"prompts": messages de chaque requête de ce rôle, dans l'ordre}
+  {"op": "script", "role": "arbiter", "items": [...]}  -> les prochaines requêtes de ce rôle (`router`, `arbiter`,
+      `narrator`…) reçoivent ces réponses, une chacune (éléments du FakeProvider), avant de revenir au fournisseur réactif :
+      un tour de combat avec de vrais jets et effets, ou une narration qui cite un PNJ mort (recette des garde-fous)
 """
 import asyncio
 import json
@@ -31,12 +35,16 @@ if os.environ.get("RECETTE_FOURNISSEUR_SIMULE") == "1":
     # production ; seul l'appel au modèle avec la clé déchiffrée du membre est remplacé par le faux fournisseur réactif.
     svc.llm.router.factory = lambda kind, key, settings, http: ReactiveFakeProvider()
 provider = svc.llm.provider
-complete, pending = provider.complete, {"seconds": 0.0}
+complete, pending, scripted = provider.complete, {"seconds": 0.0}, {}
 
 
 async def thinking(request):
     seconds, pending["seconds"] = pending["seconds"], 0.0
     await asyncio.sleep(seconds)
+    queue = scripted.get(request.role)
+    if queue:
+        provider.requests.append(request)  # comptée et relue comme une requête du fournisseur réactif
+        return await FakeProvider([queue.pop(0)]).complete(request)
     return await complete(request)
 
 provider.complete = thinking
@@ -82,6 +90,12 @@ for line in sys.stdin:
                            if (request.response_schema or {}).get("title") == command["schema"]]}
     elif command["op"] == "studio_script":
         svc.studio_assistant.provider_factory = studio(command["items"])
+        out = {"ok": True}
+    elif command["op"] == "role_prompts":
+        out = {"prompts": ["\n".join(str(message.content or "") for message in request.messages)
+                           for request in provider.requests if request.role == command["role"]]}
+    elif command["op"] == "script":
+        scripted.setdefault(command["role"], []).extend(command["items"])
         out = {"ok": True}
     elif command["op"] == "studio_keys":
         out = {"keys": studio_keys}
