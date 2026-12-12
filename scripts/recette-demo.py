@@ -68,6 +68,7 @@ LOCAL_PASSWORD = 'A-private-long-password'  # comptes de la pile locale (recette
 SECRETS = ('Il paie pour que le phare reste éteint', 'elle attend que Maëlle sorte de sa cachette')
 CORENTIN, CLUE, GWEN = 'npc/corentin-le-contrebandier', 'clue/carte-des-recifs', 'npc/gwen-la-naufrageuse'
 BANDITS = ('npc/naufrageur-du-noroit', 'npc/naufrageur-des-recifs')
+SAFETY_THEME = 'confinement'  # thème sensible déclaré par le scénario de démo (garde-fous de table, GF-5)
 POTION = 'codex:item/potion-de-soins'
 LINE = "Des étrangers au Noroît ? Asseyez-vous, la brume ne lève pas."
 FINAL = ('completed', 'failed', 'cancelled', 'uncertain')
@@ -574,6 +575,95 @@ def check_narration(d):
     return f'narration du MJ IA reçue ({len(texts)}), elle cite Yann ou le quai'
 
 
+def limits_path(d):
+    return f"/api/v1/me/campaigns/{d.games['ia']['campaign'].removeprefix('campaign/')}/limits"
+
+
+def check_limits(d):
+    """« Mes limites » (garde-fous GF-1 à GF-3) : pour la campagne de la partie au MJ IA seulement, jamais dans le profil
+    du compte de test. Seul le MJ IA lit les limites regroupées de la table : ni l'hôte ni un autre joueur."""
+    path = limits_path(d)
+    d.note('limite', role='joueur1', theme=SAFETY_THEME)
+    status, saved = d.team['joueur1'].browser('PUT', path, {'items': [{'type': 'line', 'theme': SAFETY_THEME}]})
+    expect(status, (200,), 'limites de joueur1')
+    status, mine = d.team['joueur1'].browser('GET', path)
+    expect(status, (200,), 'limites relues par joueur1')
+    if SAFETY_THEME not in json.dumps(mine):
+        raise Failed(f'ligne de joueur1 non enregistrée : {json.dumps(mine, ensure_ascii=False)[:200]}')
+    table = f"/api/v1/campaigns/{d.games['ia']['campaign'].removeprefix('campaign/')}/limits/table"
+    for role in ('hote', 'joueur2'):
+        status, seen = d.team[role].api('GET', 'hub', table)
+        if status not in (403, 404) or SAFETY_THEME in json.dumps(seen):
+            raise Failed(f'limites de la table lues par {role} : HTTP {status}')
+    return "ligne posée en privé par joueur1 ; ni l'hôte ni l'autre joueur ne lisent les limites de la table"
+
+
+def check_launch_warning(d):
+    """Avertissement anonyme au lancement (GF-6) : le thème du scénario heurte la ligne de joueur1."""
+    g = d.games['ia']
+    check = d.call('hote', 'POST', 'hub', f"/api/v1/games/{g['session']}/limits-check", what='contrôle des limites')
+    themes = [w.get('theme') for w in check.get('warnings') or []]
+    if check.get('status') != 'checked' or SAFETY_THEME not in themes:
+        raise Failed(f"contrôle {check.get('status')}, avertissements {themes}")
+    raw = json.dumps(check, ensure_ascii=False)
+    named = [role for role in g['players'] if d.team[role].name in raw or d.team[role].sub in raw]
+    if named:
+        raise Failed('l’avertissement nomme ' + ', '.join(named))
+    label = next(w.get('label') for w in check['warnings'] if w.get('theme') == SAFETY_THEME)
+    return f"l'hôte est prévenu : « {label} », sans nom ni compte ({len(themes)} avertissement(s))"
+
+
+def safety_journal(d):
+    items = d.table('ia', 'hote', 'GET', '/console/journal?limit=200', what="journal de la console de l'hôte")['items']
+    return {item.get('type') for item in items if item.get('kind') == 'safety'}
+
+
+def check_correction(d):
+    """« Corriger » (GF-12, GF-13) : la correction s'applique, ou le MJ IA dit pourquoi il la refuse (fait établi)."""
+    g = d.games['ia']
+    status, _ = ai_action(d, 'joueur1', "Je montre à Yann la lanterne éteinte, là-haut.")
+    if status != 'completed':
+        raise Failed(f'tour du MJ IA {status}')
+    after = max([0] + [e.get('seq', 0) for e in d.events('ia', 'hote')])
+    d.present('ia')
+    d.note('correction', role='joueur1')
+    action = d.table('ia', 'joueur1', 'POST', '/corrections', {
+        'operation_id': str(uuid4()), 'character_ref': g['characters']['joueur1'],
+        'text': "Yann ne tient pas de lanterne, il tient une rame.", 'lang': 'fr'}, accepted=(202,), what='correction')
+    uuid = action['action_id'].removeprefix('action/')
+    done = d.wait('tour de la correction', lambda: (lambda v: v if v.get('status') in FINAL else None)(
+        d.table('ia', 'joueur1', 'GET', f'/actions/{uuid}')), timeout=180, every=1)  # fini avant toute annulation
+    if done['status'] != 'completed':
+        raise Failed(f"tour de la correction {done['status']}")
+    outcome = d.wait('issue de la correction', lambda: next((e for e in d.events('ia', 'hote', after) if e.get('type') in (
+        'agent.correction.applied', 'agent.correction.refused')), None), timeout=120, every=1)
+    kinds = safety_journal(d)
+    if not {'correction.requested', outcome['type'].removeprefix('agent.')} <= kinds:
+        raise Failed(f"journal de l'hôte sans la correction : {sorted(kinds)}")
+    if outcome['type'] == 'agent.correction.refused':
+        reason = ((outcome.get('payload') or {}).get('data') or {}).get('reason') or ''
+        return f'correction refusée par le MJ IA, qui dit pourquoi : {reason[:120]} ; notée au journal de l’hôte'
+    return 'correction appliquée : le récit est reformulé ; notée au journal de l’hôte avec son issue'
+
+
+def check_undo(d):
+    """« Annuler le dernier tour » (GF-14, GF-15) : réservé à l'hôte, annoncé à la table."""
+    after = max([0] + [e.get('seq', 0) for e in d.events('ia', 'joueur1')])
+    d.table('ia', 'joueur1', 'POST', '/console/undo-turn', {'operation_id': str(uuid4())}, accepted=(403,),
+            what='annulation demandée par un joueur')
+    begin = d.clock()
+    undone = d.table('ia', 'hote', 'POST', '/console/undo-turn', {'operation_id': str(uuid4())},
+                     what='annulation du dernier tour')
+    seconds = d.clock() - begin
+    if not any(e.get('type') == 'turn.undone' for e in d.events('ia', 'joueur1', after)):
+        raise Failed('annulation non annoncée à la table')
+    if 'turn.undone' not in safety_journal(d):
+        raise Failed("annulation absente du journal de l'hôte")
+    left = undone.get('unrestored') or []
+    return (f"dernier tour annulé par l'hôte en {seconds:.1f} s, annoncé à la table et noté au journal ; refusé à un "
+            "joueur" + (f" ; {len(left)} fiche(s) signalée(s) non restaurée(s)" if left else ''))
+
+
 def check_npc_voice(d):
     after = max([0] + [e.get('seq', 0) for e in d.events('mj', 'joueur1')])
     d.note('réplique', npc=CORENTIN)
@@ -831,6 +921,10 @@ CHECKS = {
     'arrivee-scene-preparee': ('ia', 'ia', check_scene),
     'arrivee-ambiance': ('ia', 'ia', check_ambiance),
     'arrivee-narration': ('ia', 'ia', check_narration),
+    'garde-fous-limites': ('ia', 'ia', check_limits),
+    'garde-fous-avertissement': ('ia', 'ia', check_launch_warning),
+    'garde-fous-corriger': ('ia', 'ia', check_correction),
+    'garde-fous-annuler': ('ia', 'ia', check_undo),
     'taverne-pnj-voix': ('mj', 'mj', check_npc_voice),
     'taverne-indice': ('mj', 'mj', check_clue),
     'sentier-brouillard': ('mj', 'mj', check_fog),

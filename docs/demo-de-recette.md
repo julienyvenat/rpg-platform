@@ -33,7 +33,8 @@ codex déployé ne sert pas la démo.
 `scripts/recette-demo.py` joue la démo sur les vrais services avec des joueurs simulés et le faux fournisseur réactif
 (aucune clé, coût nul), et vérifie chaque étape des passages activés. Deux parties, comme celles de `preprod seed` :
 
-- **MJ IA** (`preprod-hote`) : scène préparée du quai, ambiance, narration, fin de séance, mémoire de campagne ;
+- **MJ IA** (`preprod-hote`) : scène préparée du quai, ambiance, narration, garde-fous de table, fin de séance,
+  mémoire de campagne ;
 - **MJ humain** (`preprod-mj`, ici un MJ simulé) : réplique de Corentin avec sa voix, indice, brouillard, jet caché,
   combat (initiative, attaque, zone, état), butin. Les commandes de règles sont celles d'un MJ humain : le faux
   fournisseur ne fait aucune mécanique.
@@ -59,7 +60,19 @@ paquet Python `playwright` de la même version, absent de cette image), sur le s
 Le rapport met les étapes échouées **en tête**, avec leur capture, ou « capture : non disponible (<raison>) » avec
 la dernière ligne d'erreur de docker ou du navigateur ; code 1 s'il y en a, 0 sinon, 2 si le lancement est
 refusé. Il ne contient ni secret MJ de la démo ni lien d'invitation. `--casser <étape>` fait échouer une étape
-volontairement, pour vérifier le rapport. Durée mesurée sur la pile locale : environ 2 minutes pour les 17 étapes.
+volontairement, pour vérifier le rapport. Durée mesurée sur la pile locale : environ 3 minutes pour les 21 étapes.
+
+**Garde-fous de table** (passage `garde-fous`, YVE-188). Dans la partie au MJ IA, joueur1 pose une ligne sur le
+thème déclaré par le scénario (« Enfermement et étouffement »). Elle vaut pour la campagne de la partie seulement,
+jamais pour le profil du compte de test. L'hôte reçoit l'avertissement anonyme du salon. joueur1 corrige un récit,
+puis l'hôte annule le dernier tour. La carte X n'a pas d'étape ici : c'est une commande WebSocket seulement (pas
+de route REST, par anonymat), et ce script n'utilise que la bibliothèque standard. Elle est vérifiée par la recette
+de la pile réelle ([recette-garde-fous.md](recette-garde-fous.md), navigateur compris) et par les tests navigateur
+de rpg-table.
+Le scénario de démo doit déclarer ce thème : après la fusion de rpg-codex #29, relancer `preprod seed` (il met à
+jour les fiches déjà semées). Sinon l'étape `garde-fous-avertissement` échoue (« avertissements [] »). Chaque
+exécution ajoute aussi un cas proposé au banc d'évaluation de gm-agents (la correction de joueur1) : à écarter avec
+`rpg-gm-agents bench-cases discard <id>`.
 
 ## Nouvel hôte de bout en bout (lot 7)
 
