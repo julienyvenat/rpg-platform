@@ -355,7 +355,7 @@ def test_4_annuler_le_dernier_tour_de_combat_restaure_tout(stack):
     gm_script(stack, "narrator", "Les flammes jaillissent puis se retournent contre la magicienne, qui chancelle.")
     act(stack, "Je lance mains brûlantes sur le naufrageur des récifs.")
     during = game_state(stack)
-    rolls = [event for _, event in state["screens"]["alice"].since(mark) if "roll" in event["type"]]
+    rolls = [event for _, event in state["screens"]["alice"].since(mark) if "roll" in event["type"] and "seq" in event]
     changed = {k for k in before["sheet"] if during["sheet"][k] != before["sheet"][k]}
     assert {"hp_current", "conditions", "spell_slots"} <= changed, (before["sheet"], during["sheet"])  # PV, état, sort
     # Après le tour, le pion d'alice se déplace : ce qui a changé depuis est aussi annulé.
