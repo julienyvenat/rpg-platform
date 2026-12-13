@@ -36,7 +36,7 @@ codex déployé ne sert pas la démo.
 - **MJ IA** (`preprod-hote`) : scène préparée du quai, ambiance, narration, garde-fous de table, fin de séance,
   mémoire de campagne ;
 - **MJ humain** (`preprod-mj`, ici un MJ simulé) : réplique de Corentin avec sa voix, indice, brouillard, jet caché,
-  combat (initiative, attaque, zone, état), butin. Les commandes de règles sont celles d'un MJ humain : le faux
+  combat (initiative, attaque, zone, état), butin, murs et lumière. Les commandes de règles sont celles d'un MJ humain : le faux
   fournisseur ne fait aucune mécanique.
 
 La mise en place est automatique : préparation du scénario, portrait et voix de Corentin confirmés (réplique fétiche
@@ -60,7 +60,7 @@ paquet Python `playwright` de la même version, absent de cette image), sur le s
 Le rapport met les étapes échouées **en tête**, avec leur capture, ou « capture : non disponible (<raison>) » avec
 la dernière ligne d'erreur de docker ou du navigateur ; code 1 s'il y en a, 0 sinon, 2 si le lancement est
 refusé. Il ne contient ni secret MJ de la démo ni lien d'invitation. `--casser <étape>` fait échouer une étape
-volontairement, pour vérifier le rapport. Durée mesurée sur la pile locale : environ 3 minutes pour les 22 étapes.
+volontairement, pour vérifier le rapport. Durée mesurée sur la pile locale : environ 3 minutes pour les 24 étapes.
 
 **Garde-fous de table** (passage `garde-fous`, YVE-188). Dans la partie au MJ IA, joueur1 pose une ligne sur le
 thème déclaré par le scénario (« Enfermement et étouffement »). Elle vaut pour la campagne de la partie seulement,
@@ -81,6 +81,15 @@ dernière résolution (en général l'état « empoisonné »), sans que personn
 Elle vérifie aussi que la licence JB2A est servie. `fx.played` ne passe que par le WebSocket : l'animation à l'écran,
 sur la vraie télé et les téléphones, se coche à la main. La recette de la pile réelle vérifie chaque écran, l'ennemi
 caché, les jets cachés et les appareils lents ([recette-effets-visuels.md](recette-effets-visuels.md)).
+
+**Murs et lumière** (passage `vision`, YVE-199). Dans la partie au MJ humain, le MJ pose sur la carte de 20 × 10 cases
+un mur en x = 10, percé d'une porte fermée et d'une porte secrète (DD 25), avec Gwen de l'autre côté, de jour et sans
+brouillard. joueur1 (magicienne humaine) ne reçoit ni Gwen ni la porte secrète, ni aucune clé du MJ ; il ouvre la porte
+d'un clic et voit Gwen. Ensuite, sous terre, une lanterne au fond de la salle : le naufrageur dans sa lumière est vu,
+Gwen dans le noir ne l'est que par joueur2 (guerrière naine, vision dans le noir). Les murs sont posés à la table
+(`PUT /walls`) : la démo n'a pas de carte du codex. Import de cartes, couloir sombre, porte verrouillée, contrôle des
+fuites et parcours navigateur sont vérifiés par la recette de la pile réelle
+([recette-murs-vision.md](recette-murs-vision.md)). Le passage est activé dans le paquet de démo par rpg-codex (YVE-199).
 
 ## Nouvel hôte de bout en bout (lot 7)
 

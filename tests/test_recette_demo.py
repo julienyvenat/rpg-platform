@@ -1,7 +1,7 @@
 """Démo de recette jouée par des joueurs simulés (CDC « Parcours jusqu'à la première séance et démo de recette », lot 1).
 
 Aucun service, conteneur ni réseau : les vérifications sont remplacées par des fausses, la table par un faux qui demande
-des dés, docker par un faux exécuteur. Le jeu réel des 22 étapes se rejoue sur la pile locale :
+des dés, docker par un faux exécuteur. Le jeu réel des 24 étapes se rejoue sur la pile locale :
 `scripts/recette-demo.py local` (docs/demo-de-recette.md).
 """
 import contextlib
@@ -27,7 +27,7 @@ STEPS = rd.checklist()
 DEMO = {'scenario': 'scenario/phare-des-brumes',
         'passages': [{'id': p, 'enabled': p != 'pupitre', 'title': {'fr': p.title(), 'en': p}}
                      for p in ('arrivee', 'garde-fous', 'taverne', 'sentier', 'porte', 'combat', 'effets-de-combat', 'butin',
-                               'fin', 'pupitre')]}
+                               'vision', 'fin', 'pupitre')]}
 
 
 def demo(**kw):
@@ -304,6 +304,62 @@ def test_seul_l_hote_annule_le_dernier_tour_et_la_table_l_annonce():
         rd.check_undo(safety_demo(SafetyStack(silent=True)))
 
 
+class VisionTable:
+    """Table d'une carte avec murs (passage « Murs et lumière ») : la vue de chaque joueur selon la porte et la lumière.
+    `leak` : ce que la table enverrait à tort au joueur (`gwen`, porte `secret`e, clé `dc`)."""
+    GWEN, BANDIT = 'token/gwen', 'token/bandit'
+
+    def __init__(self, leak=None):
+        self.leak, self.door, self.dark, self.calls = leak, 'closed', False, []
+
+    def __call__(self, game, role, method, path, body=None, **kw):
+        self.calls.append((role, method, path))
+        if path == '/doors/use':
+            self.door = 'open'
+            return {}
+        if path == '/ambiance' and body['ambiance'] == 'underground':
+            self.dark = True
+        if method != 'GET' or role == 'mj':
+            return {'version': 3, 'combat': None}
+        light = [0] * 200
+        light[7 * 20 + 16] = 2  # le naufrageur sous la lanterne
+        tokens = [{'id': self.BANDIT}] if self.dark else []
+        if self.door == 'open' and (not self.dark or role == 'joueur2') or self.leak == 'gwen':
+            tokens.append({'id': self.GWEN, 'source_ref': 'codex:npc/unknown'})  # vu, jamais nommé
+        doors = [{'id': rd.DOOR, 'c': [0.5, 0.4, 0.5, 0.6], 'door': self.door}]
+        if self.leak == 'secret':
+            doors.append({'id': rd.SECRET_DOOR, 'c': [0.5, 0.8, 0.5, 0.9], 'door': 'closed'})
+        vision = {'cells': '2' * 200, 'light': light, 'doors': doors} | ({'dc': 25} if self.leak == 'dc' else {})
+        return {'version': 3, 'map': {'width': 20, 'height': 10}, 'tokens': tokens, 'vision': vision}
+
+
+def vision_demo(table):
+    d = demo()
+    d.games['mj'] = {'gm': 'mj', 'players': ['joueur1', 'joueur2'], 'tokens': {
+        'joueur1': 'token/a', 'joueur2': 'token/b', rd.GWEN: VisionTable.GWEN, rd.BANDITS[0]: VisionTable.BANDIT}}
+    d.table = table
+    return d
+
+
+def test_la_porte_fermee_cache_gwen_et_la_porte_secrete_puis_s_ouvre_d_un_clic():
+    table = VisionTable()
+    assert 'laisse voir Gwen' in rd.check_vision_door(vision_demo(table))
+    assert ('joueur1', 'POST', '/doors/use') in table.calls  # la joueuse ouvre, pas le MJ
+    for leak, message in (('gwen', 'Gwen, derrière le mur'), ('secret', 'secret du MJ'), ('dc', r"secret du MJ.*'dc'")):
+        with pytest.raises(rd.Failed, match=message):
+            rd.check_vision_door(vision_demo(VisionTable(leak)))
+
+
+def test_sous_terre_la_lanterne_n_eclaire_qu_autour_d_elle_et_la_naine_voit_dans_le_noir():
+    table = VisionTable()
+    table.door = 'open'
+    assert 'guerrière naine qui voit dans le noir' in rd.check_vision_lantern(vision_demo(table))
+    leaking = VisionTable('gwen')
+    leaking.door = 'open'
+    with pytest.raises(rd.Failed, match='dans le noir pour la magicienne'):
+        rd.check_vision_lantern(vision_demo(leaking))
+
+
 class FakeOnboardingHub:
     """Assistant « Préparer ta première partie » du hub (docs/onboarding.md) : choix, partie, lien, barre, lancement."""
 
@@ -568,7 +624,7 @@ def test_tout_reussi_le_rapport_le_dit_en_tete(monkeypatch):
     d = demo()
     d.run_steps(STEPS, {p['id']: True for p in DEMO['passages']})
     r = rd.result(label='l', mode='local', seed=1, broken=None, started=NOW, seconds=60, demo=d, commits={})
-    assert rd.render(r).splitlines()[2].startswith('**Démo de recette : RÉUSSIE** — 22 étapes réussies, 0 échouées')
+    assert rd.render(r).splitlines()[2].startswith('**Démo de recette : RÉUSSIE** — 24 étapes réussies, 0 échouées')
 
 
 # ------------------------------------------------------------------------------------------------ mode manuel (PRS-16)
