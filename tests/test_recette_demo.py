@@ -1044,3 +1044,34 @@ def test_gm_agents_est_remis_meme_quand_la_demo_s_interrompt(tmp_path, monkeypat
     assert code == 1 and 'démo interrompue (ConnectionError)' in capsys.readouterr().err
     ups = [argv for argv in calls if 'up' in argv]
     assert len(ups) == 2 and 'deploy/preprod/recette-demo.yaml' in ups[0] and 'deploy/preprod/recette-demo.yaml' not in ups[1]
+
+
+def test_l_ambiance_de_la_scene_preparee_joue_seulement_si_la_table_la_met(monkeypatch):
+    """Pupitre d'ambiance, lot 2 : la musique préparée ne joue que tant que l'ambiance est celle de la scène lancée."""
+    d = demo()
+    stage = {'scene': {'id': 'scene/le-quai'}, 'music': {'url': 'scenes/files/x/0', 'license': {'license': 'CC0'}}}
+    ambiance = {'ambiance': 'mystere', 'scene_id': 'scene/le-quai'}
+    d.table = lambda game, role, method, path, body=None, **kw: stage if path == '/scenes/stage' else {'ambiance': ambiance}
+    assert 'CC0' in rd.check_ambiance(d) and 'mystere' in rd.check_ambiance(d)
+    ambiance['scene_id'] = None
+    with pytest.raises(rd.Failed, match='ambiance de la table'):
+        rd.check_ambiance(d)
+
+
+def test_le_combat_joue_l_ambiance_de_combat_puis_l_exploration_revient(monkeypatch):
+    """Pupitre d'ambiance, lot 2 (§13) : narration → combat → exploration, vu par un joueur."""
+    d = demo()
+    d.games['mj'] = {'gm': 'mj', 'players': ['joueur1', 'joueur2']}
+    current, ended = {'value': 'combat'}, []
+
+    def table(game, role, method, path, body=None, **kw):
+        if method == 'POST' and path == '/combat/end':
+            ended.append(body)
+            current['value'] = 'exploration'
+            return {}
+        return {'version': 9, 'ambiance': {'ambiance': current['value']}}
+    d.table = table
+    assert 'exploration' in rd.check_combat_ambiance(d) and ended
+    current['value'], ended[:] = 'narration', []
+    with pytest.raises(rd.Failed, match='combat'):
+        rd.check_combat_ambiance(d)
