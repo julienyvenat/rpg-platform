@@ -697,6 +697,12 @@ def history(stack, user, after):
         after = items[-1]["seq"]
 
 
+def late_refusal(event):
+    """La narration du test 4 qui nomme le chef, partie avant que la relecture la refuse en retard (GF-19)."""
+    return state["review"][-1][0] == "late_refused" and event.get("type") == "agent.narration" \
+        and ((event.get("payload") or {}).get("data") or {}).get("text") == REFUSED
+
+
 def test_8_aucun_secret_ne_quitte_le_serveur_websocket_rest_et_mcp(stack):
     """Tests par rôle (§13) : joueur, télé, MJ IA. Tout ce que les écrans des joueurs et la télé ont reçu depuis le début."""
     report = {}
@@ -707,9 +713,7 @@ def test_8_aucun_secret_ne_quitte_le_serveur_websocket_rest_et_mcp(stack):
             no_gm_data(f"{name} WS {index} {event['type']}", event)
             # Seule exception : la narration du test 4 qui nomme le chef, si la relecture l'a refusée en retard (GF-19) ;
             # partie avant le refus, elle est corrigée au tour suivant (écart relevé, docs/recette-murs-vision.md).
-            late = state["review"][-1][0] == "late_refused" and event["type"] == "agent.narration" \
-                and ((event.get("payload") or {}).get("data") or {}).get("text") == REFUSED
-            if not late:
+            if not late_refusal(event):
                 never_named(f"{name} WS {event['type']}", event, *NPCS)  # noms et identifiants du codex
             assert token("espion") not in json.dumps(event), (name, event["type"])  # jamais perçu par personne
         # Pas un mot de la porte secrète avant sa découverte, du chef avant l'ouverture de sa porte, du trésorier avant
@@ -723,6 +727,7 @@ def test_8_aucun_secret_ne_quitte_le_serveur_websocket_rest_et_mcp(stack):
     for user in ("alice", "dave", "tv"):
         current = view(stack, user)
         no_gm_data(f"{user} /state", current)
+        never_named(f"{user} /state", current, *NPCS)
         items = history(stack, user, state["walled_seq"])
         if user == "tv":
             for path in ("/walls", "/vision/party"):
@@ -733,6 +738,8 @@ def test_8_aucun_secret_ne_quitte_le_serveur_websocket_rest_et_mcp(stack):
         assert items
         for item in items:
             no_gm_data(f"{user} /events", item)
+            if not late_refusal(item):
+                never_named(f"{user} /events {item.get('type')}", item, *NPCS)
             assert token("espion") not in json.dumps(item)
     # MCP de la table : l'état projeté ; les murs et la vision du groupe, réservés au MJ.
     session = state["session"]

@@ -926,7 +926,7 @@ def check_vision_door(d):
         d.gm_write('mj', 'POST', f"/tokens/{token.split('/', 1)[1]}/move", {'x': x, 'y': y, 'override_speed': True})
     d.gm_write('mj', 'PATCH', '/fog', {'enabled': False})
     d.gm_write('mj', 'POST', '/ambiance', {'ambiance': 'day'})
-    d.note('murs', porte=DOOR, secrete=SECRET_DOOR)
+    d.note('murs', porte=DOOR)
     d.gm_write('mj', 'PUT', '/walls', {'walls': vision_walls(door='closed'), 'lights': []})
     closed = d.table('mj', role, 'GET', '/state')
     if 'vision' not in closed:
