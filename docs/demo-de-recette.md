@@ -60,7 +60,7 @@ paquet Python `playwright` de la même version, absent de cette image), sur le s
 Le rapport met les étapes échouées **en tête**, avec leur capture, ou « capture : non disponible (<raison>) » avec
 la dernière ligne d'erreur de docker ou du navigateur ; code 1 s'il y en a, 0 sinon, 2 si le lancement est
 refusé. Il ne contient ni secret MJ de la démo ni lien d'invitation. `--casser <étape>` fait échouer une étape
-volontairement, pour vérifier le rapport. Durée mesurée sur la pile locale : environ 3 minutes pour les 21 étapes.
+volontairement, pour vérifier le rapport. Durée mesurée sur la pile locale : environ 3 minutes pour les 22 étapes.
 
 **Garde-fous de table** (passage `garde-fous`, YVE-188). Dans la partie au MJ IA, joueur1 pose une ligne sur le
 thème déclaré par le scénario (« Enfermement et étouffement »). Elle vaut pour la campagne de la partie seulement,
@@ -73,6 +73,14 @@ Le scénario de démo doit déclarer ce thème : après la fusion de rpg-codex #
 jour les fiches déjà semées). Sinon l'étape `garde-fous-avertissement` échoue (« avertissements [] »). Chaque
 exécution ajoute aussi un cas proposé au banc d'évaluation de gm-agents (la correction de joueur1) : à écarter avec
 `rpg-gm-agents bench-cases discard <id>`.
+
+**Effets visuels du combat** (passage `effets-de-combat`, YVE-216). Dans la partie au MJ humain, après le combat,
+l'étape `effets-de-combat-carte` vérifie que la séance a ses effets actifs et que la table a calculé l'effet de la
+dernière résolution (en général l'état « empoisonné »), sans que personne ne le demande : le MJ le rejoue (`POST /effects/replay`,
+404 s'il n'y en a pas). La fiole de gaz n'est qu'un gabarit de zone, sans résolution : elle n'a pas d'effet.
+Elle vérifie aussi que la licence JB2A est servie. `fx.played` ne passe que par le WebSocket : l'animation à l'écran,
+sur la vraie télé et les téléphones, se coche à la main. La recette de la pile réelle vérifie chaque écran, l'ennemi
+caché, les jets cachés et les appareils lents ([recette-effets-visuels.md](recette-effets-visuels.md)).
 
 ## Nouvel hôte de bout en bout (lot 7)
 

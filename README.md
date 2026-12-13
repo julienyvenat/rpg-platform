@@ -47,3 +47,5 @@ Et la recette des garde-fous de table : limites, avertissement anonyme, carte X,
 un tour de combat, voir [docs/recette-garde-fous.md](docs/recette-garde-fous.md).
 Et la recette des messages d'erreur guidés : fournisseur muet, image en échec, joueur et hôte déconnectés, signalement
 dans la page santé, voir [docs/recette-messages-guides.md](docs/recette-messages-guides.md).
+Et la recette des effets visuels de combat : combat complet au MJ IA, ennemi caché, jets cachés, codex arrêté, télé,
+téléphone et appareil lent, voir [docs/recette-effets-visuels.md](docs/recette-effets-visuels.md).
