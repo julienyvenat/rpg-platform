@@ -876,6 +876,102 @@ def check_loot(d):
     return "potion de soins remise par le MJ, visible dans l'inventaire de la fiche"
 
 
+# Passage « Murs et lumière » (CDC Murs, portes, vision et éclairage) : sur la carte de 20 × 10 cases de la partie au MJ
+# humain, un mur en x = 10, percé d'une porte fermée (y de 4 à 6) et d'une porte secrète (y de 8 à 9), sépare le groupe
+# de Gwen. La vision est calculée par la table : un joueur ne reçoit que ce que voit son personnage.
+DOOR, SECRET_DOOR, LANTERN = 'porte-du-phare', 'trappe-du-phare', 'lanterne-du-phare'
+GM_ONLY = {'secret', 'dc', 'discovered', 'senses', 'through_walls', 'spotted_by'}  # jamais chez un joueur
+
+
+def edge(x0, y0, x1, y1):
+    """Segment en cases de la carte 20 × 10, en fractions de l'image (contrat des murs de la table et du codex)."""
+    return [x0 / 20, y0 / 10, x1 / 20, y1 / 10]
+
+
+def vision_walls(door):
+    return [{'id': 'mur-nord', 'kind': 'wall', 'c': edge(10, 0, 10, 4)},
+            {'id': DOOR, 'kind': 'door', 'door': door, 'c': edge(10, 4, 10, 6)},
+            {'id': 'mur-sud', 'kind': 'wall', 'c': edge(10, 6, 10, 8)},
+            {'id': SECRET_DOOR, 'kind': 'door', 'door': 'closed', 'secret': True, 'dc': 25, 'c': edge(10, 8, 10, 9)},
+            {'id': 'mur-bas', 'kind': 'wall', 'c': edge(10, 9, 10, 10)}]
+
+
+def all_keys(value):
+    if isinstance(value, dict):
+        return set(value) | {k for item in value.values() for k in all_keys(item)}
+    return {k for item in value for k in all_keys(item)} if isinstance(value, list) else set()
+
+
+def creature(state, token):
+    """Pion `token/<uuid>` dans la vue d'un joueur. Un PNJ que le codex ne lui a pas révélé y arrive en « Créature
+    inconnue » (`codex:npc/unknown`), même vu : seul l'identifiant du pion dit lequel c'est."""
+    tokens = state.get('tokens') or {}
+    return next((t for t in (tokens.values() if isinstance(tokens, dict) else tokens) if t.get('id') == token), None)
+
+
+def cell(state, x, y, layer):
+    grid = (state.get('vision') or {}).get(layer)
+    return int(grid[y * state['map']['width'] + x]) if grid else None
+
+
+def check_vision_door(d):
+    g = d.games['mj']
+    role = g['players'][0]  # la magicienne humaine, sans vision dans le noir
+    hero = g['tokens'][role]
+    state = d.table('mj', g['gm'], 'GET', '/state')
+    if state.get('combat'):
+        d.gm_write('mj', 'POST', '/combat/end', {})
+    # Avant les murs, de jour et sans brouillard : la magicienne contre la porte, la guerrière derrière elle, Gwen au-delà.
+    for token, (x, y) in ((hero, (9, 4)), (g['tokens'][g['players'][1]], (8, 5)), (g['tokens'][GWEN], (14, 4))):
+        d.gm_write('mj', 'POST', f"/tokens/{token.split('/', 1)[1]}/move", {'x': x, 'y': y, 'override_speed': True})
+    d.gm_write('mj', 'PATCH', '/fog', {'enabled': False})
+    d.gm_write('mj', 'POST', '/ambiance', {'ambiance': 'day'})
+    d.note('murs', porte=DOOR, secrete=SECRET_DOOR)
+    d.gm_write('mj', 'PUT', '/walls', {'walls': vision_walls(door='closed'), 'lights': []})
+    closed = d.table('mj', role, 'GET', '/state')
+    if 'vision' not in closed:
+        raise Failed('carte avec murs sans vision calculée pour le joueur')
+    if creature(closed, g['tokens'][GWEN]):
+        raise Failed('Gwen, derrière le mur et la porte fermée, est envoyée au joueur')
+    doors = {door['id']: door for door in closed['vision'].get('doors') or []}
+    if (doors.get(DOOR) or {}).get('door') != 'closed':
+        raise Failed(f'porte fermée absente de la vue du joueur : {sorted(doors)}')
+    raw = json.dumps(closed)
+    if SECRET_DOOR in raw or GM_ONLY & all_keys(closed):
+        raise Failed(f'secret du MJ dans la vue du joueur : {sorted(GM_ONLY & all_keys(closed))}')
+    d.note('porte ouverte', role=role)
+    d.table('mj', role, 'POST', '/doors/use', {
+        'operation_id': str(uuid4()), 'expected_version': closed['version'], 'wall_id': DOOR, 'token_id': hero},
+        what='la joueuse ouvre la porte')
+    opened = d.table('mj', role, 'GET', '/state')
+    if not creature(opened, g['tokens'][GWEN]):
+        raise Failed('porte ouverte, Gwen reste invisible au joueur')
+    return ('derrière le mur, Gwen et la porte secrète ne sont pas envoyées au joueur ; la porte fermée bloque la vue, '
+            'ouverte d’un clic par la joueuse, elle laisse voir Gwen')
+
+
+def check_vision_lantern(d):
+    g = d.games['mj']
+    role, other = g['players']
+    bandit = BANDITS[0]
+    d.gm_write('mj', 'POST', f"/tokens/{g['tokens'][bandit].split('/', 1)[1]}/move", {'x': 16, 'y': 7, 'override_speed': True})
+    # Une lanterne au fond de la salle ; sous terre, il n'y a pas d'autre lumière. Gwen, à 20 ft au moins, reste dans le noir.
+    d.gm_write('mj', 'PUT', '/walls', {'walls': vision_walls(door='open'), 'lights': [
+        {'id': LANTERN, 'x': 16.5 / 20, 'y': 8.5 / 10, 'bright': 10, 'dim': 20}]})
+    d.gm_write('mj', 'POST', '/ambiance', {'ambiance': 'underground'})
+    dark = d.table('mj', role, 'GET', '/state')
+    lit, gwen = creature(dark, g['tokens'][bandit]), creature(dark, g['tokens'][GWEN])
+    if not lit or cell(dark, 16, 7, 'light') != 2:
+        raise Failed(f"le naufrageur sous la lanterne n'est pas vu en pleine lumière : {cell(dark, 16, 7, 'light')}")
+    if gwen or cell(dark, 14, 4, 'light') != 0:
+        raise Failed(f"Gwen, hors de portée de la lanterne, n'est pas dans le noir pour la magicienne : "
+                     f"{cell(dark, 14, 4, 'light')}")
+    if not creature(d.table('mj', other, 'GET', '/state'), g['tokens'][GWEN]):
+        raise Failed('la guerrière naine, qui voit dans le noir, ne voit pas Gwen')
+    return ('sous terre, la lanterne n’éclaire qu’autour d’elle : le naufrageur en pleine lumière est vu, Gwen dans le '
+            'noir ne l’est pas par la magicienne, mais l’est par la guerrière naine qui voit dans le noir')
+
+
 def check_recap(d):
     g = d.games['ia']
     for role, text in AI_ACTIONS['fin']:
@@ -955,6 +1051,8 @@ CHECKS = {
     'combat-etat': ('mj', 'mj', check_condition),
     'effets-de-combat-carte': ('mj', 'mj', check_combat_effects),
     'butin-objet': ('mj', 'mj', check_loot),
+    'vision-porte': ('mj', 'mj', check_vision_door),
+    'vision-lanterne': ('mj', 'mj', check_vision_lantern),
     'fin-recapitulatif': ('ia', 'ia', check_recap),
     'fin-memoire': ('ia', 'ia', check_memory),
 }
