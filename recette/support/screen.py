@@ -11,11 +11,13 @@ from websockets.sync.client import connect
 class Listener:
     """Écran d'un membre branché sur le WebSocket de la table ; note chaque événement à sa réception."""
 
-    def __init__(self, stack, user, session):
+    def __init__(self, stack, user, session, view=None):
+        """`view="tv"` : la vue télé du compte (écran partagé, ce que voit le groupe)."""
         url = stack.urls["table"].replace("http:", "ws:") + f"/api/v1/sessions/{session}/ws"
         self.ws = connect(url, additional_headers={"Authorization": "Bearer " + stack.user_token(user, "table")},
                           subprotocols=["rpg-table.v1"])
-        self.ws.send(json.dumps({"v": 1, "type": "resume", "request_id": str(uuid4()), "payload": {"after_seq": 0}}))
+        payload = {"after_seq": 0} | ({"view": view} if view else {})
+        self.ws.send(json.dumps({"v": 1, "type": "resume", "request_id": str(uuid4()), "payload": payload}))
         self.events, self.stopped = [], threading.Event()
         self.thread = threading.Thread(target=self.read, daemon=True)
         self.thread.start()

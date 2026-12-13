@@ -1,7 +1,7 @@
 """Démo de recette jouée par des joueurs simulés (CDC « Parcours jusqu'à la première séance et démo de recette », lot 1).
 
 Aucun service, conteneur ni réseau : les vérifications sont remplacées par des fausses, la table par un faux qui demande
-des dés, docker par un faux exécuteur. Le jeu réel des 21 étapes se rejoue sur la pile locale :
+des dés, docker par un faux exécuteur. Le jeu réel des 22 étapes se rejoue sur la pile locale :
 `scripts/recette-demo.py local` (docs/demo-de-recette.md).
 """
 import contextlib
@@ -26,7 +26,8 @@ NOW = datetime(2026, 12, 4, 15, 0, tzinfo=timezone.utc)
 STEPS = rd.checklist()
 DEMO = {'scenario': 'scenario/phare-des-brumes',
         'passages': [{'id': p, 'enabled': p != 'pupitre', 'title': {'fr': p.title(), 'en': p}}
-                     for p in ('arrivee', 'garde-fous', 'taverne', 'sentier', 'porte', 'combat', 'butin', 'fin', 'pupitre')]}
+                     for p in ('arrivee', 'garde-fous', 'taverne', 'sentier', 'porte', 'combat', 'effets-de-combat', 'butin',
+                               'fin', 'pupitre')]}
 
 
 def demo(**kw):
@@ -111,6 +112,35 @@ def test_l_etat_s_affiche_sur_le_pion_du_personnage_vu_par_lui_et_par_les_autres
     seen['joueur1'] = []
     with pytest.raises(rd.Failed, match='pion non, fiche oui'):
         rd.check_condition(d)
+
+
+def test_l_effet_du_combat_existe_sans_que_personne_le_demande():
+    """Passage `effets-de-combat` : le rejeu du MJ prouve que la table a calculé l'effet ; 404 sinon."""
+    d, calls = demo(), []
+    d.games['mj'] = {'gm': 'mj'}
+    answers = {'/state': (200, {'effects': {'enabled': True, 'reduced': False}}),
+               '/effects/replay': (200, {'event_id': 'e5c1b0de-0000-4000-8000-000000000000'})}
+
+    def table(game, role, method, path, body=None, what=None, **kw):
+        calls.append((role, method, path))
+        status, value = answers[path]
+        if status != 200:
+            raise rd.Failed(f'{what} : HTTP {status}')
+        return value
+    d.table = table
+    d.team = {'mj': type('Member', (), {'api': lambda self, *a: (200, None)})()}
+    assert 'rejoué (e5c1b0de…)' in rd.check_combat_effects(d)
+    assert ('mj', 'POST', '/effects/replay') in calls
+    answers['/effects/replay'] = (404, None)
+    with pytest.raises(rd.Failed, match='aucun effet calculé'):
+        rd.check_combat_effects(d)
+    answers['/effects/replay'] = (200, {'event_id': 'e5c1b0de-0000-4000-8000-000000000000'})
+    d.team = {'mj': type('Member', (), {'api': lambda self, *a: (404, None)})()}
+    with pytest.raises(rd.Failed, match='licence JB2A non servie'):
+        rd.check_combat_effects(d)
+    answers['/state'] = (200, {'effects': {'enabled': False, 'reduced': False}})
+    with pytest.raises(rd.Failed, match='réglages des effets'):
+        rd.check_combat_effects(d)
 
 
 class FakeMember:
@@ -538,7 +568,7 @@ def test_tout_reussi_le_rapport_le_dit_en_tete(monkeypatch):
     d = demo()
     d.run_steps(STEPS, {p['id']: True for p in DEMO['passages']})
     r = rd.result(label='l', mode='local', seed=1, broken=None, started=NOW, seconds=60, demo=d, commits={})
-    assert rd.render(r).splitlines()[2].startswith('**Démo de recette : RÉUSSIE** — 21 étapes réussies, 0 échouées')
+    assert rd.render(r).splitlines()[2].startswith('**Démo de recette : RÉUSSIE** — 22 étapes réussies, 0 échouées')
 
 
 # ------------------------------------------------------------------------------------------------ mode manuel (PRS-16)

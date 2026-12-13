@@ -841,6 +841,26 @@ def check_condition(d):
     return "personnage empoisonné : l'état s'affiche sur sa fiche et sur son pion"
 
 
+def check_combat_effects(d):
+    """Effets visuels de combat (CDC Effets visuels, EV-5 et EV-7) : la table tire un plan d'effets de chaque résolution
+    du combat (attaque, sauvegarde et état « empoisonné »), sans que personne ne le demande. La fiole de gaz n'est qu'un
+    gabarit de zone (aucune résolution) : elle n'a pas d'effet. `fx.played` ne passe que par le WebSocket (ce script
+    n'utilise que la bibliothèque standard) : le rejeu du MJ prouve qu'un plan existe pour cette séance (404 sinon) ;
+    l'effet à l'écran se coche à la main, et la recette de la pile réelle (recette/test_effets_visuels.py) vérifie
+    chaque écran."""
+    gm = d.games['mj']['gm']
+    effects = d.table('mj', gm, 'GET', '/state').get('effects')
+    if effects != {'enabled': True, 'reduced': False}:
+        raise Failed(f'réglages des effets de la séance : {effects}')
+    d.note('rejeu')
+    replayed = d.table('mj', gm, 'POST', '/effects/replay', {},
+                       what="rejouer le dernier effet (404 : aucun effet calculé pendant le combat)")
+    status, _ = d.team[gm].api('GET', 'table', '/static/fx/jb2a/LICENSE-JB2A.txt')  # texte : seul le statut compte
+    if status != 200:
+        raise Failed(f'licence JB2A non servie (/static/fx/jb2a/LICENSE-JB2A.txt : HTTP {status})')
+    return f"dernier effet du combat calculé par la table et rejoué ({replayed['event_id'][:8]}…) ; licence JB2A servie"
+
+
 def check_loot(d):
     g = d.games['mj']
     role = g['players'][0]
@@ -933,6 +953,7 @@ CHECKS = {
     'combat-attaque': ('mj', 'mj', check_attack),
     'combat-zone': ('mj', 'mj', check_zone),
     'combat-etat': ('mj', 'mj', check_condition),
+    'effets-de-combat-carte': ('mj', 'mj', check_combat_effects),
     'butin-objet': ('mj', 'mj', check_loot),
     'fin-recapitulatif': ('ia', 'ia', check_recap),
     'fin-memoire': ('ia', 'ia', check_memory),
