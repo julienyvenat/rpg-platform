@@ -50,20 +50,21 @@ Les tests forment un seul parcours : ne jamais en lancer un seul avec `-k`.
 
 ## Résultat (13/12/2026, `main` de chaque dépôt + les correctifs ci-dessous)
 
-`13 passed in 268.65s`, machine chargée (charge 6 à 7 pour 4 cœurs, sans GPU).
+`13 passed in 175.55s`, machine chargée (charge 6 à 7 pour 4 cœurs, sans GPU).
 
 | Mesure | Sans murs | 500 murs, 30 lumières |
 |---|---|---|
-| Vision des écrans joueurs (médiane, minimum) | 0,7 ms | 14,1 ms (13,2 ms) |
-| Commande de déplacement (médiane) | 1,015 s | 1,017 s |
-| Jusqu'aux écrans d'alice et de la télé (médiane) | 1,199 s | 1,208 s |
+| Vision des écrans joueurs (médiane, minimum) | 1,4 ms | 15,5 ms (13,0 ms) |
+| Commande de déplacement (médiane) | 0,983 s | 1,039 s |
+| Jusqu'aux écrans d'alice et de la télé (médiane) | 1,115 s | 1,227 s |
 
-- Contrôle des fuites : 45 messages WebSocket relus par écran (alice, dave, télé), aucune fuite.
-- Crochetage (DD 12) : réussi du premier coup (total 12) ; aux passages précédents, au deuxième ou au troisième essai.
-- Relecture du narrateur : refus en retard (301 à 373 ms, plafond d'environ 300 ms), corrigé au tour suivant.
-- Navigateur : 4 pions sur le téléphone d'alice, 5 sur la télé, 7 chez le MJ. Calque de vision à 0 à 3 images par
-  seconde : sans GPU, il passe en nuages fixes, repli prévu au §7 ; les 30 et 60 images par seconde se vérifient sur les
-  vrais écrans.
+- Contrôle des fuites : 45 messages WebSocket relus par écran (alice, dave, télé). Aucune fuite, sauf la narration
+  refusée en retard du test 4 (voir l'écart relevé ci-dessous).
+- Crochetage (DD 12) : réussi du premier coup (total 13) ; à d'autres passages, au deuxième ou au troisième essai.
+- Relecture du narrateur : refus en retard (301 ms ; jusqu'à 373 ms à d'autres passages), corrigé au tour suivant.
+- Navigateur : 4 pions sur le téléphone d'alice, 5 sur la télé, 7 chez le MJ. Calque de vision à 1 ou 2 images par
+  seconde (0 à 3 selon les passages) : sans GPU, il passe en nuages fixes, repli prévu au §7. Les 30 et 60 images par
+  seconde se vérifient sur les vrais écrans.
 - Sur cette machine, chaque route de la table prend une à plusieurs secondes : le hub et la charge dominent la durée de
   bout en bout, et les murs n'y ajoutent rien de mesurable. Hors pile, le test de rpg-table
   (`tests/test_vision.py`) mesure 40 ms sans murs et 70 ms avec, écriture comprise.
@@ -71,11 +72,21 @@ Les tests forment un seul parcours : ne jamais en lancer un seul avec `-k`.
 ## Écarts trouvés et corrigés
 
 - **rpg-gm-agents** : sur une carte avec murs, la liste des pions donnée au narrateur et à l'arbitre nommait toutes les
-  créatures publiques, y compris celles qu'aucun personnage ne perçoit (MV-29). Elles sont traitées comme des pions du
-  MJ seul.
+  créatures publiques, y compris celles qu'aucun personnage ne perçoit (MV-29). Elles sont comptées, jamais nommées,
+  sans interdire à l'arbitre de déclarer un combat. Si la vision d'une carte avec murs est illisible, aucune créature
+  n'est nommée.
 - **rpg-table** : `secret_door_noticed`, `vision_failed`, `vision_drawing_failed` et `route_failed` passaient par un
   logger de bibliothèque : l'événement de la porte remarquée était perdu, les erreurs devenaient un « library_event »
   anonyme. Ils passent par `log_event`.
 - **rpg-table** : à la première connexion, la table envoie l'état courant puis rejoue l'historique depuis le début, et
   chaque état rejoué remplaçait l'état affiché. Sous charge, la télé restait plus de 30 s en narration sur un état ancien
   (la relecture interroge le hub pour chaque message). Un état plus ancien que celui affiché est ignoré.
+
+## Écart relevé, non corrigé ici
+
+- **Relecture en retard (rpg-gm-agents, CDC Garde-fous GF-19)** : à chaque passage, le refus de la narration qui nomme
+  le chef est arrivé en retard (301 à 373 ms, pour un plafond d'environ 300 ms sur une machine chargée). Le tour était
+  déjà parti : alice, dave et la télé ont reçu cette narration avant sa correction au tour suivant. Le test 8 ne tolère
+  que ce texte-là, et seulement s'il est refusé en retard. Depuis le correctif de rpg-gm-agents, le narrateur ne reçoit
+  plus le nom d'une créature que personne ne voit : pour nommer le chef, un vrai modèle devrait le tirer d'ailleurs
+  (mémoire, scénario). La relecture reste le dernier filet, avec le délai que lui laisse le CDC Garde-fous.

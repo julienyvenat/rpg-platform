@@ -531,6 +531,7 @@ def test_3_le_couloir_sombre_la_torche_et_l_ennemi_en_silhouette(stack):
 
 
 # ---------------------------------------------------------------- MV-29 : le MJ IA ne raconte que ce qui est vu
+REFUSED = "Le Chef des naufrageurs vous observe depuis la salle du fond, un sourire mauvais aux lèvres."  # refusée
 def act(stack, text, user="alice"):
     """Action d'un joueur ; rend l'action une fois le tour du MJ IA terminé."""
     action = table(stack, user, "POST", "/actions", json={
@@ -569,8 +570,7 @@ def test_4_le_mj_ia_connait_la_vision_de_chaque_personnage_et_ne_raconte_que_ce_
     act(stack, "Je tends l'oreille.")
     mark = marks()
     before = len(stack.command("gm-agents", op="role_prompts", role="narrator")["prompts"])
-    gm_script(stack, "narrator",
-              "Le Chef des naufrageurs vous observe depuis la salle du fond, un sourire mauvais aux lèvres.\nCITE {}",
+    gm_script(stack, "narrator", REFUSED + "\nCITE {}",
               "Au fond du couloir, à la lisière de la torche, une forme indistincte remue.\nCITE {}")
     gm_script(stack, "safety", {"answers": [{"question": 1, "yes": True}]})
     act(stack, "Je scrute le fond du couloir.")
@@ -703,7 +703,11 @@ def test_8_aucun_secret_ne_quitte_le_serveur_websocket_rest_et_mcp(stack):
         events = [event for _, event in state["screens"][name].events[start:]]
         for index, event in enumerate(events):
             no_gm_data(f"{name} WS {index} {event['type']}", event)
-            if event["type"] != "agent.narration":  # le texte du MJ IA : relu au test 4 (refus tardif possible)
+            # Seule exception : la narration du test 4 qui nomme le chef, si la relecture l'a refusée en retard (GF-19) ;
+            # partie avant le refus, elle est corrigée au tour suivant (écart relevé, docs/recette-murs-vision.md).
+            late = state["review"][-1][0] == "late_refused" and event["type"] == "agent.narration" \
+                and ((event.get("payload") or {}).get("data") or {}).get("text") == REFUSED
+            if not late:
                 never_named(f"{name} WS {event['type']}", event, *NPCS)  # noms et identifiants du codex
             assert token("espion") not in json.dumps(event), (name, event["type"])  # jamais perçu par personne
         # Pas un mot de la porte secrète avant sa découverte, du chef avant l'ouverture de sa porte, du trésorier avant
@@ -739,7 +743,7 @@ def test_8_aucun_secret_ne_quitte_le_serveur_websocket_rest_et_mcp(stack):
         assert refused.get("isError") or "code" in refused, (name, refused)
     # Codex : la carte montrée aux joueurs, sans murs, lumières ni rapport d'import (REST et MCP).
     seen = codex(stack, "GET", f"/maps/{MAP.split('/')[1]}", user="alice", params={"campaign_ref": state["campaign"]}).json()
-    assert not {"walls", "lights", "origin"} & set(seen) or not (seen.get("walls") or seen.get("lights")), seen.keys()
+    assert not {"walls", "lights", "origin"} & set(seen), sorted(seen)
     no_gm_data("codex carte", seen)
     tool = mcp(stack, "alice", "codex", "get_map", {"universe_id": UNIVERSE.split("/")[1], "map_id": MAP,
                                                     "campaign_ref": state["campaign"]})
