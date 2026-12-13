@@ -60,7 +60,7 @@ paquet Python `playwright` de la même version, absent de cette image), sur le s
 Le rapport met les étapes échouées **en tête**, avec leur capture, ou « capture : non disponible (<raison>) » avec
 la dernière ligne d'erreur de docker ou du navigateur ; code 1 s'il y en a, 0 sinon, 2 si le lancement est
 refusé. Il ne contient ni secret MJ de la démo ni lien d'invitation. `--casser <étape>` fait échouer une étape
-volontairement, pour vérifier le rapport. Durée mesurée sur la pile locale : environ 3 minutes pour les 24 étapes.
+volontairement, pour vérifier le rapport. Durée mesurée sur la pile locale : environ 3 minutes pour les 25 étapes.
 
 **Garde-fous de table** (passage `garde-fous`, YVE-188). Dans la partie au MJ IA, joueur1 pose une ligne sur le
 thème déclaré par le scénario (« Enfermement et étouffement »). Elle vaut pour la campagne de la partie seulement,
@@ -81,6 +81,13 @@ dernière résolution (en général l'état « empoisonné »), sans que personn
 Elle vérifie aussi que la licence JB2A est servie. `fx.played` ne passe que par le WebSocket : l'animation à l'écran,
 sur la vraie télé et les téléphones, se coche à la main. La recette de la pile réelle vérifie chaque écran, l'ennemi
 caché, les jets cachés et les appareils lents ([recette-effets-visuels.md](recette-effets-visuels.md)).
+
+**Inventaire de groupe** (passage `inventaire-de-groupe`, YVE-210). Dans la partie au MJ humain, le MJ pose un butin
+trouvé (« Coffre du gardien » : une lanterne à capuchon du SRD et 12 po) et ouvre le partage. joueur1 et joueur2
+réclament la lanterne puis touchent « J'ai fini » ; si la table ne les voit pas présents, le MJ partage. L'étape
+`inventaire-de-groupe-partage` vérifie un d20 par réclamant, le plus haut gagnant, une seule lanterne dans
+l'inventaire du groupe et 12 po de plus dans la caisse commune. Commerce, objets inconnus et poids sont vérifiés par la
+recette de la pile réelle ([recette-butin-commerce.md](recette-butin-commerce.md)).
 
 **Murs et lumière** (passage `vision`, YVE-199). Dans la partie au MJ humain, le MJ pose sur la carte de 20 × 10 cases
 un mur en x = 10, percé d'une porte fermée et d'une porte secrète (DD 25), avec Gwen de l'autre côté, de jour et sans

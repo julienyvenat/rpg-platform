@@ -51,3 +51,6 @@ Et la recette des effets visuels de combat : combat complet au MJ IA, ennemi cac
 téléphone et appareil lent, voir [docs/recette-effets-visuels.md](docs/recette-effets-visuels.md).
 Et la recette des murs, portes, vision et éclairage : donjon importé, couloir sombre, portes secrète et verrouillée,
 ennemi en silhouette, contrôle des fuites et carte de référence, voir [docs/recette-murs-vision.md](docs/recette-murs-vision.md).
+Et la recette du butin et du commerce : combat puis butin préparé, partage avec un dé en cas de conflit, poids,
+identification d'un objet inconnu, achat marchandé et vente chez un marchand, voir
+[docs/recette-butin-commerce.md](docs/recette-butin-commerce.md).
