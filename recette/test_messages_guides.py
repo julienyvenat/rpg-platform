@@ -139,6 +139,11 @@ def silent(stack, calls):
     stack.command("gm-agents", op="silent", calls=calls)
 
 
+def all_silences_spent(stack):
+    """Chaque requête muette a frappé le tour visé : aucune ne reste pour une autre requête plus tard."""
+    assert stack.command("gm-agents", op="silent")["left"] == 0
+
+
 def op(**body):
     return {"operation_id": str(uuid4()), **body}
 
@@ -202,6 +207,13 @@ def screen(stack, user):
     return state["screens"][user]
 
 
+def disconnect(user):
+    """Coupe l'écran d'un membre ; ses événements reçus restent relus par le test 11 (ME-3)."""
+    closed = state["screens"].pop(user)
+    closed.close()
+    state.setdefault("closed", []).append((user, closed))
+
+
 def seq(screen_):
     return max((event.get("seq") or 0 for _, event in screen_.events), default=0)
 
@@ -263,6 +275,7 @@ def test_1_fournisseur_lent_message_d_attente_puis_nouvel_essai(stack):
     assert all(not (p.get("data") or {}) for p in payloads(alice, mark, "agent.provider.waiting")
                + payloads(alice, mark, "agent.provider.retrying")), "trames d'attente vides pour les joueurs"
     assert "ai.provider_relief" not in seen and "agent.error" not in seen
+    all_silences_spent(stack)
     state["waiting_turn_s"] = round(time.monotonic() - begin, 1)
 
 
@@ -270,7 +283,10 @@ def test_2_fournisseur_coupe_releve_vers_la_cle_d_alice_sans_blocage(stack):
     alice = state["screens"]["alice"]
     mark = alice.mark()
     silent(stack, 2)  # l'appel et son nouvel essai restent muets
+    begin = time.monotonic()
     act(stack, "Je demande au passeur s'il a vu un navire cette nuit.")
+    assert time.monotonic() - begin < 2 * SILENCE_S + 30  # jamais bloqué : deux silences, puis la relève répond
+    all_silences_spent(stack)
     seen = types(alice, mark)
     assert {"agent.provider.waiting", "agent.provider.retrying", "ai.provider_relief"} <= set(seen), seen
     relief = payloads(alice, mark, "ai.provider_relief")[-1]
@@ -291,6 +307,7 @@ def test_3_l_hote_reessaie_en_un_clic(stack):
     value = finished(stack, retried["retried"])  # la copie du tour, sous une nouvelle opération
     assert value["status"] == "completed", value
     state["retry"] = retried["retried"]
+    all_silences_spent(stack)
     assert "agent.narration" in types(alice, mark)
 
 
@@ -299,8 +316,11 @@ def test_4_releve_epuisee_le_mj_humain_prend_la_main_puis_rend_au_mj_ia(stack):
     mark = alice.mark()
     silent(stack, 2)  # la clé d'alice, dernier maillon, se tait aussi : plus de relève
     rid = str(uuid4())
+    begin = time.monotonic()
     action = submit(stack, "Je hèle le gardien du phare.").json()["action_id"]
     value = finished(stack, action)
+    assert time.monotonic() - begin < 2 * SILENCE_S + 30  # la main passe à l'hôte sans attendre le délai de la table
+    all_silences_spent(stack)
     assert value["status"] == "failed" and value.get("error_code") == "ai_gm_handed_over", value
     alice.wait(mark, "console.taken_over", timeout=15)  # l'hôte a la main (annoncé juste après la fin du tour)
     seen = types(alice, mark)
@@ -326,6 +346,7 @@ def test_5_passer_a_la_releve_puis_reprendre_en_mj_humain_en_un_clic(stack):
     assert finished(stack, first)["status"] in ("cancelled", "failed")
     assert finished(stack, relieved["retried"])["status"] == "completed"  # rejoué avec la clé suivante
     state["relieve"] = relieved["retried"]
+    all_silences_spent(stack)
     relief = [p.get("data") or p for p in payloads(alice, mark, "ai.provider_relief")]
     assert any(r.get("outcome") == "key" and r.get("member") == "alice" for r in relief), relief
     # « Reprendre en MJ humain », puis retour au MJ IA.
@@ -355,8 +376,7 @@ def test_6_image_en_echec_visuel_de_remplacement_puis_vraie_image(stack):
     assert shown["payload"]["pending_id"] == pending  # visuel de remplacement sur les écrans
     _, published = alice.wait(mark, "media.published", timeout=90,
                               where=lambda event: (event.get("payload") or {}).get("pending_id") == pending)
-    asset = published["payload"].get("asset_ref") or published["payload"].get("asset_id")
-    assert asset, published
+    assert published["payload"]["asset_ref"].startswith("media:asset/"), published  # la vraie image, regénérée
     assert not [p for p in table(stack, "alice", "GET", "/media").json().get("pending") or []
                 if p.get("pending_id") == pending]
     assert "media.dropped" not in types(alice, mark)
@@ -390,7 +410,7 @@ def test_7_joueur_deconnecte_pendant_son_tour_pause_retour_puis_tour_passe(stack
     dave = state["screens"]["dave"]
     # 1. alice perd sa connexion pendant son tour, puis revient avant le délai : pause, puis reprise.
     mark = dave.mark()
-    state["screens"].pop("alice").close()
+    disconnect("alice")
     _, paused = dave.wait(mark, "turn.paused", timeout=15)
     assert paused["payload"]["token_id"] == mine and paused["payload"]["seconds"] == PAUSE_S
     alice = screen(stack, "alice")
@@ -399,7 +419,7 @@ def test_7_joueur_deconnecte_pendant_son_tour_pause_retour_puis_tour_passe(stack
     # 2. Elle reperd sa connexion et ne revient pas : au bout du délai, la table passe son tour.
     last = seq(alice)
     mark = dave.mark()
-    state["screens"].pop("alice").close()
+    disconnect("alice")
     _, paused = dave.wait(mark, "turn.paused", timeout=15)
     begin = time.monotonic()
     _, resumed = dave.wait(mark, "turn.resumed", timeout=PAUSE_S + 20)
@@ -437,10 +457,11 @@ def stand_in_is(screen_, mark, who, timeout=15):
 
 
 def test_8_hote_deconnecte_le_remplacant_tient_ses_boutons_puis_les_rend(stack):
+    # Ordre de relève fixé par l'hôte : c'est le MJ suivant que le remplaçant pourra annoncer.
     table(stack, "admin", "PUT", "/console/relief", json=op(order=[{"kind": "human", "subject": stack.hub["admin"]}]))
     alice, dave = state["screens"]["alice"], state["screens"]["dave"]
     mark, seen = dave.mark(), alice.mark()
-    state["screens"].pop("admin").close()
+    disconnect("admin")
     stand_in_is(dave, mark, stack.hub["dave"])
     stand_in_is(alice, seen, stack.hub["dave"])  # tous les écrans savent l'hôte absent (message `host_away`)
     # Le remplaçant désigné peut relancer la préparation de l'hôte et annoncer la relève ; un autre joueur, non.
@@ -455,6 +476,7 @@ def test_8_hote_deconnecte_le_remplacant_tient_ses_boutons_puis_les_rend(stack):
     stand_in_is(dave, mark, None)
     table(stack, "admin", "POST", "/console/relief/decision", json=op(decision="cancel"))
     assert table(stack, "dave", "POST", "/console/relief/announce", json=op(), expect=None).status_code == 403
+    assert table(stack, "dave", "POST", "/prepare", json={"lang": "fr"}, expect=None).status_code == 403
     act(stack, "Je redescends l'escalier du phare.")  # la partie continue
 
 
@@ -515,9 +537,12 @@ def test_10_parcours_navigateur_attente_image_et_passage_de_main(stack):
             read(player, host)
             waiting.wait_for(state="hidden", timeout=90000)
             # Plus de relève : le MJ IA passe la main ; le joueur et l'hôte lisent un message guidé, jamais un code.
-            silent(stack, 4)
+            # Depuis le test 5, la partie joue avec la clé d'alice (« Reprendre en MJ humain » puis reprise ne ramène pas
+            # une clé relevée) : son appel et son nouvel essai muets suffisent à épuiser la relève.
+            silent(stack, 2)
             action = submit(stack, "Je cours vers le phare.").json()["action_id"]
             assert finished(stack, action)["status"] == "failed"
+            all_silences_spent(stack)
             player.get_by_text("Le MJ IA a passé la main").first.wait_for(timeout=20000)
             read(player, host)
             command(stack, "/console/ai/resume")
@@ -552,8 +577,8 @@ def catalogue():
 
 
 def test_11_aucune_panne_ne_montre_de_code_ni_de_trace_au_joueur_ou_a_l_hote(stack):
-    known = catalogue()
-    for user, screen_ in state["screens"].items():
+    known, checked = catalogue(), set()
+    for user, screen_ in [*state["screens"].items(), *state.get("closed", [])]:
         for _, event in screen_.events:
             text = json.dumps(event, ensure_ascii=False)
             assert "Traceback" not in text and 'File "' not in text, (user, text[:300])
@@ -562,6 +587,10 @@ def test_11_aucune_panne_ne_montre_de_code_ni_de_trace_au_joueur_ou_a_l_hote(sta
             codes = [value for key in ("code", "error_code") for value in (payload.get(key), data.get(key)) if value]
             for code in codes:  # chaque code reçu devient un cas du catalogue (texte guidé), jamais affiché tel quel
                 assert code in known, (user, event["type"], code)
+                checked.add(code)
+    assert "ai_gm_handed_over" in checked, checked  # les pannes de la recette ont bien porté des codes jusqu'aux écrans
+    if "pages" not in state:
+        pytest.fail("écrans réels non relus : le parcours navigateur (test 10) a été ignoré")
     for user, texts in state.get("pages", {}).items():  # ce que les écrans ont vraiment affiché (test 10)
         for text in texts:
             assert not CODE.search(text) and "Traceback" not in text and "HTTP" not in text, (user, CODE.search(text))

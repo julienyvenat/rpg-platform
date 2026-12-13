@@ -11,7 +11,8 @@ par ligne, une réponse JSON) :
       script (éléments du FakeProvider : texte, ou {"tool_calls": [{"tool", "arguments"}]}) au lieu d'appeler son fournisseur
   {"op": "studio_keys"}  -> {"keys": [[fournisseur, clé]] reçus du Studio}, pour vérifier que c'est la clé du membre
   {"op": "silent", "calls": 2}  -> les 2 prochaines requêtes au modèle (fournisseur du serveur ou clé d'un membre) ne
-      répondent jamais : fournisseur muet, que la vigie du tour abandonne (recette des messages d'erreur guidés) ; 0 lève
+      répondent jamais : fournisseur muet, que la vigie du tour abandonne (recette des messages d'erreur guidés) ;
+      `calls: 0` rétablit les réponses ; sans `calls`, rend seulement {"left": requêtes muettes restantes}
   {"op": "role_prompts", "role": "narrator"}  -> {"prompts": messages de chaque requête de ce rôle, dans l'ordre}
   {"op": "script", "role": "arbiter", "items": [...]}  -> les prochaines requêtes de ce rôle (`router`, `arbiter`,
       `narrator`…) reçoivent ces réponses, une chacune (éléments du FakeProvider), avant de revenir au fournisseur réactif :
@@ -124,8 +125,9 @@ for line in sys.stdin:
         scripted.setdefault(command["role"], []).extend(command["items"])
         out = {"ok": True}
     elif command["op"] == "silent":
-        silent["calls"] = int(command["calls"])
-        out = {"ok": True}
+        if "calls" in command:
+            silent["calls"] = int(command["calls"])
+        out = {"left": silent["calls"]}
     elif command["op"] == "studio_keys":
         out = {"keys": studio_keys}
     else:

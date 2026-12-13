@@ -34,7 +34,7 @@ Code : `recette/test_messages_guides.py`, un test par étape, dans l'ordre du pa
 | `test_8_hote_deconnecte…` (§13, ME-15) | L'hôte se déconnecte : tous les écrans reçoivent `stand_in` = dave. dave peut annoncer la relève et relancer la préparation de l'hôte ; alice, non (403). L'hôte revient : `stand_in` nul, il annule la relève annoncée, dave n'a plus les boutons. La partie continue. |
 | `test_9_un_signalement…` (§13, §14-3, ME-8 à ME-10) | alice signale depuis la table avec l'identifiant de sa requête refusée ; la page admin du hub le montre (compte, écran, phrase, identifiant), et son filtre « journaux du moment » rend les lignes de cette requête dans le collecteur. Réservé à la session navigateur de l'admin. |
 | `test_10_parcours_navigateur…` (§13) | Dans un vrai navigateur, alice et l'hôte voient « Le narrateur reprend son souffle… », le joueur voit le visuel de remplacement de l'image puis l'image, et « Le MJ IA a passé la main… » quand plus personne ne peut prendre la relève. |
-| `test_11_aucune_panne…` (§13, ME-3) | Tous les événements reçus par les écrans d'alice, dave et l'hôte : aucune trace, et chaque code d'erreur reçu est un cas du catalogue des messages guidés (rpg-table `frontend/src/guided/catalogue.json`). Les écrans relus au test 10 n'affichent ni code (`mot_mot`), ni trace, ni « HTTP ». |
+| `test_11_aucune_panne…` (§13, ME-3) | Tous les événements reçus par les écrans d'alice, dave et l'hôte, écrans coupés compris : aucune trace, et chaque code d'erreur reçu est un cas du catalogue des messages guidés (rpg-table `frontend/src/guided/catalogue.json`) ; `ai_gm_handed_over` doit y être passé. Les écrans relus au test 10 n'affichent ni code (`mot_mot`), ni trace, ni « HTTP » ; sans navigateur, ce test échoue. |
 
 ## Lancer la recette
 
@@ -48,8 +48,12 @@ Les tests forment un seul parcours : ne jamais en lancer un seul avec `-k`.
 
 ## Résultat (13/12/2026, `main` de chaque dépôt + le correctif ci-dessous)
 
-`12 passed in 261.32s`. Tour avec un appel muet (attente, puis nouvel essai) : 11,4 s avec la vigie raccourcie.
-Signalement : 8 lignes de journaux retrouvées par son identifiant de requête.
+`12 passed in 255.56s`. Tour avec un appel muet (attente, puis nouvel essai) : 10,9 s avec la vigie raccourcie.
+Signalement : 8 lignes de journaux retrouvées par son identifiant de requête. Après chaque panne, la recette vérifie que
+toutes les requêtes muettes ont frappé le tour visé (aucune ne reste pour une autre requête).
+
+Attention en écrivant une panne : après « Reprendre en MJ humain » puis la reprise, la partie garde la clé relevée
+(rpg-gm-agents `docs/member-providers.md`) ; seule une reprise après un passage de main repart de la clé de l'hôte.
 
 ## Écart trouvé et corrigé
 
