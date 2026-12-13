@@ -45,3 +45,5 @@ Il joue aussi la recette de la page santé : panne simulée de gm-agents en part
 page admin et rétention 14/60 jours, voir [docs/recette-sante.md](docs/recette-sante.md).
 Et la recette des garde-fous de table : limites, avertissement anonyme, carte X, PNJ mort refusé, corriger et annuler
 un tour de combat, voir [docs/recette-garde-fous.md](docs/recette-garde-fous.md).
+Et la recette des messages d'erreur guidés : fournisseur muet, image en échec, joueur et hôte déconnectés, signalement
+dans la page santé, voir [docs/recette-messages-guides.md](docs/recette-messages-guides.md).

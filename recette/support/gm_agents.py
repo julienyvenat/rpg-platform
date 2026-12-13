@@ -10,6 +10,8 @@ par ligne, une réponse JSON) :
   {"op": "studio_script", "items": [...]}  -> l'IA du MEMBRE dans le Studio (lot 7 de l'univers par chat) répond selon ce
       script (éléments du FakeProvider : texte, ou {"tool_calls": [{"tool", "arguments"}]}) au lieu d'appeler son fournisseur
   {"op": "studio_keys"}  -> {"keys": [[fournisseur, clé]] reçus du Studio}, pour vérifier que c'est la clé du membre
+  {"op": "silent", "calls": 2}  -> les 2 prochaines requêtes au modèle (fournisseur du serveur ou clé d'un membre) ne
+      répondent jamais : fournisseur muet, que la vigie du tour abandonne (recette des messages d'erreur guidés) ; 0 lève
   {"op": "role_prompts", "role": "narrator"}  -> {"prompts": messages de chaque requête de ce rôle, dans l'ordre}
   {"op": "script", "role": "arbiter", "items": [...]}  -> les prochaines requêtes de ce rôle (`router`, `arbiter`,
       `narrator`…) reçoivent ces réponses, une chacune (éléments du FakeProvider), avant de revenir au fournisseur réactif :
@@ -35,12 +37,30 @@ if os.environ.get("RECETTE_FOURNISSEUR_SIMULE") == "1":
 
     # Recette des fournisseurs d'IA sans clé (--simule) : réservation, plafonds, relève et passage de main sont ceux de
     # production ; seul l'appel au modèle avec la clé déchiffrée du membre est remplacé par le faux fournisseur réactif.
-    svc.llm.router.factory = lambda kind, key, settings, http: ReactiveFakeProvider()
+    svc.llm.router.factory = lambda kind, key, settings, http: muted(ReactiveFakeProvider())
 provider = svc.llm.provider
-complete, pending, scripted = provider.complete, {"seconds": 0.0}, {}
+complete, pending, scripted, silent = provider.complete, {"seconds": 0.0}, {}, {"calls": 0}
+
+
+async def hush():
+    """Fournisseur muet : la requête ne reçoit jamais de réponse (la vigie du tour l'abandonne, puis l'annule)."""
+    if silent["calls"] > 0:
+        silent["calls"] -= 1
+        await asyncio.Event().wait()
+
+
+def muted(member):
+    answer = member.complete
+
+    async def complete_member(request):
+        await hush()
+        return await answer(request)
+    member.complete = complete_member
+    return member
 
 
 async def thinking(request):
+    await hush()
     seconds, pending["seconds"] = pending["seconds"], 0.0
     await asyncio.sleep(seconds)
     queue = scripted.get(request.role)
@@ -102,6 +122,9 @@ for line in sys.stdin:
                            for request in provider.requests if request.role == command["role"]]}
     elif command["op"] == "script":
         scripted.setdefault(command["role"], []).extend(command["items"])
+        out = {"ok": True}
+    elif command["op"] == "silent":
+        silent["calls"] = int(command["calls"])
         out = {"ok": True}
     elif command["op"] == "studio_keys":
         out = {"keys": studio_keys}
