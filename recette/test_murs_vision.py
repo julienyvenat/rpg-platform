@@ -532,6 +532,8 @@ def test_3_le_couloir_sombre_la_torche_et_l_ennemi_en_silhouette(stack):
 
 # ---------------------------------------------------------------- MV-29 : le MJ IA ne raconte que ce qui est vu
 REFUSED = "Le Chef des naufrageurs vous observe depuis la salle du fond, un sourire mauvais aux lèvres."  # refusée
+
+
 def act(stack, text, user="alice"):
     """Action d'un joueur ; rend l'action une fois le tour du MJ IA terminé."""
     action = table(stack, user, "POST", "/actions", json={
@@ -748,7 +750,7 @@ def test_8_aucun_secret_ne_quitte_le_serveur_websocket_rest_et_mcp(stack):
     tool = mcp(stack, "alice", "codex", "get_map", {"universe_id": UNIVERSE.split("/")[1], "map_id": MAP,
                                                     "campaign_ref": state["campaign"]})
     no_gm_data("codex MCP get_map", tool)
-    assert not walls_lists(tool), tool
+    assert not walls_lists(tool) and "origin" not in keys(tool), tool
     # Le MJ, lui, a tout reçu : les cases du groupe et la vraie lumière par WebSocket (lot 7), les secrets par GET /walls.
     gm = last_state(state["screens"]["admin"])
     assert gm and (gm.get("vision") or {}).get("cells"), (gm or {}).get("vision")
