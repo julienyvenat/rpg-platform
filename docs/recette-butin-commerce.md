@@ -39,7 +39,7 @@ rpg-characters, `docs/loot.md` et `docs/market.md` de rpg-table) ; ici, tout pas
 | `test_4_vente…` (critère 4, BU-18, BU-19) | L'épée longue est rachetée 7 po 5 pa (moitié de 15 po) ; la bourse de dave les reçoit, l'épée quitte l'inventaire. La potion inconnue n'a pas de prix de rachat (409 à la vente) jusqu'à ce que le marchand en propose un ; il refuse la caisse de lingots et sort sa lame runique, que les joueurs voient alors, sans l'autre marchandise cachée. |
 | `test_4_un_etal_sans_stock…` (BU-15) | Une échoppe de village sans stock préparé : stock et prix générés par le moteur de règles (graine). |
 | `test_5_le_journal…` (BU-2, §13) | Le journal lu par alice retrace partage, prise, achat, vente et identification, avec le rôle de l'auteur, la date, le personnage et l'objet. |
-| `test_5_rien_de_cache…` (§7, par rôle) | Sur toute la partie, aucun événement reçu par alice, dave ou la télé ne contient la potion inconnue, la marchandise cachée ou `haggle_dc`. |
+| `test_5_rien_de_cache…` (§7, par rôle) | Sur toute la partie, aucun événement reçu par alice, dave ou la télé ne contient la potion inconnue, la marchandise cachée (nom ou description) ou `haggle_dc`. |
 
 ## Lancer la recette
 
@@ -53,8 +53,9 @@ Les tests forment un seul parcours : ne jamais en lancer un seul avec `-k`.
 
 ## Résultat (13/12/2026, `main` de chaque dépôt, plus le correctif de rpg-table ci-dessous)
 
-`15 passed in 113.55s`. Partage du butin en 6,1 s, trois gestes par joueur. Marchandage : dave échoue sur le bouclier,
-réussit sur la dague (2 po → 1 po 8 pa). Journal : `loot_found`, `loot_shared`, `move`, `identify`, `buy`, `sell`.
+`15 passed in 190.54s`. Partage du butin en 10,2 s, trois gestes par joueur. Marchandage : dave réussit sur le
+bouclier (10 po → 9 po). Journal : `loot_found`, `loot_shared`, `move`, `identify`, `buy`, `sell`, tous exigés par le
+test.
 
 ## Écarts et limites constatés
 

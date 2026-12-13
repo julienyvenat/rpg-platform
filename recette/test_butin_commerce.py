@@ -532,15 +532,20 @@ def test_5_le_journal_retrace_chaque_mouvement(stack):
     view = inventory(stack, "alice")
     journal = view["journal"]
     kinds = {entry["kind"] for entry in journal}
-    assert {"buy", "sell", "identify"} <= kinds, sorted(kinds)
+    assert {"loot_found", "loot_shared", "move", "buy", "sell", "identify"} <= kinds, sorted(kinds)
     assert all(entry.get("created_at") and entry.get("actor_role") for entry in journal), journal[:3]
     for kind in ("buy", "sell", "identify"):  # qui (le personnage), quoi (l'objet), quand
         assert all(entry["character_id"] and entry["item_name"] for entry in journal if entry["kind"] == kind), kind
+    # Prise de la caisse par alice (personnage nommé), puis dépôt au sac (l'auteur et son rôle suffisent).
+    moves = [entry for entry in journal if entry["kind"] == "move"]
+    assert all(entry["item_name"] for entry in moves), moves
+    assert any(entry["character_id"] == character_id("alice") and entry["item_name"] == "Caisse de lingots"
+               for entry in moves), moves
     state["journal"] = sorted(kinds)
 
 
 def test_5_rien_de_cache_n_a_atteint_un_joueur_ni_la_tele(stack):
-    assert player_traffic((POTION_SECRET, STOCK_SECRET, "haggle_dc")) == {name: [] for name in PLAYERS}
+    assert player_traffic((POTION_SECRET, STOCK_SECRET, "Réserve du forgeron", "haggle_dc")) == {name: [] for name in PLAYERS}
     for user in ("alice", "dave"):
         assert not leaks(json.dumps(inventory(stack, user), ensure_ascii=False), (POTION_SECRET,)), user
     print("\nrecette butin et commerce : partage en", state.get("share_s"), "s ; clics", state.get("clicks"),
