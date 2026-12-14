@@ -61,7 +61,7 @@ paquet Python `playwright` de la même version, absent de cette image), sur le s
 Le rapport met les étapes échouées **en tête**, avec leur capture, ou « capture : non disponible (<raison>) » avec
 la dernière ligne d'erreur de docker ou du navigateur ; code 1 s'il y en a, 0 sinon, 2 si le lancement est
 refusé. Il ne contient ni secret MJ de la démo ni lien d'invitation. `--casser <étape>` fait échouer une étape
-volontairement, pour vérifier le rapport. Durée mesurée sur la pile locale : environ 3 minutes pour les 27 étapes.
+volontairement, pour vérifier le rapport. Durée mesurée sur la pile locale : environ 3 minutes pour les 27 étapes (mesure faite avant l’étape `taverne-pupitre`, la 28e).
 
 **Garde-fous de table** (passage `garde-fous`, YVE-188). Dans la partie au MJ IA, joueur1 pose une ligne sur le
 thème déclaré par le scénario (« Enfermement et étouffement »). Elle vaut pour la campagne de la partie seulement,
