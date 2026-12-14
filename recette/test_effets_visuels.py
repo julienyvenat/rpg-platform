@@ -210,7 +210,6 @@ def test_0_partie_au_mj_ia_dans_le_style_de_l_univers(stack):
                                         json={"pregen": pregen}).json()["character_ref"]
     started = hub(stack, "admin", "POST", f"/api/v1/games/{state['session']}/start").json()
     assert started["table"]["ai_gm"] == "connected", started["table"]
-    state["tv_code"] = started["table"]["tv_code"]
     threading.Thread(target=present, args=(stack,), daemon=True).start()
     state["screens"] = {name: Listener(stack, "admin" if name == "tv" else name, state["session"],
                                        view="tv" if name == "tv" else None) for name in SCREENS}
@@ -475,10 +474,10 @@ def open_screen(browser, stack, device):
     clips, errors = [], []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.on("request", lambda request: clips.append(request.url) if "/static/fx/jb2a/" in request.url else None)
-    if device == "tv":  # la télé du salon, appairée par le code de la partie
+    if device == "tv":  # la télé du salon (P-5) : elle affiche son code, l'hôte la rattache depuis le hub
         page.goto(stack.urls["table"] + "/tv")
-        page.get_by_label("Code TV").fill(state["tv_code"])
-        page.get_by_role("button", name="Afficher la table").click()
+        code = page.locator(".tv-code").text_content(timeout=30000).strip()
+        hub(stack, "admin", "POST", f"/api/v1/games/{state['session']}/tv", json={"code": code})
     else:
         user = "alice" if device == "phone" else "dave"
         page.goto(stack.urls["hub"] + "/login")

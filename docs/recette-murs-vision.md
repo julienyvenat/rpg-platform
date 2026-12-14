@@ -15,7 +15,7 @@ plus cinq bandits du SRD (sentinelle, espion, rôdeur, trésorier, chef) et le d
 | Élément | Dans la recette |
 |---|---|
 | Comptes | `admin` héberge et mène, `alice` (magicienne humaine, sans vision dans le noir) et `dave` (guerrière naine, vision dans le noir) jouent. |
-| Écrans | alice, dave et l'hôte par WebSocket, et la **vraie télé**, appairée par le code de la partie (cookie TV, sans compte). |
+| Écrans | alice, dave et l'hôte par WebSocket, et la **vraie télé**, rattachée par l'hôte au code qu'elle affiche (P-5 ; cookie TV, sans compte). |
 | PNJ | Pions publics : seule la vision calculée par la table décide qui les voit. Le codex ne les a pas révélés : un PNJ vu arrive en « Créature inconnue ». |
 | Réponses écrites d'avance | Le narrateur nomme le chef, que personne ne voit ; la relecture (`safety`) le refuse (`npc_unseen`). |
 | Navigateur | Playwright du Python de la recette et pages du hub construites (`rpg-hub/frontend`, `npm run build`). Sinon le parcours navigateur est ignoré. Variables Playwright du NAS : voir les tests navigateur des services. |

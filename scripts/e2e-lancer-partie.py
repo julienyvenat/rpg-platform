@@ -4,7 +4,7 @@
 Vrais services en processus séparés, chacun avec SON venv et une base SQLite jetable : hub, rules, codex, characters,
 table et gm-agents (`LLM_PROVIDER=fake`, `GM_AGENTS_ENV=dev`). Aucun Docker, aucun réseau externe, aucune clé.
 Le pilote ne fait que ce que font les écrans : il appelle le hub (hôte, joueur), le codex pour créer l'univers, la
-table pour appairer la TV et jouer. Il n'appelle JAMAIS la création de salle ni le branchement du MJ IA : c'est le
+hub pour rattacher la TV (P-5) et la table pour jouer. Il n'appelle JAMAIS la création de salle ni le branchement du MJ IA : c'est le
 hub qui orchestre (P-2, OT-1).
 
 Emplacement des services : RPG_SERVICES_ROOT (dossier contenant rpg-hub, rpg-rules…), sinon le dossier de
@@ -271,20 +271,23 @@ def parcours(stack) -> dict:
         'lang': 'fr'}), 201, 'lancer la partie').json()
     ident = lobby['session_id'].removeprefix('session/')
     table = lobby['table']
-    if not (table.get('table_ready') and table.get('ai_gm') == 'waiting_start' and re.fullmatch(r'[A-Z2-9]{6}', table.get('tv_code') or '')):
+    if not (table.get('table_ready') and table.get('ai_gm') == 'waiting_start'):
         raise ParcoursError('salon : table non préparée ' + json.dumps(table))
     qr = host.client.get(lobby['qr_url'])
     if qr.status_code != 200 or b'<svg' not in qr.content:
         raise ParcoursError('salon : QR code absent')
 
-    # P-3 : la TV s'appaire avec le code du salon, sans compte.
+    # P-5 : la TV affiche son propre code, sans compte ; l'hôte la rattache depuis le hub.
     tv = httpx.Client(base_url=stack.urls['table'], timeout=30, trust_env=False)
     page = tv.get('/tv')
-    nonce = re.search(r'name="csrf_token" value="([0-9a-f]{64})"', page.text).group(1)
-    paired = tv.post('/tv/pair', data={'csrf_token': nonce, 'code': table['tv_code']},
-                     headers={'Origin': stack.urls['table']}, follow_redirects=False)
+    found = re.search(r'class="tv-code"[^>]*>([^<]+)<', page.text)
+    if page.status_code != 200 or not found:
+        raise ParcoursError(f'TV : pas de code affiché ({page.status_code})')
+    code_tele = found.group(1).strip()
+    expect(host.send('POST', f'/games/{ident}/tv', {'code': code_tele}), 200, 'rattacher la télé')
+    paired = tv.get('/tv', follow_redirects=False)
     if paired.status_code != 303 or paired.headers['location'] != f'/sessions/{ident}/tv':
-        raise ParcoursError(f'appairage TV : {paired.status_code} {paired.headers.get("location")}')
+        raise ParcoursError(f'rattachement TV : {paired.status_code} {paired.headers.get("location")}')
 
     # R-1 : la joueuse suit le lien, choisit un prêt-à-jouer et l'audio privé, en un seul écran.
     player = Browser(stack, 'joueuse')
@@ -339,7 +342,7 @@ def parcours(stack) -> dict:
     if len(tv_narrations) != 3:
         raise ParcoursError(f'TV : {len(tv_narrations)} narrations visibles')
     return {'session_id': lobby['session_id'], 'tours': len(turns), 'narrations': len(narrations),
-            'joueurs': statuses, 'tv_code': table['tv_code'], 'textes': narrations,
+            'joueurs': statuses, 'code_tele': code_tele, 'textes': narrations,
             'events': [e.get('type') for e in events]}
 
 
@@ -372,7 +375,7 @@ def main(argv=None) -> int:
     if a.json_out:
         a.json_out.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding='utf-8')
     print('OK lancer une partie -> rejoindre -> 3 tours (MJ IA factice) :', json.dumps(
-        {k: summary[k] for k in ('tours', 'narrations', 'joueurs', 'tv_code')}, ensure_ascii=False))
+        {k: summary[k] for k in ('tours', 'narrations', 'joueurs', 'code_tele')}, ensure_ascii=False))
     return 0
 
 
