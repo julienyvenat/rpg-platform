@@ -43,6 +43,7 @@ simulée). Ici, un vrai Chromium décode et joue les vrais fichiers de la biblio
 | `test_7_le_mj_declenche…` (PA-5, PA-6, PA-8) | Un bruitage du pupitre est joué par la télé ; le curseur « musique » de la télé, réglé par le MJ, ne touche ni les bruitages ni la voix. |
 | `test_8_ambiance_verrouillee…` (§13, PA-9) | Verrouillée, la taverne reste pendant un changement de mode, un début et une fin de combat ; libérée, l'ambiance suit de nouveau la partie. |
 | `test_8_le_mj_ia_ne_fait_que_suggerer…` (rôle MJ IA devant un MJ humain) | Le MJ relie les agents et consulte « Scène » : le MJ IA suggère « Tension », rien ne change ; le MJ l'applique d'un bouton et la télé suit. Le refus d'un changement direct du MJ IA dans une partie au MJ humain (`ambiance_suggestion_only` dans rpg-gm-agents, 409 `human_gm_present` à la table) n'est pas rejoué ici : aucun tour du MJ IA n'y tourne. Il est couvert par `tests/test_table_ambiance.py` de rpg-gm-agents et `tests/test_ambiance_auto.py` de rpg-table. |
+| `test_8_les_coups_ont_leurs_bruitages…` (§5.3, PA-5) | Le MJ résout un soin par le moteur de règles : la télé joue **une fois** le bruitage de la famille `heal` de la bibliothèque, sur son bus « bruitages » (curseur à 80). Une résolution secrète du MJ et « Rejouer le dernier effet » ne jouent rien. |
 | `test_9_tests_par_role…` | La joueuse ne pilote rien. Aucune erreur de page. La télé rattachée n'écrit jamais (tests P-5 de rpg-table). |
 
 ## Lancer la recette
@@ -72,6 +73,10 @@ Chaque fondu mesuré dure de 2,70 à 2,76 s (fondu linéaire de 3 s du mixeur). 
 comprennent tout l'appel : relecture de la version, puis lancement ou fin du combat (initiative, fiches). Le
 changement de musique lui-même suit `state.updated` de quelques centaines de ms.
 
+Avec rpg-media#22 et rpg-table#77 (YVE-332, 14/12/2026) : `17 passed in 215.02s`, puis, NAS plus chargé, 15 sur 17
+(baisse sous la voix en 248 ms, écart télé/téléphone de 752 ms au passage en combat : mesures de temps de YVE-185,
+pas du bruitage). Soin résolu → bruitage lu depuis 0,2 s sur la télé : 2,6 s depuis l'envoi de la résolution.
+
 ## Écarts et limites constatés
 
 - **La télé rattachée ne lisait plus la voix du MJ** (rpg-table, corrigé par rpg-table#76). Depuis P-5 (YVE-120,
@@ -80,10 +85,13 @@ changement de musique lui-même suit `state.updated` de quelques centaines de ms
 - **La voix en direct était refusée à la table** (rpg-media, corrigé par rpg-media#21). Depuis le 25/11, la liste des
   routes ouvertes à `service/table` omettait `/api/v1/speech/live` : Piper n'était jamais appelé, la télé lisait avec
   la voix du navigateur.
-- **Bruitages des coups** (§5.3, non couvert) : la **télé ne joue aucun son de coup**. Les sons synthétisés des coups
-  (`fx.ts`, case « Bruitages (dés, combat) », décochée par défaut) ne jouent que sur les écrans des joueurs et du MJ,
-  hors du mixeur : le curseur « bruitages » ne les règle pas. Les bruitages de la bibliothèque ne partent que du
-  pupitre du MJ humain ; le MJ IA n'en déclenche pas. Tâche de suivi : YVE-332.
+- **Bruitages des coups** (§5.3, corrigé par rpg-media#22 et rpg-table#77, YVE-332) : la **télé ne jouait aucun son
+  de coup**. Les sons synthétisés des coups (`fx.ts`) ne jouaient que sur les écrans des joueurs et du MJ, hors du
+  mixeur ; les bruitages de la bibliothèque ne partaient que du pupitre du MJ humain. Désormais la télé et le joueur à
+  distance qui a activé le son jouent un bruitage de la bibliothèque, classé par famille, à chaque coup résolu (de la
+  table ou du MJ IA), sur le bus « bruitages » (`test_8_les_coups_ont_leurs_bruitages…`). Limite : si le MJ coupe les
+  effets visuels de combat pour la séance, les coups de la table n'ont plus de bruitage (docs/ambiance.md de
+  rpg-table).
 - **Bibliothèque** : dans le style `medieval`, exploration et mystère partagent une piste ; un passage de l'un à
   l'autre ne change pas la musique.
 - **Lancement du combat** : 1,5 à 1,7 s entre la commande et la musique de combat sur un NAS chargé, sous la limite de

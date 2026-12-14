@@ -19,7 +19,7 @@ téléphone d'alice, joueuse à distance (390 × 844, « Ambiance sur cet appare
 Partie au MJ humain (`admin` mène à la tablette, `alice` joue) : l'hôte n'a que la bibliothèque libre pour source
 (Deezer refusé) ; le MJ choisit « Taverne animée » au pupitre, déclenche un bruitage, règle les curseurs de la télé et
 verrouille : ni le mode, ni le début ou la fin d'un combat ne changent plus l'ambiance ; le MJ IA ne fait que suggérer
-(critère 3, PA-8, PA-9, PA-12, tests par rôle).
+(critère 3, PA-8, PA-9, PA-12, tests par rôle). Un soin résolu par les règles joue son bruitage sur la télé (§5.3).
 
 Les tests se suivent : chacun reprend l'état laissé par le précédent. Mesures imprimées en fin de recette.
 """
@@ -564,6 +564,36 @@ def test_8_le_mj_ia_ne_fait_que_suggerer_au_mj_humain(stack):
     playing(tv, pick(state["library"], "tension"))
     value = ambiance(stack, "mj")
     assert (value["ambiance"], value["manual"]) == ("tension", True), value
+
+
+def test_8_les_coups_ont_leurs_bruitages_sur_la_tele(stack):
+    """§5.3 : « les coups ont leurs bruitages ». Le MJ résout un soin par les règles : la télé joue une fois le bruitage
+    de la bibliothèque de sa famille (`heal`), sur son bus « bruitages » ; une résolution secrète du MJ et le rejeu du
+    dernier effet ne jouent rien (YVE-332)."""
+    tv = state["pages"]["tv-mj"]
+    library = catalog(stack, "mj")
+    coups = {slug(t): t for t in library["items"] if t["kind"] == "sfx" and t.get("cues")}
+    heal = next(t for t in coups.values() if "heal" in t["cues"] and t["style"] == library["default_style"])
+    tv.evaluate("""() => { window.__coups = []; const play = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function () { window.__coups.push(this.src); return play.call(this); }; }""")
+    heard_coups = lambda: [s.split("/ambiance/tracks/")[1].split("?")[0] for s in tv.evaluate("window.__coups")
+                           if "/ambiance/tracks/" in s and s.split("/ambiance/tracks/")[1].split("?")[0] in coups]
+    alice = table(stack, "admin", "GET", "/state", "mj").json()["tokens"][0]["id"]
+    action = {"kind": "healing", "user": alice, "targets": [alice], "healing": [{"dice": None, "bonus": 3}]}
+    sent = time.time() * 1000
+    answer = write(stack, "POST", "/resolve", {"action": action, "lang": "fr", "dice": "manual", "rolls": []},
+                   game="mj").json()
+    assert answer["outcome"] == "effects", answer
+    heard(tv, heal, seconds=0.2)
+    delay = tv.evaluate("Date.now()") - sent
+    assert probe(tv)["gains"]["sfx"] == pytest.approx(0.8, abs=0.02)  # curseur « bruitages » de la télé
+    # Secret du MJ : son effet ne part qu'au MJ, la télé n'entend rien ; le rejeu du MJ montre l'image seulement.
+    write(stack, "POST", "/resolve", {"action": action, "lang": "fr", "dice": "manual", "rolls": [], "visibility": "gm"},
+          game="mj")
+    table(stack, "admin", "POST", "/effects/replay", "mj", json={})
+    time.sleep(3)
+    assert heard_coups() == [slug(heal)], heard_coups()
+    measure("soin résolu → bruitage lu 0,2 s sur la télé (ms)", round(delay))
 
 
 def test_9_tests_par_role_de_la_partie_au_mj_humain(stack):
