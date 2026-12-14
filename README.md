@@ -54,3 +54,6 @@ ennemi en silhouette, contrôle des fuites et carte de référence, voir [docs/r
 Et la recette du butin et du commerce : combat puis butin préparé, partage avec un dé en cas de conflit, poids,
 identification d'un objet inconnu, achat marchandé et vente chez un marchand, voir
 [docs/recette-butin-commerce.md](docs/recette-butin-commerce.md).
+Et la recette du pupitre d'ambiance : vraie bibliothèque libre jouée par la télé et le téléphone d'une joueuse à
+distance, fondus, musique qui baisse sous la voix, combat, curseurs, taverne verrouillée au pupitre du MJ, voir
+[docs/recette-pupitre-ambiance.md](docs/recette-pupitre-ambiance.md).

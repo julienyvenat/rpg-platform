@@ -1,7 +1,7 @@
 """Démo de recette jouée par des joueurs simulés (CDC « Parcours jusqu'à la première séance et démo de recette », lot 1).
 
 Aucun service, conteneur ni réseau : les vérifications sont remplacées par des fausses, la table par un faux qui demande
-des dés, docker par un faux exécuteur. Le jeu réel des 26 étapes se rejoue sur la pile locale :
+des dés, docker par un faux exécuteur. Le jeu réel des 27 étapes se rejoue sur la pile locale :
 `scripts/recette-demo.py local` (docs/demo-de-recette.md).
 """
 import contextlib
@@ -347,6 +347,45 @@ def test_seul_l_hote_annule_le_dernier_tour_et_la_table_l_annonce():
         rd.check_undo(safety_demo(SafetyStack(silent=True)))
 
 
+class AmbianceTable:
+    """Table d'une partie au MJ humain : l'ambiance suit le mode sauf verrou du MJ (PA-9). `ignore_lock` : la table
+    changerait l'ambiance verrouillée à tort."""
+
+    def __init__(self, ignore_lock=False):
+        self.ignore_lock, self.mode, self.calls = ignore_lock, 'narration', []
+        self.ambiance = {'ambiance': 'narration', 'manual': False, 'locked': False}
+
+    def __call__(self, game, role, method, path, body=None, **kw):
+        self.calls.append((role, method, path, {k: v for k, v in (body or {}).items() if k not in ('operation_id', 'expected_version')}))
+        if path == '/ambiance/audio':
+            if 'ambiance' in body:
+                self.ambiance.update(ambiance=body['ambiance'], manual=True)
+            if 'locked' in body:
+                self.ambiance['locked'] = body['locked']
+        elif path == '/mode':
+            self.mode = body['mode']
+            if self.ignore_lock or not self.ambiance['locked']:
+                self.ambiance.update(ambiance=body['mode'], manual=False)
+        return {'version': 4, 'mode': self.mode, 'ambiance': dict(self.ambiance)}
+
+
+def test_le_mj_choisit_la_taverne_et_la_verrouille_le_mode_ne_la_change_plus():
+    """Pupitre d'ambiance, lot 5 (PA-8, PA-9) : choisie et verrouillée au pupitre, la taverne tient pendant un changement
+    de mode ; libérée, l'ambiance suit de nouveau la partie (mode d'origine rendu)."""
+    d = demo()
+    d.games['mj'] = {'gm': 'mj', 'players': ['joueur1', 'joueur2']}
+    d.table = table = AmbianceTable()
+    assert 'taverne' in rd.check_tavern_ambiance(d)
+    writes = [(path, body) for role, method, path, body in table.calls if method == 'POST']
+    assert writes[0] == ('/ambiance/audio', {'ambiance': 'taverne', 'locked': True})
+    assert ('/ambiance/audio', {'locked': False}) in writes and writes[-1] == ('/mode', {'mode': 'narration'})
+    assert {role for role, method, *_ in table.calls if method == 'POST'} == {'mj'}  # le pupitre est au MJ
+    assert table.mode == 'narration' and table.ambiance == {'ambiance': 'narration', 'manual': False, 'locked': False}
+    d.table = AmbianceTable(ignore_lock=True)
+    with pytest.raises(rd.Failed, match='verrouill'):
+        rd.check_tavern_ambiance(d)
+
+
 class VisionTable:
     """Table d'une carte avec murs (passage « Murs et lumière ») : la vue de chaque joueur selon la porte et la lumière.
     `leak` : ce que la table enverrait à tort au joueur (`gwen`, porte `secret`e, clé `dc`)."""
@@ -667,7 +706,7 @@ def test_tout_reussi_le_rapport_le_dit_en_tete(monkeypatch):
     d = demo()
     d.run_steps(STEPS, {p['id']: True for p in DEMO['passages']})
     r = rd.result(label='l', mode='local', seed=1, broken=None, started=NOW, seconds=60, demo=d, commits={})
-    assert rd.render(r).splitlines()[2].startswith('**Démo de recette : RÉUSSIE** — 26 étapes réussies, 0 échouées')
+    assert rd.render(r).splitlines()[2].startswith('**Démo de recette : RÉUSSIE** — 27 étapes réussies, 0 échouées')
 
 
 # ------------------------------------------------------------------------------------------------ mode manuel (PRS-16)
