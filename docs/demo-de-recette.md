@@ -35,7 +35,8 @@ codex déployé ne sert pas la démo.
 
 - **MJ IA** (`preprod-hote`) : scène préparée du quai, ambiance, narration, garde-fous de table, fin de séance,
   mémoire de campagne ;
-- **MJ humain** (`preprod-mj`, ici un MJ simulé) : réplique de Corentin avec sa voix, indice, brouillard, jet caché,
+- **MJ humain** (`preprod-mj`, ici un MJ simulé) : réplique de Corentin avec sa voix, indice, taverne verrouillée au
+  pupitre d'ambiance, brouillard, jet caché,
   combat (initiative, attaque, zone, état), butin, murs et lumière. Les commandes de règles sont celles d'un MJ humain : le faux
   fournisseur ne fait aucune mécanique.
 
@@ -81,6 +82,13 @@ dernière résolution (en général l'état « empoisonné »), sans que personn
 Elle vérifie aussi que la licence JB2A est servie. `fx.played` ne passe que par le WebSocket : l'animation à l'écran,
 sur la vraie télé et les téléphones, se coche à la main. La recette de la pile réelle vérifie chaque écran, l'ennemi
 caché, les jets cachés et les appareils lents ([recette-effets-visuels.md](recette-effets-visuels.md)).
+
+**Pupitre d'ambiance** (étape `taverne-pupitre` du passage `taverne`, YVE-185). Dans la partie au MJ humain, le MJ
+choisit « Taverne animée » au pupitre et la verrouille, puis change de mode : l'ambiance vue par un joueur reste la
+taverne, verrouillée. Libérée, elle suit de nouveau le mode, qui est rendu tel qu'avant l'étape (ambiance automatique,
+celle de ce mode). Fondus, voix, joueur à
+distance et performances se vérifient sur la pile réelle ([recette-pupitre-ambiance.md](recette-pupitre-ambiance.md)) ;
+à l'écran, la musique se coche à la main.
 
 **Inventaire de groupe** (passage `inventaire-de-groupe`, YVE-210). Dans la partie au MJ humain, le MJ pose un butin
 trouvé (« Coffre du gardien » : une lanterne à capuchon du SRD et 12 po) et ouvre le partage. joueur1 et joueur2

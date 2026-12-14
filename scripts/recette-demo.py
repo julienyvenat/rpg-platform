@@ -1087,6 +1087,27 @@ def check_memory(d):
     return 'mémoire de campagne : Maëlle et Corentin retenus ; la séance suivante s’ouvre sur le résumé lu aux joueurs'
 
 
+def check_tavern_ambiance(d):
+    """Pupitre d'ambiance, lot 5 (§13, PA-8, PA-9) : le MJ humain choisit « Taverne animée » et la verrouille ; un
+    changement de mode ne la change plus ; libérée, l'ambiance suit de nouveau la partie (mode d'origine rendu)."""
+    g = d.games['mj']
+
+    def heard():
+        return d.table('mj', g['players'][0], 'GET', '/state').get('ambiance') or {}
+    mode = d.table('mj', g['gm'], 'GET', '/state').get('mode') or 'narration'
+    d.gm_write('mj', 'POST', '/ambiance/audio', {'ambiance': 'taverne', 'locked': True})
+    d.gm_write('mj', 'POST', '/mode', {'mode': 'exploration' if mode != 'exploration' else 'narration'})
+    locked = heard()
+    if (locked.get('ambiance'), locked.get('locked')) != ('taverne', True):
+        raise Failed(f"ambiance verrouillée changée par le mode : {json.dumps(locked, ensure_ascii=False)[:200]}")
+    d.gm_write('mj', 'POST', '/ambiance/audio', {'locked': False})
+    d.gm_write('mj', 'POST', '/mode', {'mode': mode})
+    after = heard()
+    if after.get('locked') or after.get('ambiance') != mode:
+        raise Failed(f"ambiance libérée qui ne suit plus le mode {mode} : {json.dumps(after, ensure_ascii=False)[:200]}")
+    return f"taverne animée choisie et verrouillée par le MJ, gardée pendant un changement de mode, puis libérée ({mode})"
+
+
 def check_combat_ambiance(d):
     """Pupitre d'ambiance, lot 2 (§13) : la musique du combat pendant l'embuscade, l'exploration à la fin du combat."""
     g = d.games['mj']
@@ -1117,6 +1138,7 @@ CHECKS = {
     'garde-fous-annuler': ('ia', 'ia', check_undo),
     'taverne-pnj-voix': ('mj', 'mj', check_npc_voice),
     'taverne-indice': ('mj', 'mj', check_clue),
+    'taverne-pupitre': ('mj', 'mj', check_tavern_ambiance),
     'sentier-brouillard': ('mj', 'mj', check_fog),
     'porte-jet-cache': ('mj', 'mj', check_hidden_roll),
     'combat-initiative': ('mj', 'mj', check_initiative),
