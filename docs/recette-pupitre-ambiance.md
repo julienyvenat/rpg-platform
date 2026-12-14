@@ -79,9 +79,10 @@ changement de musique lui-même suit `state.updated` de quelques centaines de ms
 - **La voix en direct était refusée à la table** (rpg-media, corrigé par rpg-media#21). Depuis le 25/11, la liste des
   routes ouvertes à `service/table` omettait `/api/v1/speech/live` : Piper n'était jamais appelé, la télé lisait avec
   la voix du navigateur.
-- **Bruitages des coups** (§5.3) : les coups ont des sons synthétisés (`fx.ts`, case « Bruitages (dés, combat) »,
-  décochée par défaut), en dehors du mixeur : le curseur « bruitages » ne les règle pas. Les bruitages de la
-  bibliothèque ne partent que du pupitre du MJ humain ; le MJ IA n'en déclenche pas.
+- **Bruitages des coups** (§5.3, non couvert) : la **télé ne joue aucun son de coup**. Les sons synthétisés des coups
+  (`fx.ts`, case « Bruitages (dés, combat) », décochée par défaut) ne jouent que sur les écrans des joueurs et du MJ,
+  hors du mixeur : le curseur « bruitages » ne les règle pas. Les bruitages de la bibliothèque ne partent que du
+  pupitre du MJ humain ; le MJ IA n'en déclenche pas. Tâche de suivi : YVE-332.
 - **Bibliothèque** : dans le style `medieval`, exploration et mystère partagent une piste ; un passage de l'un à
   l'autre ne change pas la musique.
 - **Lancement du combat** : 1,5 à 1,7 s entre la commande et la musique de combat sur un NAS chargé, sous la limite de
