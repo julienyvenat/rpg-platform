@@ -85,7 +85,8 @@ caché, les jets cachés et les appareils lents ([recette-effets-visuels.md](rec
 
 **Pupitre d'ambiance** (étape `taverne-pupitre` du passage `taverne`, YVE-185). Dans la partie au MJ humain, le MJ
 choisit « Taverne animée » au pupitre et la verrouille, puis change de mode : l'ambiance vue par un joueur reste la
-taverne, verrouillée. Libérée, elle suit de nouveau le mode, rendu tel qu'avant l'étape. Fondus, voix, joueur à
+taverne, verrouillée. Libérée, elle suit de nouveau le mode, qui est rendu tel qu'avant l'étape (ambiance automatique,
+celle de ce mode). Fondus, voix, joueur à
 distance et performances se vérifient sur la pile réelle ([recette-pupitre-ambiance.md](recette-pupitre-ambiance.md)) ;
 à l'écran, la musique se coche à la main.
 

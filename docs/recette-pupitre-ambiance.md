@@ -31,17 +31,18 @@ simulée). Ici, un vrai Chromium décode et joue les vrais fichiers de la biblio
 | `test_0_partie_au_mj_ia…` (PA-1, PA-10, PA-13) | Partie au MJ IA lancée, voix activée. Ambiance automatique en narration, musique en lecture, source `library` ; l'hôte ne se voit proposer que la bibliothèque libre. |
 | `test_0_la_bibliotheque_relayee…` (critère 4) | Le catalogue relayé par la table est celui du manifeste de rpg-media : licences CC BY 4.0 ou CC0, crédit FR et EN. Le fichier joué a le sha256 dont les droits ont été vérifiés. |
 | `test_1_demarrage_en_narration…` (§5.1, critère 1, PA-3, PA-4) | Télé et téléphone d'alice jouent la musique de narration du style par défaut (`medieval`), en fondu, et la lisent vraiment ; crédit CC BY affiché sur la télé. |
-| `test_2_le_narrateur_parle…` (§5.2, critère 2, PA-7) | Le narrateur du MJ IA parle : sur la télé, la musique baisse sous 30 % en **moins de 200 ms**, puis remonte ; la voix a été jouée. L'écran distant ne lit pas la narration publique. |
+| `test_2_le_narrateur_parle…` (§5.2, critère 2, PA-7) | Le narrateur du MJ IA parle : sur la télé, la musique baisse sous 30 % en **moins de 200 ms** dès la première phrase, puis remonte ; la voix a été jouée. L'écran distant ne lit pas la narration publique : ni voix jouée, ni baisse de sa musique. |
 | `test_3_passage_en_combat…` (§5.3, PA-1, PA-3, §7) | L'hôte lance le combat : musique de combat en fondu sur la télé et le téléphone, en **moins de 2 s** depuis la commande, et à **moins de 500 ms** l'un de l'autre. |
 | `test_3_fin_du_combat…` (§5.4) | Fin du combat : l'ambiance d'exploration revient d'elle-même, mêmes contrôles. |
 | `test_4_le_joueur_a_distance…` (§5.5, PA-5, PA-6) | alice baisse son curseur « musique » à 30 : seul son appareil change (bruitages et voix intacts), ni la télé ni l'état de la table. |
 | `test_5_le_mj_ia_choisit…` (PA-2, rôle MJ IA) | Le narrateur du MJ IA change l'ambiance (un ton dont la musique diffère de celle de l'exploration) : télé et téléphone suivent en fondu, à quelques centaines de ms l'un de l'autre. |
+| `test_5_verrouillee_par_l_hote…` (PA-9, rôle MJ IA) | L'hôte verrouille l'ambiance ; le narrateur du MJ IA tente d'en changer : la table refuse (`ambiance_locked`), le tour se termine, la musique ne bouge pas. Libérée, l'ambiance redevient automatique. |
 | `test_5_tests_par_role…` | Un joueur ne change ni l'ambiance, ni les curseurs de la télé, ni le verrou, ni un bruitage (403). Deezer n'est pas une source (422). Aucune erreur de page. |
 | `test_6_partie_au_mj_humain…` (PA-12, PA-13) | Partie au MJ humain, télé rattachée. La tablette du MJ montre le pupitre mais ne joue rien ; sans Music Assistant configuré, pas de choix de source. |
 | `test_7_le_mj_choisit_taverne…` (§5.6, critère 3, PA-8) | Le MJ clique « ♪ Taverne animée » : la télé change de musique en fondu, en moins de 2 s. |
 | `test_7_le_mj_declenche…` (PA-5, PA-6, PA-8) | Un bruitage du pupitre est joué par la télé ; le curseur « musique » de la télé, réglé par le MJ, ne touche ni les bruitages ni la voix. |
-| `test_8_ambiance_verrouillee…` (§13, PA-9) | Verrouillée, la taverne reste pendant un passage en combat ; libérée, l'ambiance suit de nouveau la partie. |
-| `test_8_le_mj_ia_ne_fait_que_suggerer…` (rôle MJ IA devant un MJ humain) | Le MJ relie les agents et consulte « Scène » : le MJ IA suggère « Tension », rien ne change ; le MJ l'applique d'un bouton et la télé suit. |
+| `test_8_ambiance_verrouillee…` (§13, PA-9) | Verrouillée, la taverne reste pendant un changement de mode, un début et une fin de combat ; libérée, l'ambiance suit de nouveau la partie. |
+| `test_8_le_mj_ia_ne_fait_que_suggerer…` (rôle MJ IA devant un MJ humain) | Le MJ relie les agents et consulte « Scène » : le MJ IA suggère « Tension », rien ne change ; le MJ l'applique d'un bouton et la télé suit. Le refus d'un changement direct du MJ IA dans une partie au MJ humain (`ambiance_suggestion_only` dans rpg-gm-agents, 409 `human_gm_present` à la table) n'est pas rejoué ici : aucun tour du MJ IA n'y tourne. Il est couvert par `tests/test_table_ambiance.py` de rpg-gm-agents et `tests/test_ambiance_auto.py` de rpg-table. |
 | `test_9_tests_par_role…` | La joueuse ne pilote rien. Aucune erreur de page. La télé rattachée n'écrit jamais (tests P-5 de rpg-table). |
 
 ## Lancer la recette

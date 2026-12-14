@@ -13,13 +13,13 @@ téléphone d'alice, joueuse à distance (390 × 844, « Ambiance sur cet appare
 3. Passage en combat : la musique de combat prend le relais en fondu en moins de 2 s, télé et écran distant à quelques
    centaines de ms l'un de l'autre ; fin du combat : retour à l'exploration (PA-1, PA-3, §7).
 4. alice baisse sa musique : seul son appareil change, ni la télé ni l'état de la table (PA-5, PA-6).
-5. Le MJ IA choisit l'ambiance de la scène (PA-2) ; il ne touche ni au verrou ni aux curseurs de la télé ; un joueur
-   ne pilote rien (tests par rôle).
+5. Le MJ IA choisit l'ambiance de la scène (PA-2) ; verrouillée par l'hôte, il ne la change plus ; un joueur ne
+   pilote rien (tests par rôle).
 
 Partie au MJ humain (`admin` mène à la tablette, `alice` joue) : l'hôte n'a que la bibliothèque libre pour source
 (Deezer refusé) ; le MJ choisit « Taverne animée » au pupitre, déclenche un bruitage, règle les curseurs de la télé et
-verrouille : ni le mode, ni le combat ne changent plus l'ambiance ; le MJ IA ne fait que suggérer (critère 3, PA-8,
-PA-9, PA-12, tests par rôle).
+verrouille : ni le mode, ni le début ou la fin d'un combat ne changent plus l'ambiance ; le MJ IA ne fait que suggérer
+(critère 3, PA-8, PA-9, PA-12, tests par rôle).
 
 Les tests se suivent : chacun reprend l'état laissé par le précédent. Mesures imprimées en fin de recette.
 """
@@ -213,7 +213,7 @@ def login(page, stack, user):
     page.get_by_role("heading", name=f"Bonjour, {user}.").wait_for()
 
 
-def open_page(stack, key, game, **options):
+def open_page(key, **options):
     context = state["browser"].new_context(locale="fr-FR", **options)
     context.add_init_script(WATCH)
     page = context.new_page()
@@ -227,7 +227,7 @@ def open_page(stack, key, game, **options):
 def open_tv(stack, key, game):
     """La télé du salon (P-5) : elle affiche son code, l'hôte la rattache à la partie depuis le hub ; le son est activé
     d'un geste (« Activer le son… »)."""
-    page = open_page(stack, key, game, viewport={"width": 1920, "height": 1080})
+    page = open_page(key, viewport={"width": 1920, "height": 1080})
     page.goto(stack.urls["table"] + "/tv")
     code = page.locator(".tv-code").inner_text(timeout=30000)
     hub(stack, "admin", "POST", f"/api/v1/games/{state[game]['session']}/tv", json={"code": code})
@@ -236,7 +236,7 @@ def open_tv(stack, key, game):
 
 
 def open_member(stack, key, game, user, **options):
-    page = open_page(stack, key, game, **options)
+    page = open_page(key, **options)
     login(page, stack, user)
     page.goto(f"{stack.urls['table']}/sessions/{state[game]['session']}")
     try:
@@ -354,12 +354,13 @@ def test_1_demarrage_en_narration_musique_calme_en_fondu_sur_la_tele_et_a_distan
 
 
 def test_2_le_narrateur_parle_la_musique_baisse_en_moins_de_200_ms_puis_remonte(stack):
-    tv = state["pages"]["tv"]
+    tv, phone = state["pages"]["tv"], state["pages"]["alice"]
     before = len(tv.evaluate("window.__ducks"))
+    remote = (len(phone.evaluate("window.__ducks")), sorted(k for k in phone.evaluate("window.__media") if k.startswith("blob:")))
     gm_script(stack, "narrator", "Le vent se lève sur la grève. Une cloche sonne au loin, dans la brume.")
     act(stack, "J'écoute le vent.")
     until(tv, f"window.__ducks.length > {before}", timeout=20000)  # relevé par la page, même si la voix est brève
-    after_ms = tv.evaluate("window.__ducks")[-1]["after_ms"]
+    after_ms = tv.evaluate("window.__ducks")[before]["after_ms"]  # la première phrase (la suivante part déjà baissée)
     assert after_ms < 200, after_ms  # §7 : baisse de la musique en moins de 200 ms au début d'une voix
     until(tv, "window.rpgAmbiance.probe().ducking.voices === 0", timeout=30000)
     until(tv, "window.rpgAmbiance.probe().gains.duck > 0.9", timeout=3000)  # la musique remonte après la voix
@@ -367,7 +368,8 @@ def test_2_le_narrateur_parle_la_musique_baisse_en_moins_de_200_ms_puis_remonte(
     assert [t for src, t in tv.evaluate("window.__media").items() if src.startswith("blob:") and t > 0]
     measure("baisse sous la voix (ms)", round(after_ms))
     # La voix est jouée par la télé (lignes publiques) ; l'écran distant d'alice ne lit pas la narration.
-    assert probe(state["pages"]["alice"])["ducking"]["voices"] == 0
+    assert (len(phone.evaluate("window.__ducks")),
+            sorted(k for k in phone.evaluate("window.__media") if k.startswith("blob:"))) == remote
 
 
 def change_everywhere(stack, track, command, threshold_s=2.0):
@@ -443,17 +445,34 @@ def test_5_le_mj_ia_choisit_l_ambiance_de_la_scene(stack):
     assert (value["ambiance"], value["manual"]) == (tone, False), value
 
 
+def test_5_verrouillee_par_l_hote_le_mj_ia_ne_la_change_plus(stack):
+    """PA-9, rôle du MJ IA : l'hôte verrouille l'ambiance ; le MJ IA tente d'en changer, la table refuse
+    (`ambiance_locked`), le tour continue et la musique ne bouge pas. Libérée, l'ambiance redevient automatique."""
+    tv, phone = state["pages"]["tv"], state["pages"]["alice"]
+    current = ambiance(stack)["ambiance"]
+    write(stack, "POST", "/ambiance/audio", {"locked": True})
+    playing_now = probe(tv)["music"]
+    other = next(t for t in ("calme", "repos", "victoire") if pick(state["library"], t)["id"] != pick(state["library"], current)["id"])
+    gm_script(stack, "narrator", {"tool_calls": [{"tool": "set_music_ambiance", "arguments": {"ambiance": other}}]},
+              "Le phare reste muet ; seule la mer répond.")
+    act(stack, "J'attends la suite.")
+    time.sleep(FADE_S)
+    value = ambiance(stack)
+    assert (value["ambiance"], value["locked"]) == (current, True), value
+    assert probe(tv)["music"] == playing_now and probe(phone)["music"] is not None
+    write(stack, "POST", "/ambiance/audio", {"locked": False})
+    assert ambiance(stack)["locked"] is False
+
+
 def test_5_tests_par_role_de_la_partie_au_mj_ia(stack):
     # Un joueur (à la table ou à distance) ne pilote ni l'ambiance, ni un bruitage, ni les curseurs de la télé.
     for body in ({"ambiance": "taverne"}, {"tv": {"music": 10, "sfx": 10, "voice": 10}}, {"locked": True}):
-        refused = write(stack, "POST", "/ambiance/audio", body, user="alice", expect=(403,))
-        assert refused.status_code == 403
+        write(stack, "POST", "/ambiance/audio", body, user="alice", expect=(403,))
     track = next(t for t in state["library"]["items"] if t["kind"] == "sfx")
     table(stack, "dave", "POST", "/ambiance/sfx", json={"operation_id": str(uuid4()), "track": track["id"]},
           expect=(403,))
     # L'hôte ne change pas la source vers Deezer : pas une source (vérification défavorable du lot 0, PA-11).
-    refused = write(stack, "POST", "/ambiance/audio", {"source": "deezer"}, expect=(422,))
-    assert refused.status_code == 422
+    write(stack, "POST", "/ambiance/audio", {"source": "deezer"}, expect=(422,))
     for key in ("tv", "alice"):
         assert not state["errors"][key], state["errors"][key]
         state["pages"][key].context.close()
@@ -507,12 +526,19 @@ def test_8_ambiance_verrouillee_ni_le_mode_ni_le_combat_ne_la_changent(stack):
     gm.get_by_role("button", name="Verrouiller l’ambiance").click()
     gm.get_by_role("button", name="Libérer l’ambiance").wait_for()
     assert ambiance(stack, "mj")["locked"] is True
-    write(stack, "POST", "/mode", {"mode": "combat"}, game="mj")
+    # Un changement de mode, puis un vrai combat (début et fin) : aucun ne touche l'ambiance verrouillée.
+    write(stack, "PATCH", "/map", {"map": {"width": 12, "height": 8}}, game="mj")
+    write(stack, "POST", "/tokens", {"source_ref": state["mj"]["characters"]["alice"], "name": {"fr": "alice"}, "x": 2,
+                                     "y": 2, "visibility": "public"}, game="mj")
+    token = table(stack, "admin", "GET", "/state", "mj").json()["tokens"][0]["id"]
+    for path, body in (("/mode", {"mode": "combat"}), ("/combat/start", {"token_ids": [token]}), ("/combat/end", {})):
+        write(stack, "POST", path, body, game="mj")
+        time.sleep(1)
+        value = ambiance(stack, "mj")
+        assert (value["ambiance"], value["locked"]) == ("taverne", True), (path, value)
     time.sleep(FADE_S)
-    value = ambiance(stack, "mj")
-    assert (value["ambiance"], value["locked"]) == ("taverne", True), value
     assert f"/ambiance/tracks/{slug(tavern)}" in probe(tv)["music"]
-    # Libérée, l'ambiance suit de nouveau la partie (mode combat en cours).
+    # Libérée, l'ambiance suit de nouveau la partie.
     gm.get_by_role("button", name="Libérer l’ambiance").click()
     gm.get_by_role("button", name="Verrouiller l’ambiance").wait_for()
     write(stack, "POST", "/mode", {"mode": "exploration"}, game="mj")
