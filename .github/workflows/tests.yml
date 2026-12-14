@@ -20,10 +20,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      # CI-3 : faux fournisseur forcé, aucune clé d'IA ni secret dans la CI. Les piles multi-services (tests real_*)
-      # sont réservées à la préprod : leurs dépôts voisins sont absents ici et ces tests sont sautés (visibles avec -rs).
-      LLM_PROVIDER: fake
-      GM_AGENTS_ENV: dev
+      # CI-3 : aucune clé d'IA ni secret dans la CI. Les piles multi-services (tests real_*) sont réservées à la
+      # préprod : leurs dépôts voisins sont absents ici et ces tests sont sautés (visibles avec -rs). Pas de
+      # LLM_PROVIDER=fake ni GM_AGENTS_ENV=dev ici : ce dépôt ne lance aucun fournisseur, et ses scripts de déploiement
+      # (testés ici) refusent ces variables dans le shell, à raison (docs/deploiement/04-secrets.md).
       GM_AGENTS_SKIP_REAL_SERVICES: "1"
     steps:
       - uses: actions/checkout@v4
