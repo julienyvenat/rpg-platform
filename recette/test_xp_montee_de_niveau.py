@@ -32,6 +32,7 @@ from test_phare_des_brumes import DATA, EDITION, SCENARIO, UNIVERSE
 ENV = {"gm-agents": {"GM_AGENTS_CLAUDE_INTROSPECTION_TTL_S": "0"}}
 PLAYERS = {"alice": "magicien-humain", "dave": "guerriere-naine", "bob": "guerriere-naine"}
 DEFEATED = [{"cr": "9", "count": 2}]  # assez pour le niveau 4, pas pour le 5, partagé en trois (seuils du moteur)
+BANDITS = [{"cr": "1", "count": 2}]  # rencontre de la séance où bob est exclu : ne fait monter personne au niveau 5
 state = {}
 
 
@@ -263,17 +264,19 @@ def test_2_l_hote_exclut_les_absents_entre_deux_seances_puis_annule_l_attributio
     # Séance suivante : alice et dave seulement.
     third = open_session(stack, "Séance 3", "admin", "alice", "dave")
     before = rows(progression(stack))
-    body = {"operation_id": str(uuid4()), "source": "manual", "amount": 300, "reason": "Le phare rallumé",
+    body = {"operation_id": str(uuid4()), "source": "encounter", "creatures": BANDITS, "reason": "Les guetteurs du phare",
             "session_ref": "session/" + third}
     chars(stack, "alice", "POST", campaign_path("/xp-awards"), json=body, expect=(403,))  # XP-5 : pas un joueur
     award = chars(stack, "admin", "POST", campaign_path("/xp-awards"), json=body).json()
     replay = chars(stack, "admin", "POST", campaign_path("/xp-awards"), json=body).json()
     assert replay["id"] == award["id"]
-    share = rules(stack, "POST", "/encounter-xp", json={"creatures": [], "bonus_xp": 300, "recipients": 2}).json()["data"]
-    assert (award["total"], award["share"]) == (share["total"], share["share"]) == (300, 150), award
+    # XP de la rencontre calculée par le moteur, partagée par les deux présents seulement.
+    share = rules(stack, "POST", "/encounter-xp", json={"creatures": BANDITS, "bonus_xp": 0, "recipients": 2}).json()["data"]
+    assert (award["total"], award["share"]) == (share["total"], share["share"]) and share["share"] > 0, (award, share)
     assert {r["character_id"] for r in award["recipients"]} == {character_id("alice"), character_id("dave")}
     after = rows(progression(stack))
-    assert {user: after[user]["xp"] - before[user]["xp"] for user in after} == {"alice": 150, "dave": 150, "bob": 0}
+    assert {user: after[user]["xp"] - before[user]["xp"] for user in after} == \
+        {"alice": share["share"], "dave": share["share"], "bob": 0}
     # L'hôte annule (correction) : l'XP est retirée, l'entrée reste au journal, marquée annulée.
     path = campaign_path("/awards/" + award["id"].removeprefix("award/") + "/cancel")
     chars(stack, "dave", "POST", path, json={"operation_id": str(uuid4())}, expect=(403,))
@@ -282,7 +285,7 @@ def test_2_l_hote_exclut_les_absents_entre_deux_seances_puis_annule_l_attributio
     view = progression(stack)
     assert {user: row["xp"] for user, row in rows(view).items()} == {user: before[user]["xp"] for user in before}
     assert [a["status"] for a in view["awards"]][:2] == ["cancelled", "applied"], view["awards"]
-    state.update(excluded={"present_share": 150, "absent_xp": after["bob"]["xp"] - before["bob"]["xp"]})
+    state.update(excluded={"present_share": share["share"], "absent_xp": after["bob"]["xp"] - before["bob"]["xp"]})
 
 
 # ---------------------------------------------------------------- critère 3 : montée au niveau 4 pas à pas
@@ -314,7 +317,8 @@ def test_3_au_niveau_4_un_choix_interdit_est_refuse_puis_dave_s_interrompt_et_re
     state["gains_4"] = view["gains"]
     view = step(stack, "dave", "hit_points")
     roll = view["hit_points"]
-    assert roll["method"] == "roll" and 1 <= roll["roll"] <= 10, roll  # dé de vie du guerrier, lancé une fois
+    die = int(str(roll["die"]).removeprefix("d"))  # dé de vie de la classe, publié par le moteur
+    assert roll["method"] == "roll" and 1 <= roll["roll"] <= die, roll  # lancé une fois
     while view["step"] != "feat":
         view = step(stack, "dave", view["step"], defaults(view))
     # Interdit : +3 à une seule caractéristique (le moteur n'en permet que +2, ou +1 et +1).

@@ -1040,7 +1040,10 @@ def check_xp_level_up(d):
     base = f"/api/v1/campaigns/{g['campaign'].removeprefix('campaign/')}"
     sheet = f"/api/v1/characters/{d.character_id('mj', role)}"
     before = d.call(role, 'GET', 'characters', f'{sheet}/progression?lang=fr', what='progression de la fiche')
-    group = d.call(gm, 'GET', 'characters', f'{base}/progression?lang=fr', what='progression du groupe')['characters']
+    view = d.call(gm, 'GET', 'characters', f'{base}/progression?lang=fr', what='progression du groupe')
+    group = view['characters']
+    if view['progression']['mode'] != 'xp' or any(c['xp'] != before['xp'] for c in group):
+        raise Failed(f"partie au MJ humain attendue en XP, toutes les fiches au même XP : {view['progression']}")
     amount = (before['next_level_xp'] - before['xp']) * len(group)
     d.note('xp', amount=amount, group=len(group))
     award = d.call(gm, 'POST', 'characters', f'{base}/xp-awards', {

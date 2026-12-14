@@ -202,7 +202,8 @@ def test_l_xp_de_fin_de_seance_permet_au_joueur_de_monter_au_niveau_2():
             world['xp'] += world['share'] if world['share'] is not None else body['amount'] // 2
             return {'share': body['amount'] // 2}
         if path.endswith('/campaigns/c1/progression'):
-            return {'characters': [{'id': 'character/a'}, {'id': 'character/b'}]}
+            return {'progression': {'mode': world.get('mode', 'xp')},
+                    'characters': [{'id': 'character/a', 'xp': world['xp']}, {'id': 'character/b', 'xp': world['xp']}]}
         if path.endswith('/progression'):
             can = world['xp'] >= 300 and world['level'] == 1
             return {'xp': world['xp'], 'level': world['level'], 'next_level_xp': 300 if world['level'] == 1 else 900,
@@ -222,6 +223,9 @@ def test_l_xp_de_fin_de_seance_permet_au_joueur_de_monter_au_niveau_2():
             {'step': 'features', 'values': {'weapon_mastery': ['longsword']}}) in calls
     world.update(xp=0, level=1, step='hit_points', share=100)  # part mal calculée
     with pytest.raises(rd.Failed, match='fiche à 100 XP'):
+        rd.check_xp_level_up(d)
+    world.update(xp=0, level=1, step='hit_points', share=None, mode='milestones')  # démo changée : jalons
+    with pytest.raises(rd.Failed, match='attendue en XP'):
         rd.check_xp_level_up(d)
 
 

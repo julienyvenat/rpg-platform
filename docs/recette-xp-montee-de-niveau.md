@@ -16,7 +16,7 @@ passe par les vrais services.
 |---|---|
 | Comptes | `admin` héberge et est le MJ humain ; le Claude de `carol` (co-MJ) mène la table ; `alice` (Elarion, magicien) et `dave` (Brunhild, guerrière) jouent ; `bob` (guerrier) a une place mais ne revient pas après la première séance. |
 | Séances | La première séance (prise des places au salon) compte tout le monde présent ; la recette la ferme et en ouvre une autre où bob est absent. |
-| Créatures vaincues | Deux créatures de FP 9 : la part de chacun mène au niveau 4, pas au 5 (seuils lus au moteur de règles). |
+| Créatures vaincues | Combat : deux créatures de FP 9, dont la part mène au niveau 4 sans atteindre le 5 (seuils lus au moteur de règles). Séance où bob est exclu : deux créatures de FP 1. |
 | Catalogue des fiches | 1.3.1 (`CHARACTERS_MECHANICS_VERSION`, comme `compose.yaml`) : une fiche 1.2.0 qui a joué ne peut pas monter de niveau. |
 
 ## Déroulé et critères
@@ -25,7 +25,7 @@ passe par les vrais services.
 |---|---|
 | `test_0_univers…` | Univers du Phare des Brumes, naufrageur (bandit du SRD), Claude de carol activé. |
 | `test_1_campagne_en_xp…` (critère 1) | Campagne en XP, PV lancés. Le Claude MJ termine un combat : l'XP est celle du moteur (`encounter-xp`), partagée par trois, **bob absent compris** ; « Tu peux monter de niveau » ; la fin de combat renvoyée ne paie pas deux fois ; un joueur ne voit pas la liste brute des présents. |
-| `test_2_l_hote_exclut_les_absents…` | Pas de changement de réglage pendant une séance (409) ni par un joueur ; absents exclus, la séance suivante ne paie que les présents (150 chacun, 0 pour bob) ; rejeu idempotent ; un joueur ne peut ni attribuer ni annuler ; l'annulation retire l'XP et reste au journal. |
+| `test_2_l_hote_exclut_les_absents…` | Pas de changement de réglage pendant une séance (409) ni par un joueur ; absents exclus, l'XP d'une rencontre (calculée par le moteur) de la séance suivante ne va qu'aux deux présents, 0 pour bob ; rejeu idempotent ; un joueur ne peut ni attribuer ni annuler ; l'annulation retire l'XP et reste au journal. |
 | `test_3_dave_monte_aux_niveaux_2_et_3…` | L'assistant, pas à pas, sous-classe Champion au niveau 3 ; alice n'ouvre pas l'assistant de dave. |
 | `test_3_au_niveau_4_un_choix_interdit…` (critère 3) | Dé de vie lancé une fois ; +3 en Force refusé par le moteur (`feat.increases.strength`, `out_of_range`) ; interruption puis reprise au don, même dé, retour en arrière sans relance ; fiche inchangée avant validation. |
 | `test_3_dave_valide…` | Amélioration de caractéristique (+2 en Force), niveau 4. |
