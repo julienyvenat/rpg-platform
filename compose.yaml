@@ -337,6 +337,9 @@ services:
       CHARACTERS_ALLOWED_HOSTS: characters.${PLATFORM_DOMAIN},characters.${PLATFORM_DOMAIN}:*
       CHARACTERS_DATA_DIR: /var/lib/characters
       CHARACTERS_DEVELOPMENT: "false"
+      # Catalogue des fiches nouvelles : 1.3.1 (état de jeu et montée de niveau) ; en 1.2.0, une fiche qui a joué ne
+      # peut plus monter de niveau (recette XP, YVE-182).
+      CHARACTERS_MECHANICS_VERSION: "1.3.1"
       CHARACTERS_JWT_ISSUER: https://hub.${PLATFORM_DOMAIN}
       CHARACTERS_JWKS_URL: https://hub.${PLATFORM_DOMAIN}/.well-known/jwks.json
       CHARACTERS_RULES_ORIGIN: https://rules.${PLATFORM_DOMAIN}

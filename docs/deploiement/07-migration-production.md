@@ -80,6 +80,11 @@ La même commande sert en préprod, depuis `$PREPROD` : `scripts/platform.sh -p 
   les archives), lancer `scripts/platform.sh up` pour créer Postgres et les volumes, puis restaurer la sauvegarde
   ([9. Sauvegardes](09-sauvegardes-restauration.md#restaurer)).
 - Migration SQLite → Postgres de media, characters, gm-agents : non décidée, hors de cette version.
+- **Fiches de personnage** (XP et montée de niveau, YVE-182) : `compose.yaml` crée les nouvelles fiches avec le catalogue
+  de règles 1.3.1 (`CHARACTERS_MECHANICS_VERSION`), sans rien à ajouter à `.env.production`. Les fiches déjà créées
+  gardent le catalogue 1.2.0, sans migration automatique : celles qui ont déjà joué (PV, ressources) ne peuvent pas monter de
+  niveau avec l'assistant (`legacy_state_progression`). Une nouvelle fiche, ou une fiche qui n'a pas encore joué,
+  n'est pas concernée.
 
 ### Clés OpenRouter de media vers le hub
 
