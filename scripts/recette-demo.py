@@ -70,6 +70,7 @@ CORENTIN, CLUE, GWEN = 'npc/corentin-le-contrebandier', 'clue/carte-des-recifs',
 BANDITS = ('npc/naufrageur-du-noroit', 'npc/naufrageur-des-recifs')
 SAFETY_THEME = 'confinement'  # thème sensible déclaré par le scénario de démo (garde-fous de table, GF-5)
 POTION = 'codex:item/potion-de-soins'
+LOOT_LANTERN = 'rules:equipment/lantern-hooded'  # objet du butin partagé (passage inventaire-de-groupe)
 LINE = "Des étrangers au Noroît ? Asseyez-vous, la brume ne lève pas."
 FINAL = ('completed', 'failed', 'cancelled', 'uncertain')
 # Partie au MJ IA : ce que disent les joueurs simulés (le quai, la taverne, le phare), dans l'ordre.
@@ -970,6 +971,58 @@ def check_vision_lantern(d):
         raise Failed('la guerrière naine, qui voit dans le noir, ne voit pas Gwen')
     return ('sous terre, la lanterne n’éclaire qu’autour d’elle : le naufrageur en pleine lumière est vu, Gwen dans le '
             'noir ne l’est pas par la magicienne, mais l’est par la guerrière naine qui voit dans le noir')
+def party_items(inventory):
+    """Objets du groupe d'une vue d'inventaire de rpg-characters : sac commun et personnages."""
+    places = [(inventory.get('stash') or {}).get('items') or []]
+    places += [character.get('items') or [] for character in inventory.get('characters') or []]
+    return [item for items in places for item in items]
+
+
+def check_party_loot(d):
+    """Inventaire de groupe (CDC Butin, BU-4 à BU-6) : le MJ pose un butin trouvé ; joueur1 et joueur2 réclament la
+    même lanterne, un d20 chacun, le plus haut l'emporte ; les pièces vont à la caisse commune ; rien n'est perdu ni
+    dupliqué. Commerce, objets inconnus et poids : recette de la pile réelle (recette/test_butin_commerce.py)."""
+    g = d.games['mj']
+    gm, players = g['gm'], g['players'][:2]
+    base = f"/api/v1/campaigns/{g['campaign'].removeprefix('campaign/')}"
+    before = (d.call(gm, 'GET', 'characters', f'{base}/inventory', what='caisse commune').get('purse') or {}).get('gp', 0)
+    d.note('butin')
+    created = d.call(gm, 'POST', 'characters', f'{base}/loot?lang=fr', {
+        'operation_id': str(uuid4()), 'title': 'Coffre du gardien', 'status': 'found', 'coins': {'gp': 12},
+        'items': [{'ref': LOOT_LANTERN}]}, what='butin trouvé posé par le MJ')
+    share = d.table('mj', gm, 'POST', '/loot-shares', {'operation_id': str(uuid4()), 'loot_id': created.get('loot', created)['id'],
+                                                       'lang': 'fr'}, what='ouverture du partage')
+    ident, [item] = share['share_id'].removeprefix('loot-share/'), share['items']
+    for role in players:
+        d.table('mj', role, 'POST', f'/loot-shares/{ident}/claims', {'item_id': item['item_id'], 'claimed': True},
+                what=f'réclamation de {role}')
+    for role in players:
+        d.table('mj', role, 'POST', f'/loot-shares/{ident}/ready', {'ready': True}, what=f'{role} a fini')
+
+    def shared():
+        return next((s for s in d.table('mj', gm, 'GET', '/loot-shares')['items']
+                     if s['share_id'] == share['share_id'] and s['status'] == 'shared'), None)
+    if not shared():  # joueurs absents de la table : le MJ partage
+        d.table('mj', gm, 'POST', f'/loot-shares/{ident}/resolve', what='partage par le MJ')
+    entry = d.wait('partage du butin', shared, timeout=30)['outcome'][item['item_id']]
+    rolled = {roll['character_ref'] for roll in (entry['rounds'] or [[]])[0]}
+    if rolled != {g['characters'][role] for role in players}:
+        raise Failed('lanterne réclamée par deux joueurs sans un dé pour chacun')
+    last = entry['rounds'][-1]
+    best = max(roll['total'] for roll in last)
+    if entry['status'] != 'done' or [roll['character_ref'] for roll in last if roll['total'] == best] != [entry['to']]:
+        raise Failed(f"la lanterne ne va pas au plus haut dé : {last} → {entry['to']}")
+    inventory = d.call(gm, 'GET', 'characters', f'{base}/inventory', what='inventaire de groupe après le partage')
+    copies = [it for it in party_items(inventory) if it.get('id') == item['item_id']]
+    if len(copies) != 1:
+        raise Failed(f'lanterne présente {len(copies)} fois dans l’inventaire du groupe')
+    added = (inventory.get('purse') or {}).get('gp', 0) - before
+    if added != 12:
+        raise Failed(f'caisse commune : {added} po reçues au lieu de 12')
+    winner = next(role for role in players if g['characters'][role] == entry['to'])
+    dice = ', '.join(f"{next(r for r in players if g['characters'][r] == roll['character_ref'])} {roll['total']}"
+                     for roll in last)
+    return f'lanterne réclamée par les deux joueurs, un dé chacun ({dice}), gagnée par {winner} ; 12 po dans la caisse commune'
 
 
 def check_recap(d):
@@ -1051,6 +1104,7 @@ CHECKS = {
     'combat-etat': ('mj', 'mj', check_condition),
     'effets-de-combat-carte': ('mj', 'mj', check_combat_effects),
     'butin-objet': ('mj', 'mj', check_loot),
+    'inventaire-de-groupe-partage': ('mj', 'mj', check_party_loot),
     'vision-porte': ('mj', 'mj', check_vision_door),
     'vision-lanterne': ('mj', 'mj', check_vision_lantern),
     'fin-recapitulatif': ('ia', 'ia', check_recap),

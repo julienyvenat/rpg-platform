@@ -1,7 +1,7 @@
 """Démo de recette jouée par des joueurs simulés (CDC « Parcours jusqu'à la première séance et démo de recette », lot 1).
 
 Aucun service, conteneur ni réseau : les vérifications sont remplacées par des fausses, la table par un faux qui demande
-des dés, docker par un faux exécuteur. Le jeu réel des 24 étapes se rejoue sur la pile locale :
+des dés, docker par un faux exécuteur. Le jeu réel des 25 étapes se rejoue sur la pile locale :
 `scripts/recette-demo.py local` (docs/demo-de-recette.md).
 """
 import contextlib
@@ -27,7 +27,7 @@ STEPS = rd.checklist()
 DEMO = {'scenario': 'scenario/phare-des-brumes',
         'passages': [{'id': p, 'enabled': p != 'pupitre', 'title': {'fr': p.title(), 'en': p}}
                      for p in ('arrivee', 'garde-fous', 'taverne', 'sentier', 'porte', 'combat', 'effets-de-combat', 'butin',
-                               'vision', 'fin', 'pupitre')]}
+                               'inventaire-de-groupe', 'vision', 'fin', 'pupitre')]}
 
 
 def demo(**kw):
@@ -141,6 +141,49 @@ def test_l_effet_du_combat_existe_sans_que_personne_le_demande():
     answers['/state'] = (200, {'effects': {'enabled': False, 'reduced': False}})
     with pytest.raises(rd.Failed, match='réglages des effets'):
         rd.check_combat_effects(d)
+def test_le_butin_se_partage_avec_un_de_pour_chaque_reclamant_et_la_bourse_va_a_la_caisse():
+    """Passage `inventaire-de-groupe` : deux réclamations sur la lanterne, un d20 chacun, un seul gagnant ; 12 po à la
+    caisse commune ; rien de perdu ni de dupliqué."""
+    d, calls = demo(), []
+    d.games['mj'] = {'gm': 'mj', 'players': ['joueur1', 'joueur2'], 'campaign': 'campaign/c1',
+                     'characters': {'joueur1': 'characters:character/a', 'joueur2': 'characters:character/b'}}
+    item = 'party-item/0f0f0f0f-0000-4000-8000-000000000001'
+    rounds = [[{'character_ref': 'characters:character/a', 'total': 7},
+               {'character_ref': 'characters:character/b', 'total': 16}]]
+    world = {'purse': {'gp': 3}, 'holder': 'character/b', 'status': 'open', 'rounds': rounds, 'to': 'characters:character/b'}
+
+    def share():
+        return {'share_id': 'loot-share/s1', 'status': world['status'], 'items': [{'item_id': item, 'name': 'Lanterne'}],
+                'outcome': {item: {'to': world['to'], 'rounds': world['rounds'], 'status': 'done'}}}
+
+    def call(role, method, service, path, body=None, what=None, **kw):
+        calls.append((role, method, service, path.split('?')[0], body))
+        if service == 'characters' and method == 'GET':
+            return {'purse': dict(world['purse']), 'stash': {'items': []},
+                    'characters': [{'id': world['holder'], 'items': [{'id': item, 'name': 'Lanterne'}]}]}
+        if path.startswith('/api/v1/campaigns/c1/loot'):
+            world['purse']['gp'] += world.get('coins', 12)
+            return {'loot': {'id': 'loot/l1'}}
+        if path.endswith('/resolve'):
+            world['status'] = 'shared'
+        if path.endswith('/loot-shares') and method == 'GET':
+            return {'items': [share()]}
+        return share()
+    d.call = call
+    d.table = lambda game, role, method, path, body=None, **kw: call(role, method, 'table', path, body, **kw)
+    result = rd.check_party_loot(d)
+    assert 'joueur2' in result and '12 po' in result, result
+    claims = [(role, body['item_id']) for role, method, _, path, body in calls if path.endswith('/claims')]
+    assert ('joueur1', item) in claims and ('joueur2', item) in claims
+    world.update(status='open', rounds=[[{'character_ref': 'characters:character/b', 'total': 16}]])
+    with pytest.raises(rd.Failed, match='un dé pour chacun'):
+        rd.check_party_loot(d)
+    world.update(status='open', rounds=rounds, to='characters:character/a')
+    with pytest.raises(rd.Failed, match='plus haut dé'):
+        rd.check_party_loot(d)
+    world.update(status='open', to='characters:character/b', coins=0)  # pièces perdues en route
+    with pytest.raises(rd.Failed, match='caisse commune : 0 po'):
+        rd.check_party_loot(d)
 
 
 class FakeMember:
@@ -624,7 +667,7 @@ def test_tout_reussi_le_rapport_le_dit_en_tete(monkeypatch):
     d = demo()
     d.run_steps(STEPS, {p['id']: True for p in DEMO['passages']})
     r = rd.result(label='l', mode='local', seed=1, broken=None, started=NOW, seconds=60, demo=d, commits={})
-    assert rd.render(r).splitlines()[2].startswith('**Démo de recette : RÉUSSIE** — 24 étapes réussies, 0 échouées')
+    assert rd.render(r).splitlines()[2].startswith('**Démo de recette : RÉUSSIE** — 25 étapes réussies, 0 échouées')
 
 
 # ------------------------------------------------------------------------------------------------ mode manuel (PRS-16)
