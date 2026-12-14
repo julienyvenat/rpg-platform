@@ -562,8 +562,13 @@ def check_ambiance(d):
     music = stage.get('music') or {}
     if not music.get('url'):
         raise Failed(f'aucune musique sur la scène vue par le joueur : {json.dumps(stage, ensure_ascii=False)[:200]}')
+    # Pupitre d'ambiance, lot 2 : les écrans ne jouent la musique préparée que tant que l'ambiance est celle de la scène.
+    ambiance = d.table('ia', 'joueur1', 'GET', '/state').get('ambiance') or {}
+    if not (stage.get('scene') or {}).get('id') or ambiance.get('scene_id') != stage['scene']['id']:
+        raise Failed("musique préparée sur la scène, mais l'ambiance de la table ne vient pas d'elle : "
+                     f"{json.dumps(ambiance, ensure_ascii=False)[:200]}")
     licence = (music.get('license') or {}).get('license', 'licence inconnue')
-    return f"musique d'ambiance jouée pour les joueurs ({licence})"
+    return f"musique d'ambiance de la scène jouée pour les joueurs ({licence}, ambiance {ambiance.get('ambiance')})"
 
 
 def check_narration(d):
@@ -1082,6 +1087,22 @@ def check_memory(d):
     return 'mémoire de campagne : Maëlle et Corentin retenus ; la séance suivante s’ouvre sur le résumé lu aux joueurs'
 
 
+def check_combat_ambiance(d):
+    """Pupitre d'ambiance, lot 2 (§13) : la musique du combat pendant l'embuscade, l'exploration à la fin du combat."""
+    g = d.games['mj']
+
+    def heard():
+        return (d.table('mj', g['players'][0], 'GET', '/state').get('ambiance') or {}).get('ambiance')
+    during = heard()
+    if during != 'combat':
+        raise Failed(f"ambiance « {during} » pendant le combat, au lieu de combat")
+    d.gm_write('mj', 'POST', '/combat/end', {})
+    after = heard()
+    if after != 'exploration':
+        raise Failed(f"ambiance « {after} » après la fin du combat, au lieu d'exploration")
+    return "musique de combat pendant l'embuscade, ambiance d'exploration à la fin du combat"
+
+
 # Étape de la liste de contrôle -> (mise en place, partie dont l'écran est capturé, vérification).
 CHECKS = {
     'arrivee-nouvel-hote': ('parcours', 'parcours', check_new_host),
@@ -1103,6 +1124,7 @@ CHECKS = {
     'combat-zone': ('mj', 'mj', check_zone),
     'combat-etat': ('mj', 'mj', check_condition),
     'effets-de-combat-carte': ('mj', 'mj', check_combat_effects),
+    'combat-ambiance': ('mj', 'mj', check_combat_ambiance),
     'butin-objet': ('mj', 'mj', check_loot),
     'inventaire-de-groupe-partage': ('mj', 'mj', check_party_loot),
     'vision-porte': ('mj', 'mj', check_vision_door),
