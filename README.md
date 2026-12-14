@@ -1,5 +1,7 @@
 # rpg-platform
 
+[![tests](https://github.com/julienyvenat/rpg-platform/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/julienyvenat/rpg-platform/actions/workflows/tests.yml)
+
 Dossier racine de la plateforme de JDR issue du découpage d'AIGM. Chaque service est un dépôt git indépendant, rangé ici :
 
 | Dossier | Rôle |
