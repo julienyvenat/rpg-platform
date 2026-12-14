@@ -59,6 +59,14 @@ HTMLMediaElement.prototype.play = function () {
   }
   return play.call(this);
 };
+window.__api = {busy: 0, idle_since: performance.now()};  // appels `/api/` en cours, pour mesurer sur une table au repos
+const fetch_ = window.fetch;
+window.fetch = function (input, init) {
+  if (!String(input && input.url || input).includes('/api/')) return fetch_.call(this, input, init);
+  window.__api.busy += 1;
+  const done = () => { window.__api.busy -= 1; if (!window.__api.busy) window.__api.idle_since = performance.now(); };
+  return fetch_.call(this, input, init).finally(done);
+};
 let started = 0, reached = false;
 setInterval(() => {
   const probe = window.rpgAmbiance && window.rpgAmbiance.probe();
@@ -378,6 +386,10 @@ def change_everywhere(stack, track, command, threshold_s=2.0):
     tv, phone = state["pages"]["tv"], state["pages"]["alice"]
     for page in (tv, phone):  # un vrai changement de musique, pas la même piste
         assert f"/ambiance/tracks/{slug(track)}" not in (probe(page)["music"] or ""), probe(page)["music"]
+    # Table au repos : poser des jetons fait relire le groupe à chaque page (fiches de rpg-characters) ; mesurer
+    # pendant cette rafale chronométrerait la mise en place du test, pas le changement d'ambiance.
+    for page in [page for page in state["pages"].values() if not page.is_closed()]:
+        until(page, "!window.__api.busy && performance.now() - window.__api.idle_since > 300", timeout=15000)
     sent = time.time() * 1000
     command()
     for page in (tv, phone):
