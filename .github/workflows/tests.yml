@@ -23,7 +23,7 @@ jobs:
       # CI-3 : aucune clé d'IA ni secret dans la CI. Les piles multi-services (tests real_*) sont réservées à la
       # préprod : leurs dépôts voisins sont absents ici et ces tests sont sautés (visibles avec -rs). Pas de
       # LLM_PROVIDER=fake ni GM_AGENTS_ENV=dev ici : ce dépôt ne lance aucun fournisseur, et ses scripts de déploiement
-      # (testés ici) refusent ces variables dans le shell, à raison (docs/deploiement/04-secrets.md).
+      # (testés ici) refusent ces variables dans le shell, à raison (page des secrets de docs/deploiement).
       GM_AGENTS_SKIP_REAL_SERVICES: "1"
     steps:
       - uses: actions/checkout@v4
