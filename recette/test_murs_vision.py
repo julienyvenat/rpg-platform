@@ -4,7 +4,7 @@ critères 1 à 6).
 Une partie de « Le Phare des Brumes » au MJ IA, sur la vraie pile (support/stack.py) : seuls le modèle (fournisseur
 factice réactif, quelques réponses écrites d'avance) et les octets des médias sont factices. L'hôte `admin` mène,
 `alice` (magicienne humaine, sans vision dans le noir) et `dave` (guerrière naine, vision dans le noir) jouent. Quatre
-écrans écoutent la table : alice, dave, l'hôte (vue MJ) et la **vraie télé**, appairée par le code de la partie (cookie
+écrans écoutent la table : alice, dave, l'hôte (vue MJ) et la **vraie télé**, rattachée par l'hôte au code qu'elle affiche (P-5) (cookie
 TV, sans compte). Les tests se suivent : chacun reprend l'état laissé par le précédent.
 
 Le donjon (30 × 20 cases, une case = 5 ft), importé d'une scène Foundry VTT, puis du même plan en Universal VTT :
@@ -347,14 +347,16 @@ def last_state(screen):
 
 
 class TvScreen:
-    """La télé du salon, appairée par le code de la partie : cookie TV et origine de la table, aucun compte."""
+    """La télé du salon (P-5) : elle affiche son code, l'hôte la rattache depuis le hub ; cookie TV et origine de la
+    table, aucun compte."""
 
-    def __init__(self, stack, code):
+    def __init__(self, stack):
         base = stack.urls["table"]
         self.http = httpx.Client(base_url=base, timeout=30, trust_env=False, headers={"Origin": base})
         page = self.http.get("/tv")
-        csrf = re.search(r'name="csrf_token" value="([^"]+)"', page.text).group(1)
-        paired = self.http.post("/tv/pair", data={"csrf_token": csrf, "code": code})
+        code = re.search(r'class="tv-code"[^>]*>([^<]+)<', page.text).group(1).strip()
+        hub(stack, "admin", "POST", f"/api/v1/games/{state['session']}/tv", json={"code": code})
+        paired = self.http.get("/tv")
         assert paired.status_code == 303 and paired.headers["location"].endswith(f"{state['session']}/tv"), paired.text
         cookie = "; ".join(f"{name}={value}" for name, value in self.http.cookies.items())
         self.ws = connect(base.replace("http:", "ws:") + f"/api/v1/sessions/{state['session']}/ws",
@@ -394,9 +396,8 @@ def test_0_partie_au_mj_ia(stack):
                                         json={"pregen": pregen}).json()["character_ref"]
     started = hub(stack, "admin", "POST", f"/api/v1/games/{state['session']}/start").json()
     assert started["table"]["ai_gm"] == "connected", started["table"]
-    state["tv_code"] = started["table"]["tv_code"]
     threading.Thread(target=present, args=(stack,), daemon=True).start()
-    tv = TvScreen(stack, state["tv_code"])
+    tv = TvScreen(stack)
     state["tv_http"] = tv.http
     state["screens"] = {name: Listener(stack, name, state["session"]) for name in ("alice", "dave", "admin")} | {"tv": tv}
     write(stack, "PATCH", "/map", {"map": {"width": W, "height": H}})
@@ -829,8 +830,9 @@ def test_9_parcours_navigateur_tele_telephone_et_pc_du_mj(stack):
             tv.add_init_script("Object.defineProperty(navigator, 'hardwareConcurrency', {get: () => 8})")
             tv_frames = recorded(tv)
             tv.goto(stack.urls["table"] + "/tv")
-            tv.get_by_label("Code TV").fill(state["tv_code"])
-            tv.get_by_role("button", name="Afficher la table").click()
+            hub(stack, "admin", "POST", f"/api/v1/games/{state['session']}/tv",
+                json={"code": tv.locator(".tv-code").text_content(timeout=30000).strip()})
+            tv.wait_for_url("**/sessions/*/tv", timeout=30000)  # la page se recharge seule (3 s) jusqu'au rattachement
             for name, page in (("alice", phone), ("tv", tv), ("admin", host)):
                 shown[name] = board_tokens(page)
             page_wait = 3500  # le calque mesure ses images par seconde sur une fenêtre glissante
@@ -852,7 +854,8 @@ def test_9_parcours_navigateur_tele_telephone_et_pc_du_mj(stack):
             browser_.close()
     # Images par seconde mesurées par le calque : notées. Sans GPU (NAS, CI), le calque peut tomber sous sa cible
     # (30 i/s au téléphone, 60 à la télé) et figer ses nuages, repli prévu (§7) ; la cible se vérifie sur les vrais écrans.
-    assert all(value not in (None, "null") for value in fps.values()), fps
+    # EX-DA-5 (rpg-table#70) : au téléphone les nuages sont fixes, le calque ne mesure donc rien ; la télé et le PC dérivent.
+    assert all(value not in (None, "null") for name, value in fps.items() if name != "alice"), fps
     state["browser"] = {"pions": {name: len(labels) for name, labels in shown.items()}, "images_par_seconde": fps}
 
 

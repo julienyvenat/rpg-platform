@@ -46,4 +46,4 @@ def test_lancer_partie_rejoindre_trois_tours(tmp_path):
     resume = json.loads(out.read_text(encoding="utf-8"))
     assert resume["tours"] == 3 and resume["narrations"] == 3
     assert [statut for _, statut, _ in resume["joueurs"]] == ["ready"]
-    assert len(resume["tv_code"]) == 6
+    assert len(resume["code_tele"]) == 4
