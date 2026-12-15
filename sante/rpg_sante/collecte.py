@@ -57,10 +57,12 @@ def maintenant_utc():
 
 class Collecteur:
     def __init__(self, stockage, cibles, jeton, intervalle_mesures=30, intervalle_journaux=10, delai=10,
-                 ouvrir=ouvrir_http, horloge=maintenant_utc, alertes=None, intervalle_retention=3600):
+                 ouvrir=ouvrir_http, horloge=maintenant_utc, alertes=None, intervalle_retention=3600, ci=None,
+                 intervalle_ci=1800):
         self.stockage, self.cibles, self.jeton = stockage, cibles, jeton
         self.intervalle_mesures, self.intervalle_journaux, self.delai = intervalle_mesures, intervalle_journaux, delai
         self.intervalle_retention = intervalle_retention
+        self.ci, self.intervalle_ci = ci, intervalle_ci  # état de la CI des dépôts (rpg_sante/ci.py), None = non relevé
         self.ouvrir, self.horloge, self.alertes = ouvrir, horloge, alertes
         self.derniere_passe = None
         self._arret = threading.Event()
@@ -152,8 +154,11 @@ class Collecteur:
             self._arret.wait(intervalle)
 
     def demarrer(self):
-        for action, intervalle in ((self.mesurer, self.intervalle_mesures), (self.relever_tout, self.intervalle_journaux),
-                                   (self.compacter, self.intervalle_retention)):
+        boucles = [(self.mesurer, self.intervalle_mesures), (self.relever_tout, self.intervalle_journaux),
+                   (self.compacter, self.intervalle_retention)]
+        if self.ci is not None:
+            boucles.append((self.ci.relever_tout, self.intervalle_ci))
+        for action, intervalle in boucles:
             threading.Thread(target=self._boucle, args=(action, intervalle), daemon=True).start()
 
     def arreter(self):

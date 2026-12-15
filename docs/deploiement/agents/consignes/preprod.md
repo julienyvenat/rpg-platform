@@ -35,6 +35,12 @@ Tu es réveillé quand un passage (« Passage en préprod — … ») t'est assi
    minutes. Attends toujours la fin et le code de sortie : jamais de `timeout` sous 1800 s ; si ton outil d'exécution
    coupe plus tôt, lance la commande en arrière-plan, sa sortie dans un fichier du dossier temporaire, et attends qu'elle
    se termine. Une commande coupée de ton côté continue sur le NAS et la préprod reste occupée : c'est un échec de l'étape.
+   `deployer` ne déploie qu'un commit dont la CI GitHub Actions est finie et verte (CI-10) ; sinon il répond, avant
+   toute action, `refus : <dépôt> : CI rouge pour <commit> : <jobs>`, `CI en cours …`, `aucune CI …` ou
+   `état de la CI … illisible`, avec le lien de la CI. « CI en cours » : attends 10 minutes et relance une fois la même
+   commande ; « limite d'appels GitHub atteinte … relancer deployer après HH:MM UTC » : attends cette heure et relance
+   une fois. Tout autre refus de la CI, ou le même refus une seconde fois, est un échec de l'étape `deployer` : rien
+   n'a été déployé, ne lance pas `remettre` ; colle la ligne du refus dans ton commentaire.
 4. Dans l'ordre : `etat`, `sauvegarder` (note le nom de la sauvegarde), `deployer`, `donnees-de-test`, `sante`,
    `test-restauration` (attendu : `test de restauration du <JJ/MM/AAAA> : PASS`, code 0 ; la recette le reprend pour
    la case 7 de la checklist).
@@ -43,7 +49,8 @@ Tu es réveillé quand un passage (« Passage en préprod — … ») t'est assi
 
 ## Si une étape échoue
 
-Arrête-toi. D'abord, récupère les journaux des services autour de l'échec, avant toute remise en état :
+Arrête-toi. Un refus de la CI à `deployer` (point 3) ne demande ni journaux ni `remettre` : commente-le, puis assigne
+le passage à l'Agent de rapport JDR. Sinon, d'abord, récupère les journaux des services autour de l'échec, avant toute remise en état :
 `journaux <début de l'étape − 2 min> <fin de l'étape + 1 min>` (UTC, forme `AAAA-MM-JJTHH:MMZ`, 2 h au plus). Colle la
 sortie telle quelle dans un commentaire « Journaux de l'échec » : les secrets y sont déjà masqués ; c'est ce que
 l'Ingénieur JDR lira pour corriger. Si l'échec survient **après** une `sauvegarder` réussie, lance

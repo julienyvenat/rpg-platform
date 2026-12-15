@@ -1,6 +1,6 @@
 # rpg-sante — collecteur de la page santé
 
-CDC « Page santé de la plateforme », lots 1, 4 et 5 (SA-2, SA-5, SA-8 à SA-11, SA-13 à SA-21). Contrat des services :
+CDC « Page santé de la plateforme », lots 1, 4 et 5 (SA-2, SA-5, SA-8 à SA-11, SA-10c, SA-13 à SA-21). Contrat des services :
 [`../docs/conventions-inter-services.md`](../docs/conventions-inter-services.md), section « Point de santé enrichi et
 collecte ». Bibliothèque standard Python seulement : aucune dépendance, image `python:3.12-slim`.
 
@@ -28,6 +28,15 @@ collecte ». Bibliothèque standard Python seulement : aucune dépendance, image
   en base (table `alerts`) : un redémarrage ne renvoie rien ; un envoi raté arrête les envois de la passe (une seule
   attente de 10 s au plus) et est retenté à la suivante. Sans clé Pushover, les alertes sont notées sans être envoyées.
   La dernière sauvegarde notée n'est jamais effacée.
+- État de la CI (`rpg_sante/ci.py`, CDC Intégration continue, CI-8 ; SA-10c) : toutes les 30 minutes, les check-runs du
+  dernier commit de `main` de chacun des huit dépôts, par l'API publique de GitHub, **sans jeton** (dépôts publics),
+  réseau de sortie `alertes`. `green` (tous les jobs finis en succès), `red` (un job en échec : nom, lien et premier
+  échec précis donné par GitHub, test, règle de style ou erreur de type, s'il en annonce un), `pending` (un job en
+  cours), `missing` (aucun job `pytest` réussi), `unknown` (jamais lu). Sans jeton, GitHub permet 60 appels par heure et par
+  adresse, partagés entre la production, la préprod et la commande des agents du même NAS : une passe coûte un appel
+  par dépôt, même quand `main` n'a pas changé (ETag, réponse 304 comptée aussi), plus un par job rouge d'un commit
+  nouveau. Une limite atteinte ou GitHub injoignable garde le dernier état connu, avec la raison dans `error`. Rien
+  n'est stocké. N'influence pas le voyant des membres.
 - Rétention (lot 5), passe horaire : au-delà de **14 jours**, les mesures deviennent des créneaux de 5 minutes (relevés,
   échecs, latence moyenne et maximale, table `measures_5min`) et seules les erreurs des journaux restent, compressées
   (zlib, table `logs_archive`) ; au-delà de **60 jours**, tout est effacé (créneaux, erreurs, sauvegardes, alertes closes).
@@ -50,6 +59,7 @@ est retirée en plus.
 | `GET /api/v1/backup` | dernière sauvegarde : `at`, `ok`, `size_bytes` |
 | `GET /api/v1/alerts?since=&limit=` | alertes : `key`, `level` (`urgent`, `normal`), `title`, `detail`, `opened_at`, `sent_at`, `resolved_at`, `resolved_sent_at` |
 | `GET /api/v1/history?service=&since=&until=&limit=` | créneaux de 5 minutes au-delà de 14 jours : `samples`, `failures`, `latency_avg_ms`, `latency_max_ms` |
+| `GET /api/v1/ci` | CI de `main` par dépôt : `repo`, `level` (`green`, `red`, `pending`, `missing`, `unknown`), `sha`, `url` (page des vérifications du commit), `checked_at`, `failed` (`name`, `url`, `message` ou `null`), `running`, `error` (`null` ou raison du dernier relevé raté) |
 
 Un lecteur du voyant affiche « état inconnu » si le collecteur ne répond pas ou si `computed_at` a plus de 90 s.
 
@@ -64,6 +74,7 @@ Un lecteur du voyant affiche « état inconnu » si le collecteur ne répond pas
 | `SANTE_MEASURE_INTERVAL_S` / `SANTE_LOG_INTERVAL_S` | 30 / 10 | intervalles |
 | `SANTE_DATA_DIR` | `/var/lib/rpg-sante` | base SQLite `sante.sqlite` (volume `sante_data`) |
 | `SANTE_RETENTION_INTERVAL_S` | 3600 | intervalle de la passe de rétention |
+| `SANTE_CI_INTERVAL_S` | 1800 | intervalle du relevé de la CI ; `0` = pas de relevé (`/api/v1/ci` vide) |
 | `PUSHOVER_APP_TOKEN` / `PUSHOVER_USER_KEY` | vides | clé Pushover (production seulement) ; vides = aucune alerte envoyée |
 
 `python -m rpg_sante alerte-test` envoie une notification de test (vérification de la clé après une mise en production).

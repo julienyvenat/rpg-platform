@@ -77,7 +77,8 @@ non            <!-- oui : test de bon fonctionnement, aucun commit nouveau -->
 Chaque agent commente chaque étape dans le passage : commande, résultat attendu, résultat obtenu, horodatage UTC.
 
 1. **Agent de préprod** ([consigne](consignes/preprod.md)) : vérifie qu'aucun autre passage n'est ouvert (sinon il
-   bloque celui-ci sur l'autre et s'arrête), sauvegarde la préprod, déploie les commits, applique les migrations, recharge
+   bloque celui-ci sur l'autre et s'arrête), sauvegarde la préprod, déploie les commits (seulement si leur CI GitHub
+   Actions est verte : sinon `deployer` refuse et la chaîne s'arrête sur un rapport d'échec, CI-10), applique les migrations, recharge
    les données de test et la partie de démo, contrôle la santé, puis lance le test de restauration (case 7 de la checklist). Puis il assigne le passage à l'Agent de recette JDR.
 2. **Agent de recette** ([consigne](consignes/recette.md)) : vérifie la documentation (`check-deploiement-doc.py` sur
    `origin/main`), passe la [checklist](../06-checklist-production.md), lance la recette Claude API si le passage la

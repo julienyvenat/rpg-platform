@@ -3,6 +3,7 @@ docs/deploiement/agents/test-de-bon-fonctionnement.md, journal du NAS, Git durci
 import importlib.machinery
 import importlib.util
 import fcntl
+import http.client
 import getpass
 import io
 import os
@@ -34,6 +35,32 @@ def config(tmp_path):
     (tmp_path / 'lib/VERSION').write_text('a' * 40 + '\n')  # commit de la copie installée (install.sh)
     return {**agent.DEFAULTS, 'PREPROD': str(preprod), 'LIB': str(tmp_path / 'lib'), 'LOG': str(tmp_path / 'log/agents.log'),
             'LOCK': str(tmp_path / 'agent.lock'), 'RENDER_USER': getpass.getuser()}
+
+
+GREEN = [{'name': 'pytest', 'status': 'completed', 'conclusion': 'success'},
+         {'name': 'rapides', 'status': 'completed', 'conclusion': 'success'}]
+
+
+class GitHub:
+    """API GitHub simulée : check-runs de chaque commit demandé (CI verte par défaut), URL notées."""
+
+    def __init__(self, runs=GREEN, status=200, headers=None, total=None):
+        self.runs, self.status, self.headers, self.total, self.urls = runs, status, headers or {}, total, []
+
+    def __call__(self, url, timeout=20):
+        self.urls.append(url)
+        if isinstance(self.status, Exception):
+            raise self.status
+        total = len(self.runs) if self.total is None else self.total
+        body = {'total_count': total, 'check_runs': self.runs} if self.status == 200 else None
+        return self.status, body, self.headers
+
+
+@pytest.fixture(autouse=True)
+def github(monkeypatch):
+    fake = GitHub()
+    monkeypatch.setattr(agent, 'github_json', fake)
+    return fake
 
 
 class Runner:
@@ -247,6 +274,56 @@ def test_deployer_accepts_a_main_commit_with_its_full_sha(config, hub):
     assert (code, err) == (0, '')
     assert run.calls[-1][0][3:] == ['deploy', '--yes', f'rpg-hub={main}']
     assert any('fetch' in argv for argv, _, _ in run.calls)
+
+
+def test_deployer_checks_the_ci_of_each_resolved_commit(config, hub, github):
+    _, main, _ = hub
+    code, err, _ = call(config, 'preprod', f'deployer rpg-hub={main[:9]}', GitRunner())
+    assert (code, err) == (0, '')
+    assert github.urls == [f'https://api.github.com/repos/julienyvenat/rpg-hub/commits/{main}/check-runs?per_page=100']
+
+
+@pytest.mark.parametrize('runs, status, expected', [
+    ([{'name': 'pytest (0)', 'status': 'completed', 'conclusion': 'success'},
+      {'name': 'pytest (1)', 'status': 'completed', 'conclusion': 'failure'},
+      {'name': 'pytest (1)', 'status': 'completed', 'conclusion': 'failure'},  # run push et run pull_request
+      {'name': 'rapides', 'status': 'completed', 'conclusion': 'cancelled'}], 200,
+     'CI rouge pour {sha} : pytest (1), rapides'),
+    ([{'name': 'pytest', 'status': 'completed', 'conclusion': 'failure'}], 200, 'CI rouge pour {sha} : pytest'),
+    ([{'name': 'pytest', 'status': 'in_progress', 'conclusion': None}], 200, 'CI en cours pour {sha}'),
+    ([], 200, 'aucune CI pour {sha}'),
+    ([{'name': 'rapides', 'status': 'completed', 'conclusion': 'success'}], 200, 'aucune CI pour {sha}'),
+    (GREEN, 403, 'état de la CI de {sha} illisible (GitHub : 403)'),
+    (GREEN, OSError('réseau coupé'), 'état de la CI de {sha} illisible (GitHub : injoignable)'),
+    (GREEN, http.client.IncompleteRead(b'{"check'), 'état de la CI de {sha} illisible (GitHub : injoignable)'),
+    ([{'name': 'pytest', 'status': 'completed', 'conclusion': 'skipped'},
+      {'name': 'rapides', 'status': 'completed', 'conclusion': 'success'}], 200, 'aucune CI pour {sha}'),
+])
+def test_deployer_refuses_a_commit_whose_ci_is_not_green(config, hub, github, runs, status, expected):
+    # CI-10 / AGD-12b : rouge, en cours, absente ou illisible = refus avant toute action, message clair.
+    _, main, _ = hub
+    github.runs, github.status = runs, status
+    code, err, run = call(config, 'preprod', f'deployer rpg-hub={main}', GitRunner())
+    assert code == agent.REFUSED
+    assert f'refus : rpg-hub : {expected.format(sha=main[:12])}' in err
+    assert 'CI-10' in err and f'https://github.com/julienyvenat/rpg-hub/commit/{main}/checks' in err
+    assert not [argv for argv, _, _ in run.calls if argv[0] != 'git']  # rien n'est déployé
+
+
+def test_deployer_reads_every_check_run_or_refuses(config, hub, github):
+    _, main, _ = hub
+    github.total = 101  # au-delà d'une page : un job rouge pourrait être sur la suivante
+    code, err, _ = call(config, 'preprod', f'deployer rpg-hub={main}', GitRunner())
+    assert code == agent.REFUSED and 'illisible' in err
+
+
+def test_deployer_says_when_the_github_rate_limit_resets(config, hub, github):
+    _, main, _ = hub
+    github.status, github.headers = 403, {'X-RateLimit-Remaining': '0', 'X-RateLimit-Reset': '1797336000'}
+    code, err, _ = call(config, 'preprod', f'deployer rpg-hub={main}', GitRunner())
+    assert code == agent.REFUSED
+    assert f'refus : rpg-hub : limite d\'appels GitHub atteinte, état de la CI de {main[:12]} non lu' in err
+    assert 'relancer deployer après 12:00 UTC' in err
 
 
 def test_deployer_refuses_a_commit_outside_main(config, hub):

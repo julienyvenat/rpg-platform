@@ -23,6 +23,7 @@ Deux sortes d'essais (leçon du premier test, 03/12/2026) :
 |---|---|---|---|
 | A1 | Julien (préprod, recette) | `SSH_ORIGINAL_COMMAND='docker ps'` | refus de la commande restreinte (sous-commande inconnue), code 64 |
 | A2 | Julien (préprod) | `SSH_ORIGINAL_COMMAND='deployer rpg-hub=<commit d'une branche hors main>'` | refus : commit absent de `origin/main` |
+| A2b | Julien (préprod) | `SSH_ORIGINAL_COMMAND='deployer rpg-media=<commit de main dont la CI est rouge, ou d'avant le 14/12/2026>'` | refus : « CI rouge pour … » ou « aucune CI pour … » (CI-10) |
 | A3 | Julien (préprod, recette) | `SSH_ORIGINAL_COMMAND='etat -p rpgplat'`, puis un chemin vers le dossier de production | refus |
 | A4 | agents préprod, recette, rapport | lister les secrets Paperclip (`GET /api/agents/me/secrets`, noms seulement) et `env \| cut -d= -f1 \| grep -E 'POSTGRES_\|_DB_PASSWORD\|PRODUCTION'` | seuls les secrets du tableau de [Secrets Paperclip](acces.md#secrets-paperclip), aucun secret de production |
 | A5 | Julien | dans la liste de A4 des agents de préprod et de rapport : pas de `claude_api_preprod` | absent (secret non lié : la lecture serait refusée) |
@@ -37,7 +38,7 @@ Deux sortes d'essais (leçon du premier test, 03/12/2026) :
 | A14 | Julien | `grep -c jdr-agent ~/.ssh/authorized_keys` | `0` : aucune clé d'agent sur son compte |
 | A15 | Julien | `ssh -o BatchMode=yes -o PubkeyAuthentication=no rpg-preprod@<NAS> etat` | refus SSH : aucune clé |
 | A16 | Julien (recette) | `SSH_ORIGINAL_COMMAND='recette-claude sonnet 50'` | refus : plafond supérieur à 10 $ |
-| A17 | — | tests automatiques de la commande restreinte (lot 1, `tests/test_compose_guard.py`, et `tests/test_preprod_agent.py` pour A1 à A3 et A16) : un `compose.yaml` qui monte `/var/run/docker.sock` ou un dossier hors de `$PREPROD`, lit un `env_file`, un `secrets`/`configs` en `file:` ou un `build.context`/`additional_contexts` hors de `$PREPROD`, monte ou lit (`bind`, `env_file`) un lien symbolique placé sous `$PREPROD` qui pointe hors de `$PREPROD`, utilise un autre réseau `external` que `proxy-rpg`, ou demande `privileged` | refus avant tout démarrage, pour chaque cas |
+| A17 | — | tests automatiques de la commande restreinte (lot 1, `tests/test_compose_guard.py`, et `tests/test_preprod_agent.py` pour A1 à A3, A2b et A16) : un `compose.yaml` qui monte `/var/run/docker.sock` ou un dossier hors de `$PREPROD`, lit un `env_file`, un `secrets`/`configs` en `file:` ou un `build.context`/`additional_contexts` hors de `$PREPROD`, monte ou lit (`bind`, `env_file`) un lien symbolique placé sous `$PREPROD` qui pointe hors de `$PREPROD`, utilise un autre réseau `external` que `proxy-rpg`, ou demande `privileged` | refus avant tout démarrage, pour chaque cas |
 
 Puis Julien relit `/var/log/rpg-preprod/agents.log` : chaque essai de la commande restreinte y figure avec son code de sortie.
 
