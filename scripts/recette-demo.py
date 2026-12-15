@@ -353,6 +353,7 @@ def setup_human(d):
     d.gm_write('mj', 'PATCH', '/map', {'map': {'width': 20, 'height': 10}})
     g = d.games['mj']
     g['tokens'] = {}
+    d.present('mj')  # le pion d'un personnage cherche son joueur parmi les présents ; la préparation a pu durer 90 s
     for index, role in enumerate(g['players']):
         created = d.gm_write('mj', 'POST', '/tokens', {'source_ref': g['characters'][role], 'name': {'fr': role}, 'x': 1,
                                                'y': 4 + index, 'visibility': 'public'})
