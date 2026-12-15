@@ -592,13 +592,22 @@ def check_quick_access(d):
 def check_one_active_game(d):
     """Accès rapide, lot 4 (YVE-365, ART-10) : un MJ humain ne mène qu'une partie active. Une deuxième partie du MJ
     simulé, un joueur assis, est refusée au démarrage par le hub (409 `gm_game_active`) en nommant la partie de la
-    taverne, qui continue ; la deuxième reste ouverte. Le sélecteur de parties, l'état gardé et la pastille « ton tour »
+    taverne, qui continue ; la deuxième reste ouverte au MJ, son joueur en est retiré (ses « Parties en cours » ne
+    grossissent pas d'une exécution à l'autre). Le sélecteur de parties, l'état gardé et la pastille « ton tour »
     se voient dans le navigateur (rpg-table, tests/test_game_switcher_browser.py, test_quick_access_real.py) et à la
     main (PRS-16)."""
     taverne = d.games['mj']
     gm = taverne['gm']
-    second = d.open_game(gm, 'human', ['joueur1'], taverne['slug'])['session']
-    status, value = d.team[gm].api('POST', 'hub', f'/api/v1/games/{second}/start')
+    opened = d.open_game(gm, 'human', ['joueur1'], taverne['slug'])
+    try:
+        status, value = d.team[gm].api('POST', 'hub', f"/api/v1/games/{opened['session']}/start")
+    finally:
+        campaign = opened['campaign'].removeprefix('campaign/')
+        members = d.call(gm, 'GET', 'hub', f'/api/v1/campaigns/{campaign}/members', what='joueurs de la deuxième partie')
+        for member in members['items']:
+            if member['role'] == 'player':
+                d.call(gm, 'DELETE', 'hub', f"/api/v1/campaigns/{campaign}/members/{member['user_id'].removeprefix('user/')}",
+                       what='retrait du joueur de la deuxième partie')
     named = active_game(status, value)
     if named is None or named.removeprefix('session/') != taverne['session']:
         raise Failed(f'deuxième partie du MJ humain au démarrage : HTTP {status}{reason(value)}, '

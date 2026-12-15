@@ -326,6 +326,10 @@ class HumanGmHub:
                          'join_url': f'https://hub/join/j{ident}'}
         if path == '/api/v1/join':
             return 200, {}
+        if path.endswith('/members'):
+            return 200, {'items': [{'user_id': 'user/g', 'role': 'gm'}, {'user_id': 'user/j1', 'role': 'player'}]}
+        if method == 'DELETE':
+            return 200, {'status': 'ok'}
         if path.endswith('/seat'):
             return 200, {'character_ref': 'characters:character/c-' + path.split('/')[4]}
         if path.endswith('/pause'):
@@ -376,6 +380,7 @@ def test_une_deuxieme_partie_du_mj_humain_est_refusee_au_demarrage():
     assert 'refusée' in rd.check_one_active_game(demo(hub))
     assert hub.running == 'session/s-mj'  # la partie de la taverne continue, la deuxième reste ouverte
     assert not any(p.endswith('/pause') for _, p in hub.calls)
+    assert ('DELETE', '/api/v1/campaigns/0001/members/j1') in hub.calls  # le joueur ne garde pas cette partie
     with pytest.raises(rd.Failed, match='gm_game_active'):  # le hub laisse démarrer une deuxième partie
         rd.check_one_active_game(demo(HumanGmHub(running='session/s-mj', refuse=False)))
 
