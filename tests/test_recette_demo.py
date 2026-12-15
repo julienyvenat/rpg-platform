@@ -1,7 +1,7 @@
 """Démo de recette jouée par des joueurs simulés (CDC « Parcours jusqu'à la première séance et démo de recette », lot 1).
 
 Aucun service, conteneur ni réseau : les vérifications sont remplacées par des fausses, la table par un faux qui demande
-des dés, docker par un faux exécuteur. Le jeu réel des 27 étapes se rejoue sur la pile locale :
+des dés, docker par un faux exécuteur. Le jeu réel des 28 étapes se rejoue sur la pile locale :
 `scripts/recette-demo.py local` (docs/demo-de-recette.md).
 """
 import contextlib
@@ -27,7 +27,7 @@ STEPS = rd.checklist()
 DEMO = {'scenario': 'scenario/phare-des-brumes',
         'passages': [{'id': p, 'enabled': p != 'pupitre', 'title': {'fr': p.title(), 'en': p}}
                      for p in ('arrivee', 'garde-fous', 'taverne', 'sentier', 'porte', 'combat', 'effets-de-combat', 'butin',
-                               'inventaire-de-groupe', 'vision', 'fin', 'pupitre')]}
+                               'inventaire-de-groupe', 'vision', 'xp', 'fin', 'pupitre')]}
 
 
 def demo(**kw):
@@ -184,6 +184,49 @@ def test_le_butin_se_partage_avec_un_de_pour_chaque_reclamant_et_la_bourse_va_a_
     world.update(status='open', to='characters:character/b', coins=0)  # pièces perdues en route
     with pytest.raises(rd.Failed, match='caisse commune : 0 po'):
         rd.check_party_loot(d)
+
+
+def test_l_xp_de_fin_de_seance_permet_au_joueur_de_monter_au_niveau_2():
+    """Passage `xp` : le MJ attribue au groupe le seuil du niveau 2 par personnage ; la fiche l'annonce ; joueur1 franchit
+    l'assistant avec les choix proposés et passe au niveau 2."""
+    d, calls = demo(), []
+    d.games['mj'] = {'gm': 'mj', 'players': ['joueur1', 'joueur2'], 'campaign': 'campaign/c1',
+                     'characters': {'joueur1': 'characters:character/a', 'joueur2': 'characters:character/b'}}
+    world = {'xp': 0, 'level': 1, 'share': None, 'step': 'hit_points'}
+    steps = {'hit_points': 'features', 'features': 'review'}
+
+    def call(role, method, service, path, body=None, what=None, **kw):
+        calls.append((role, method, path.split('?')[0], body))
+        path = path.split('?')[0]
+        if path.endswith('/xp-awards'):
+            world['xp'] += world['share'] if world['share'] is not None else body['amount'] // 2
+            return {'share': body['amount'] // 2}
+        if path.endswith('/campaigns/c1/progression'):
+            return {'progression': {'mode': world.get('mode', 'xp')},
+                    'characters': [{'id': 'character/a', 'xp': world['xp']}, {'id': 'character/b', 'xp': world['xp']}]}
+        if path.endswith('/progression'):
+            can = world['xp'] >= 300 and world['level'] == 1
+            return {'xp': world['xp'], 'level': world['level'], 'next_level_xp': 300 if world['level'] == 1 else 900,
+                    'can_level_up': can, 'notice': 'Tu peux monter de niveau' if can else None}
+        if path.endswith('/step'):
+            world['step'] = steps[body['step']]
+        if path.endswith('/apply'):
+            world['level'] += 1
+        return {'step': world['step'], 'fields': [{'name': 'weapon_mastery', 'selected': ['longsword']}],
+                'operation_id': 'op-1'}
+    d.call = call
+    result = rd.check_xp_level_up(d)
+    assert '600 XP pour 2 personnages, 300 chacun' in result and 'niveau 2' in result, result
+    award = next(body for _, method, path, body in calls if path.endswith('/xp-awards'))
+    assert (award['source'], award['amount']) == ('manual', 600)
+    assert ('joueur1', 'POST', '/api/v1/characters/a/level-up/assistant/step',
+            {'step': 'features', 'values': {'weapon_mastery': ['longsword']}}) in calls
+    world.update(xp=0, level=1, step='hit_points', share=100)  # part mal calculée
+    with pytest.raises(rd.Failed, match='fiche à 100 XP'):
+        rd.check_xp_level_up(d)
+    world.update(xp=0, level=1, step='hit_points', share=None, mode='milestones')  # démo changée : jalons
+    with pytest.raises(rd.Failed, match='attendue en XP'):
+        rd.check_xp_level_up(d)
 
 
 class FakeMember:
@@ -706,7 +749,7 @@ def test_tout_reussi_le_rapport_le_dit_en_tete(monkeypatch):
     d = demo()
     d.run_steps(STEPS, {p['id']: True for p in DEMO['passages']})
     r = rd.result(label='l', mode='local', seed=1, broken=None, started=NOW, seconds=60, demo=d, commits={})
-    assert rd.render(r).splitlines()[2].startswith('**Démo de recette : RÉUSSIE** — 27 étapes réussies, 0 échouées')
+    assert rd.render(r).splitlines()[2].startswith('**Démo de recette : RÉUSSIE** — 28 étapes réussies, 0 échouées')
 
 
 # ------------------------------------------------------------------------------------------------ mode manuel (PRS-16)

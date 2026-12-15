@@ -204,6 +204,7 @@ class Stack:
         self._spawn("characters", ["-m", "rpg_characters.cli", "serve", "--port", str(ports["characters"])],
                     self._identity("CHARACTERS", "characters") | {
                         "CHARACTERS_RULES_ORIGIN": urls["rules"], "CHARACTERS_CODEX_ORIGIN": urls["codex"],
+                        "CHARACTERS_MECHANICS_VERSION": "1.3.1",  # comme compose.yaml
                         "CHARACTERS_HUB_TOKEN_FILE": str(members / "characters.token"),
                         "CHARACTERS_CODEX_TOKEN_FILE": str(members / "characters-codex.token"),
                         # Comme en production : jetons émis et renouvelés par characters (campagne neuve de la démo).

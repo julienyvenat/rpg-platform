@@ -1030,6 +1030,45 @@ def check_party_loot(d):
     return f'lanterne réclamée par les deux joueurs, un dé chacun ({dice}), gagnée par {winner} ; 12 po dans la caisse commune'
 
 
+def check_xp_level_up(d):
+    """XP de fin de séance (CDC XP et montée de niveau, XP-5, XP-8) : le MJ attribue au groupe de quoi atteindre le
+    niveau 2 (seuil lu sur la fiche, publié par le moteur) ; chacun reçoit sa part et « Tu peux monter de niveau » ;
+    joueur1 monte au niveau 2 avec l'assistant. Combat, absents, jalons, refus et annulation : recette de la pile
+    réelle (recette/test_xp_montee_de_niveau.py)."""
+    g = d.games['mj']
+    gm, role = g['gm'], g['players'][0]
+    base = f"/api/v1/campaigns/{g['campaign'].removeprefix('campaign/')}"
+    sheet = f"/api/v1/characters/{d.character_id('mj', role)}"
+    before = d.call(role, 'GET', 'characters', f'{sheet}/progression?lang=fr', what='progression de la fiche')
+    view = d.call(gm, 'GET', 'characters', f'{base}/progression?lang=fr', what='progression du groupe')
+    group = view['characters']
+    if view['progression']['mode'] != 'xp' or any(c['xp'] != before['xp'] for c in group):
+        raise Failed(f"partie au MJ humain attendue en XP, toutes les fiches au même XP : {view['progression']}")
+    amount = (before['next_level_xp'] - before['xp']) * len(group)
+    d.note('xp', amount=amount, group=len(group))
+    award = d.call(gm, 'POST', 'characters', f'{base}/xp-awards', {
+        'operation_id': str(uuid4()), 'source': 'manual', 'amount': amount, 'reason': 'Le phare rallumé'},
+        what='XP de fin de séance')
+    view = d.call(role, 'GET', 'characters', f'{sheet}/progression?lang=fr', what='progression après l’XP')
+    if (award.get('share'), view['xp']) != (amount // len(group), before['next_level_xp']):
+        raise Failed(f"part de {award.get('share')} XP, fiche à {view['xp']} XP au lieu du seuil {before['next_level_xp']}")
+    if not view['can_level_up'] or view['notice'] != 'Tu peux monter de niveau':
+        raise Failed(f"seuil atteint sans « Tu peux monter de niveau » : {view.get('notice')}")
+    assistant = f'{sheet}/level-up/assistant'
+    step = d.call(role, 'GET', 'characters', f'{assistant}?lang=fr', what='assistant de montée de niveau')
+    while step['step'] != 'review':
+        values = {} if step['step'] == 'hit_points' else {f['name']: f['selected'] for f in step['fields']}
+        step = d.call(role, 'POST', 'characters', f'{assistant}/step?lang=fr', {'step': step['step'], 'values': values},
+                      what=f"étape {step['step']} de l’assistant")
+    d.call(role, 'POST', 'characters', f'{assistant}/apply?lang=fr', {'operation_id': step['operation_id']},
+           what='validation de la montée')
+    after = d.call(role, 'GET', 'characters', f'{sheet}/progression?lang=fr', what='progression après la montée')
+    if (after['level'], after['can_level_up']) != (before['level'] + 1, False):
+        raise Failed(f"niveau {after['level']} après la montée (attendu {before['level'] + 1})")
+    return (f"{amount} XP pour {len(group)} personnages, {award['share']} chacun ; « Tu peux monter de niveau », "
+            f"{role} passe au niveau {after['level']} avec l’assistant")
+
+
 def check_recap(d):
     g = d.games['ia']
     for role, text in AI_ACTIONS['fin']:
@@ -1151,6 +1190,7 @@ CHECKS = {
     'inventaire-de-groupe-partage': ('mj', 'mj', check_party_loot),
     'vision-porte': ('mj', 'mj', check_vision_door),
     'vision-lanterne': ('mj', 'mj', check_vision_lantern),
+    'xp-montee': ('mj', 'mj', check_xp_level_up),
     'fin-recapitulatif': ('ia', 'ia', check_recap),
     'fin-memoire': ('ia', 'ia', check_memory),
 }

@@ -59,3 +59,6 @@ identification d'un objet inconnu, achat marchandé et vente chez un marchand, v
 Et la recette du pupitre d'ambiance : vraie bibliothèque libre jouée par la télé et le téléphone d'une joueuse à
 distance, fondus, musique qui baisse sous la voix, combat, curseurs, taverne verrouillée au pupitre du MJ, voir
 [docs/recette-pupitre-ambiance.md](docs/recette-pupitre-ambiance.md).
+Et la recette de l'XP et de la montée de niveau : XP d'un combat partagée absents compris, absents exclus par l'hôte,
+montée au niveau 4 avec refus, reprise et annulation, campagne en jalons, voir
+[docs/recette-xp-montee-de-niveau.md](docs/recette-xp-montee-de-niveau.md).

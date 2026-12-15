@@ -61,7 +61,7 @@ paquet Python `playwright` de la même version, absent de cette image), sur le s
 Le rapport met les étapes échouées **en tête**, avec leur capture, ou « capture : non disponible (<raison>) » avec
 la dernière ligne d'erreur de docker ou du navigateur ; code 1 s'il y en a, 0 sinon, 2 si le lancement est
 refusé. Il ne contient ni secret MJ de la démo ni lien d'invitation. `--casser <étape>` fait échouer une étape
-volontairement, pour vérifier le rapport. Durée mesurée sur la pile locale : environ 3 minutes pour les 25 étapes (mesure faite avant l’étape `combat-ambiance`, la 26e).
+volontairement, pour vérifier le rapport. Durée mesurée sur la pile locale : environ 3 minutes pour les 27 étapes (mesure faite avant l’étape `taverne-pupitre`, la 28e).
 
 **Garde-fous de table** (passage `garde-fous`, YVE-188). Dans la partie au MJ IA, joueur1 pose une ligne sur le
 thème déclaré par le scénario (« Enfermement et étouffement »). Elle vaut pour la campagne de la partie seulement,
@@ -96,6 +96,12 @@ réclament la lanterne puis touchent « J'ai fini » ; si la table ne les voit p
 `inventaire-de-groupe-partage` vérifie un d20 par réclamant, le plus haut gagnant, une seule lanterne dans
 l'inventaire du groupe et 12 po de plus dans la caisse commune. Commerce, objets inconnus et poids sont vérifiés par la
 recette de la pile réelle ([recette-butin-commerce.md](recette-butin-commerce.md)).
+
+**XP de fin de séance** (passage `xp`, YVE-182). Dans la partie au MJ humain, le MJ attribue au groupe le seuil
+du niveau 2 de chaque personnage (lu sur la fiche, publié par le moteur de règles). L'étape `xp-montee` vérifie la part
+de chacun et « Tu peux monter de niveau », puis joueur1 franchit l'assistant avec les choix proposés et passe au
+niveau 2. XP de combat, absents, jalons, refus du moteur et annulation par le MJ sont vérifiés par la recette de la pile
+réelle ([recette-xp-montee-de-niveau.md](recette-xp-montee-de-niveau.md)).
 
 **Murs et lumière** (passage `vision`, YVE-199). Dans la partie au MJ humain, le MJ pose sur la carte de 20 × 10 cases
 un mur en x = 10, percé d'une porte fermée et d'une porte secrète (DD 25), avec Gwen de l'autre côté, de jour et sans
