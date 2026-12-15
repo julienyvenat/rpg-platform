@@ -540,6 +540,27 @@ def check_fake_provider(d):
     return 'tour de la démo joué par le faux fournisseur ; la partie au MJ IA de l’hôte n’est pas une démo'
 
 
+def check_quick_access(d):
+    """Accès rapide, lot 0 (YVE-361, ART-2, ART-3) : la partie en cours d'un joueur est en tête de son accueil ;
+    « Reprendre » est le lien direct de la table ; un compte sans rôle dans la partie ne la voit pas et la table le
+    refuse. L'arrivée à sa place sans nouvelle connexion ni clic se constate dans le navigateur (rpg-table,
+    tests/test_quick_access_real.py) et à la main (PRS-16)."""
+    session = d.games['ia']['session']
+    items = d.call('joueur1', 'GET', 'hub', '/api/v1/games/current', what='parties en cours du joueur')['items']
+    ids = [item['session_id'] for item in items]
+    if not items or ids[0] != 'session/' + session or items[0]['state'] != 'running':
+        raise Failed(f'la partie en cours n’est pas en tête de l’accueil : {ids[:3]}')
+    link = items[0]['table_url'] or ''
+    if items[0]['resume_url'] != link or not link.endswith('/sessions/' + session):
+        raise Failed(f"« Reprendre » ne mène pas au lien direct de la table : {items[0]['resume_url']} / {link}")
+    # joueur3 : compte à part sur les deux piles (le MJ simulé est l'hôte en local), jamais invité à cette partie.
+    outsider = d.call('joueur3', 'GET', 'hub', '/api/v1/games/current', what='parties en cours de joueur3')['items']
+    status, _ = d.team['joueur3'].api('GET', 'table', f'/api/v1/sessions/{session}/state')
+    if 'session/' + session in {item['session_id'] for item in outsider} or status not in (403, 404):
+        raise Failed(f'un compte sans rôle dans la partie la voit ou y entre (table : HTTP {status})')
+    return f'« Reprendre » en tête de l’accueil mène au lien direct {link} ; un compte sans rôle est refusé ({status})'
+
+
 def check_scene(d):
     after = max([0] + [e.get('seq', 0) for e in d.events('ia', 'joueur1')])
     begin = datetime.now(timezone.utc)
@@ -1171,6 +1192,7 @@ CHECKS = {
     'arrivee-scene-preparee': ('ia', 'ia', check_scene),
     'arrivee-ambiance': ('ia', 'ia', check_ambiance),
     'arrivee-narration': ('ia', 'ia', check_narration),
+    'arrivee-reprendre': ('ia', 'ia', check_quick_access),
     'garde-fous-limites': ('ia', 'ia', check_limits),
     'garde-fous-avertissement': ('ia', 'ia', check_launch_warning),
     'garde-fous-corriger': ('ia', 'ia', check_correction),
