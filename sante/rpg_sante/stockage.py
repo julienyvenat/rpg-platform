@@ -115,6 +115,13 @@ def filtrer_metriques(metriques):
         propres['connections']['sessions'] = [
             {'session_id': _texte(s.get('session_id')), 'connections': _nombre(s.get('connections')),
              'latency_ms_p50': _nombre(s.get('latency_ms_p50'))} for s in sessions[:MAX_LIGNES_IA] if isinstance(s, dict)]
+    if isinstance(metriques.get('timings'), dict):  # table : temps d'ouverture et de changement de vue (SA-10b)
+        temps = metriques['timings']
+        propres['timings'] = {'window_s': _nombre(temps.get('window_s'))}
+        for sorte in ('table_open', 'view_switch'):
+            ligne = temps.get(sorte) if isinstance(temps.get(sorte), dict) else {}
+            propres['timings'][sorte] = {k: _nombre(ligne.get(k))
+                                         for k in ('target_ms', 'count', 'p50_ms', 'max_ms', 'over_target')}
     return propres
 
 

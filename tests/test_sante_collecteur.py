@@ -1,5 +1,6 @@
 """Collecteur de santé (CDC Page santé, lot 1) : mesures, journaux, voyant, API réservée au hub."""
 import json
+import statistics
 import sys
 import threading
 import time
@@ -333,3 +334,50 @@ def test_une_reponse_http_invalide_ne_bloque_pas_la_passe(stockage):
     assert c.derniere_passe is not None
     assert stockage.mesures('rpg-hub')[0]['ok'] and not stockage.mesures('rpg-table')[0]['ok']
     assert c.relever_tout() == 0
+
+
+def mesures_table(ouverture, vue):
+    def ligne(objectif, valeurs):
+        return {'target_ms': objectif, 'count': len(valeurs), 'p50_ms': round(statistics.median(valeurs)) if valeurs else None,
+                'max_ms': max(valeurs, default=None), 'over_target': sum(v > objectif for v in valeurs)}
+    return {'window_s': 3600, 'table_open': ligne(3000, ouverture), 'view_switch': ligne(1000, vue)}
+
+
+def test_temps_d_ouverture_et_de_vue_gardes_sans_identite(stockage):
+    """Accès rapide aux tables, lot 1 (ART-6, SA-10b) : la mesure de la table passe la liste blanche, rien d'autre."""
+    timings = mesures_table([1200, 2500, 4100], [300, 1500])
+    timings['table_open'].update(player='SENTINELLE-JOUEUR', session_id='session/1')
+    timings['secret'] = 'SENTINELLE-SECRET'
+    corps = corps_sante('rpg-table', metrics={'timings': timings})
+    collecteur(stockage, FauxReseau({'http://rpg-table': corps}), Horloge(), cibles=('rpg-table',)).mesurer()
+    [mesure] = stockage.mesures('rpg-table')
+    assert mesure['metrics']['timings'] == {
+        'window_s': 3600,
+        'table_open': {'target_ms': 3000, 'count': 3, 'p50_ms': 2500, 'max_ms': 4100, 'over_target': 1},
+        'view_switch': {'target_ms': 1000, 'count': 2, 'p50_ms': 900, 'max_ms': 1500, 'over_target': 1}}
+    assert 'SENTINELLE' not in json.dumps(mesure) and 'session/1' not in json.dumps(mesure)
+
+
+@pytest.mark.parametrize('ouverture, vue, raison', [
+    ([3500, 4000, 5000], [], "ouverture des tables au-delà de 3 s"),
+    ([], [1200, 1500, 800], 'changement de vue au-delà de 1 s'),
+])
+def test_depassement_durable_des_objectifs_passe_a_l_orange(stockage, ouverture, vue, raison):
+    corps = corps_sante('rpg-table', metrics={'timings': mesures_table(ouverture, vue)})
+    c = collecteur(stockage, FauxReseau({'http://rpg-table': corps}), Horloge(), cibles=('rpg-table',))
+    c.mesurer()
+    etat_table = c.etat()
+    assert etat_table['services']['rpg-table'] == {'level': 'orange', 'reason': raison}
+    assert etat_table['message']['fr'] == 'La table de jeu est lente en ce moment.'
+
+
+@pytest.mark.parametrize('ouverture, vue', [
+    ([9000, 9000], [5000, 5000]),  # deux mesures lentes ne font pas un dépassement durable
+    ([1000, 2000, 9000], [200, 300, 4000]),  # une ouverture lente isolée : la médiane reste sous l'objectif
+    ([3000, 3000, 3000], [1000, 1000, 1000]),  # une médiane égale à l'objectif le tient encore
+])
+def test_depassement_isole_reste_vert(stockage, ouverture, vue):
+    corps = corps_sante('rpg-table', metrics={'timings': mesures_table(ouverture, vue)})
+    c = collecteur(stockage, FauxReseau({'http://rpg-table': corps}), Horloge(), cibles=('rpg-table',))
+    c.mesurer()
+    assert c.etat()['services']['rpg-table'] == {'level': 'green', 'reason': 'normal'}

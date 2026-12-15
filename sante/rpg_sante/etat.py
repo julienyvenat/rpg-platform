@@ -4,7 +4,9 @@ Seuils (proposés dans le CDC, validés par Julien le 02/12/2026) :
 - rouge : service sans réponse depuis 2 minutes (SA-16), ou dépendance propre en panne (base, stockage) ;
 - orange : réponse en échec depuis moins de 2 minutes, temps de réponse médian au-delà de 1 s, dépendance dégradée,
   fournisseur d'IA en échec sur au moins la moitié de ses appels des 10 dernières minutes, file des images ou voix de
-  20 jobs ou plus, carte graphique configurée mais injoignable, latence médiane des joueurs au-delà de 1 s ;
+  20 jobs ou plus, carte graphique configurée mais injoignable, latence médiane des joueurs au-delà de 1 s, dépassement
+  durable des objectifs d'accès rapide (SA-10b) : sur la dernière heure, au moins 3 mesures et une médiane au-delà de 3 s
+  pour ouvrir une table ou de 1 s pour changer de vue ;
 - inconnu : aucune mesure du service, ou collecte arrêtée (dernière passe plus vieille que 3 intervalles).
 Jamais de faux vert : sans mesure fraîche, le voyant est inconnu.
 """
@@ -16,6 +18,10 @@ FENETRE_IA_S = 600
 TAUX_ERREURS_IA = 0.5
 APPELS_IA_MIN = 3
 FILE_PLEINE = 20
+# Accès rapide aux tables (ART-6, SA-10b) : objectifs et nombre de mesures d'un dépassement durable.
+OBJECTIFS_MS = {'table_open': (3000, 'ouverture des tables au-delà de 3 s'),
+               'view_switch': (1000, 'changement de vue au-delà de 1 s')}
+MESURES_MIN = 3
 
 NIVEAUX = ('green', 'orange', 'red', 'unknown')
 GRAVITE = {'green': 0, 'unknown': 1, 'orange': 2, 'red': 3}
@@ -114,6 +120,11 @@ def niveau_service(echantillons, maintenant):
     latence_joueurs = (metriques.get('connections') or {}).get('latency_ms_p50')
     if latence_joueurs is not None and latence_joueurs > LENT_MS:
         return 'orange', 'latence des joueurs élevée'
+    temps = metriques.get('timings') or {}
+    for sorte, (objectif, raison) in OBJECTIFS_MS.items():
+        ligne = temps.get(sorte) or {}
+        if (ligne.get('count') or 0) >= MESURES_MIN and (ligne.get('p50_ms') or 0) > objectif:
+            return 'orange', raison
     return 'green', 'normal'
 
 
