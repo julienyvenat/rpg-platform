@@ -27,8 +27,9 @@ Les agents de déploiement passent les cases 2, 4, 7 et 8 selon leur consigne ([
 CI lue par l'API GitHub, migrations jugées sur l'étape `deployer`, test de restauration lancé par l'agent de préprod,
 démo de recette jouée par l'agent de recette.
 
-2. **Tests automatiques** : pour chaque dépôt qui change, la CI GitHub Actions est verte sur le commit déployé
-   (`gh run list -R julienyvenat/<dépôt> --commit <sha complet> --json conclusion -q '.[0].conclusion'` → `success`).
+2. **Tests automatiques** : pour chaque dépôt qui change, la CI GitHub Actions est verte sur le commit déployé : ses deux
+   workflows, `tests` et `verifications` (style, types, secrets), sont en succès
+   (`gh run list -R julienyvenat/<dépôt> --commit <sha complet> --json workflowName,conclusion` → `success` pour chacun).
    Dépôt sans CI : sa suite complète lancée une fois sur ce commit (`python -m pytest -q`), sans échec nouveau par
    rapport à la production ; les échecs connus sont nommés dans le rapport.
 3. **Santé** : `scripts/platform.sh -p rpgplat-preprod smoke` → que des `PASS`, code 0 ; puis

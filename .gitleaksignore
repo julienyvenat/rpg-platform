@@ -1,0 +1,11 @@
+# CDC Intégration continue, lot 2 (CI-7) : base de départ de gitleaks, faux secrets de test déjà dans l'historique
+# (vérifiés un par un le 15/12/2026). N'ajouter ici que des faux secrets ; un nouveau porte plutôt `gitleaks:allow`
+# en commentaire sur sa ligne.
+124a4dcc2a6fb1d0caa4f8f8eab7bd605d1c18d1:docs/demo-2026-10-24.md:generic-api-key:72
+25521d07685140462308d991ef923f7aeebca962:tests/test_preprod_agent.py:gcp-api-key:509
+25521d07685140462308d991ef923f7aeebca962:tests/test_preprod_agent.py:generic-api-key:514
+9f3a53bc4b5397dee10feffcee9ce95d0bf7bfb5:tests/test_preprod_agent.py:gcp-api-key:509
+9f3a53bc4b5397dee10feffcee9ce95d0bf7bfb5:tests/test_preprod_agent.py:generic-api-key:514
+cf892906dad301e95ceb3caf7f4916828b33c29f:tests/test_deploiement_doc.py:generic-api-key:16
+d913b017052b3611dfdb9fd3963beb8cd336b4ad:tests/test_deploiement_doc.py:generic-api-key:16
+ed1f47814c9e797e866a4138ea42580177158995:docs/demo-2026-10-24.md:generic-api-key:72

@@ -14,8 +14,8 @@ passage.
 2. **Checklist** : passe chaque case de `06-checklist-production.md`, avec ces règles pour trois d'entre elles :
    - **case 2 (CI)** : pour chacun des huit commits du passage,
      `GET https://api.github.com/repos/julienyvenat/<dépôt>/actions/runs?head_sha=<sha complet>` avec
-     `JDR_GITHUB_READ_TOKEN` (lecture seule, tous les dépôts `rpg-*`) ; attendu : le dernier run terminé est en
-     `success`. Un dépôt sans aucun run : écris « sans CI » pour ce dépôt, ce n'est pas un échec (le rapport le signale
+     `JDR_GITHUB_READ_TOKEN` (lecture seule, tous les dépôts `rpg-*`) ; attendu : pour chaque workflow (`name` :
+     `tests`, `verifications`), le dernier run terminé est en `success`. Un dépôt sans aucun run : écris « sans CI » pour ce dépôt, ce n'est pas un échec (le rapport le signale
      à Julien). `JDR_GITHUB_TOKEN` ne sert qu'à `rpg-platform` (clone, écarts de documentation) ;
    - **case 4 (migrations)** : jugée sur le passage, sans `logs` : l'étape `deployer` de l'agent de préprod a le code 0
      (`deploy` joue les migrations et s'arrête sur une erreur) ; liste les fichiers de migration ajoutés entre les commits

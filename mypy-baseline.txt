@@ -1,0 +1,5 @@
+scripts/recette-claude-mj.py:0: error: Need type annotation for "by" (hint: "by: dict[<type>, <type>] = ...")  [var-annotated]
+scripts/e2e-lancer-partie.py:0: error: Need type annotation for "procs" (hint: "procs: dict[<type>, <type>] = ...")  [var-annotated]
+scripts/e2e-lancer-partie.py:0: error: Need type annotation for "logs" (hint: "logs: dict[<type>, <type>] = ...")  [var-annotated]
+scripts/e2e-lancer-partie.py:0: error: Need type annotation for "hub" (hint: "hub: dict[<type>, <type>] = ...")  [var-annotated]
+scripts/recette-fournisseurs.py:0: error: Name "claude.LocalMember" is not defined  [name-defined]
