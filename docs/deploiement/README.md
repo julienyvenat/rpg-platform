@@ -39,6 +39,9 @@ Le [modèle de rapport de mise en production](modele-rapport-production.md) acco
 [répétition complète à blanc](repetition.md) joue toute la chaîne sur la préprod : sauvegarde, mise en production et retour
 arrière, et le refus d'une documentation en retard (`preprod doc-en-retard`).
 
+L'[intégration continue et la protection de `main`](integration-continue.md) : les vérifications GitHub Actions de
+chaque dépôt, rendues obligatoires avant toute fusion, et les étapes que Julien suit pour activer la protection.
+
 La note de synthèse du Vault (DOC-2), qui renvoie ici sans recopier : [NOTE-VAULT.md](NOTE-VAULT.md) (texte à déposer dans
 le Vault, « My Work/Projects/JDR 4.0/rpg-platform/ »).
 
