@@ -37,7 +37,7 @@ codex déployé ne sert pas la démo.
   mémoire de campagne ;
 - **MJ humain** (`preprod-mj`, ici un MJ simulé) : réplique de Corentin avec sa voix, indice, taverne verrouillée au
   pupitre d'ambiance, brouillard, jet caché,
-  combat (initiative, attaque, zone, état), butin, murs et lumière. Les commandes de règles sont celles d'un MJ humain : le faux
+  combat (initiative, attaque, zone, mesure des distances, état), butin, murs et lumière. Les commandes de règles sont celles d'un MJ humain : le faux
   fournisseur ne fait aucune mécanique.
 
 La mise en place est automatique : préparation du scénario, portrait et voix de Corentin confirmés (réplique fétiche

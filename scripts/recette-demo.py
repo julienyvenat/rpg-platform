@@ -852,6 +852,40 @@ def check_zone(d):
             "DD 12 jouée pour chacun")
 
 
+def check_measure(d):
+    """Mesure des distances, lot 1 (MD-1, MD-8, MD-9) : la règle d'un joueur, du pion de son personnage à la créature la
+    plus éloignée qu'il voit, mesurée par rpg-rules ; privée, ni l'autre joueur ni la télé ne la reçoivent ; partagée,
+    la télé la montre."""
+    g = d.games['mj']
+    role, other = g['players'][0], g['players'][1]
+    tokens = state_tokens(d, 'mj', role)
+    mine = next(t for t in tokens if t.get('id') == g['tokens'][role])
+    target = max((t for t in tokens if t.get('id') != mine['id']),
+                 key=lambda t: max(abs(t['x'] - mine['x']), abs(t['y'] - mine['y'])))
+    ident = str(uuid4())
+    body = {'measure_id': ident, 'points': [{'x': int(mine['x']), 'y': int(mine['y'])}, {'x': int(target['x']), 'y': int(target['y'])}],
+            'lang': 'fr'}
+    d.note('mesure', role=role)
+    measure = d.table('mj', role, 'POST', '/measures', body, what='mesure du joueur')
+    distance = measure.get('distance') or {}
+    if measure.get('approximate') or not distance.get('cells'):
+        raise Failed(f"mesure sans le moteur de règles : {distance or 'aucune distance'}"
+                     f"{' (approximative)' if measure.get('approximate') else ''}")
+
+    def tv():
+        items = d.table('mj', g['gm'], 'GET', '/measures?view=tv').get('items') or []
+        return any(m.get('measure_id') == ident for m in items)
+    seen = d.table('mj', other, 'GET', '/measures').get('items') or []
+    if tv() or any(m.get('measure_id') == ident for m in seen):
+        raise Failed("mesure privée visible d'un autre écran")
+    d.table('mj', role, 'POST', '/measures', body | {'shared': True}, what='partage de la mesure')
+    if not tv():
+        raise Failed('mesure partagée absente de la télé')
+    d.table('mj', role, 'DELETE', f'/measures/{ident}', accepted=(204,), what='mesure effacée')
+    label = f"{distance['meters']:g} m ({distance['cells']} cases)"
+    return f"mesure de {label} par le moteur de règles ; vue du seul joueur, puis partagée sur la télé"
+
+
 def check_condition(d):
     g = d.games['mj']
     role = g.get('poisoned') or g['players'][0]  # celui qui a raté la sauvegarde
@@ -1205,6 +1239,7 @@ CHECKS = {
     'combat-initiative': ('mj', 'mj', check_initiative),
     'combat-attaque': ('mj', 'mj', check_attack),
     'combat-zone': ('mj', 'mj', check_zone),
+    'combat-mesure': ('mj', 'mj', check_measure),
     'combat-etat': ('mj', 'mj', check_condition),
     'effets-de-combat-carte': ('mj', 'mj', check_combat_effects),
     'combat-ambiance': ('mj', 'mj', check_combat_ambiance),

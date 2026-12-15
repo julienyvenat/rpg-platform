@@ -1,7 +1,7 @@
 """Démo de recette jouée par des joueurs simulés (CDC « Parcours jusqu'à la première séance et démo de recette », lot 1).
 
 Aucun service, conteneur ni réseau : les vérifications sont remplacées par des fausses, la table par un faux qui demande
-des dés, docker par un faux exécuteur. Le jeu réel des 29 étapes se rejoue sur la pile locale :
+des dés, docker par un faux exécuteur. Le jeu réel des 30 étapes se rejoue sur la pile locale :
 `scripts/recette-demo.py local` (docs/demo-de-recette.md).
 """
 import contextlib
@@ -466,6 +466,48 @@ def test_le_mj_choisit_la_taverne_et_la_verrouille_le_mode_ne_la_change_plus():
         rd.check_tavern_ambiance(d)
 
 
+class MeasureTable:
+    """Table de la mesure des distances : une mesure privée n'est rendue qu'à son auteur ; partagée, à la télé aussi.
+    `leak` : la table montrerait une mesure privée à la télé ; `down` : le moteur de règles ne répond pas."""
+
+    def __init__(self, leak=False, down=False):
+        self.leak, self.down, self.calls, self.measures = leak, down, [], {}
+
+    def __call__(self, game, role, method, path, body=None, **kw):
+        self.calls.append((role, method, path, body))
+        if path == '/state':
+            return {'tokens': [{'id': 'token/j1', 'x': 2, 'y': 3}, {'id': 'token/loup', 'x': 8, 'y': 3},
+                               {'id': 'token/gwen', 'x': 4, 'y': 4}]}
+        if method == 'POST':
+            cells = max(abs(body['points'][1]['x'] - body['points'][0]['x']), abs(body['points'][1]['y'] - body['points'][0]['y']))
+            self.measures[body['measure_id']] = item = {**body, 'actor': role, 'shared': body.get('shared', False),
+                'approximate': self.down, 'distance': {'cells': cells, 'feet': cells * 5, 'meters': cells * 1.5}}
+            return item
+        if method == 'DELETE':
+            self.measures.pop(path.rsplit('/', 1)[-1], None)
+            return None
+        tv = path.endswith('view=tv')
+        return {'items': [m for m in self.measures.values() if m['shared'] or self.leak and tv or not tv and m['actor'] == role]}
+
+
+def test_un_joueur_mesure_jusqu_a_l_ennemi_le_plus_eloigne_puis_partage_sur_la_tele():
+    """Mesure des distances, lot 1 : 9 m (6 cases) du pion au loup, vue du seul joueur, puis sur la télé, puis effacée."""
+    d = demo()
+    d.games['mj'] = {'gm': 'mj', 'players': ['joueur1', 'joueur2'], 'tokens': {'joueur1': 'token/j1'}}
+    d.table = table = MeasureTable()
+    assert rd.check_measure(d) == 'mesure de 9 m (6 cases) par le moteur de règles ; vue du seul joueur, puis partagée sur la télé'
+    posts = [body for role, method, path, body in table.calls if method == 'POST']
+    assert posts[0]['points'] == [{'x': 2, 'y': 3}, {'x': 8, 'y': 3}] and posts[1]['shared'] is True
+    assert {role for role, method, *_ in table.calls if method in ('POST', 'DELETE')} == {'joueur1'}
+    assert table.measures == {}  # effacée à la fin : rien ne reste sur la télé
+    d.table = MeasureTable(leak=True)
+    with pytest.raises(rd.Failed, match='privée visible'):
+        rd.check_measure(d)
+    d.table = MeasureTable(down=True)
+    with pytest.raises(rd.Failed, match='sans le moteur'):
+        rd.check_measure(d)
+
+
 class VisionTable:
     """Table d'une carte avec murs (passage « Murs et lumière ») : la vue de chaque joueur selon la porte et la lumière.
     `leak` : ce que la table enverrait à tort au joueur (`gwen`, porte `secret`e, clé `dc`)."""
@@ -786,7 +828,7 @@ def test_tout_reussi_le_rapport_le_dit_en_tete(monkeypatch):
     d = demo()
     d.run_steps(STEPS, {p['id']: True for p in DEMO['passages']})
     r = rd.result(label='l', mode='local', seed=1, broken=None, started=NOW, seconds=60, demo=d, commits={})
-    assert rd.render(r).splitlines()[2].startswith('**Démo de recette : RÉUSSIE** — 29 étapes réussies, 0 échouées')
+    assert rd.render(r).splitlines()[2].startswith('**Démo de recette : RÉUSSIE** — 30 étapes réussies, 0 échouées')
 
 
 # ------------------------------------------------------------------------------------------------ mode manuel (PRS-16)
