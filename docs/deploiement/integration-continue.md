@@ -75,6 +75,10 @@ Sur une demande de fusion dont un test échoue, la page de la PR affiche « Merg
 
 Un envoi direct sur `main` est refusé de la même façon tant que le commit n'a pas ses vérifications vertes.
 
+Constaté le 15/12/2026 (YVE-352) sur la PR d'essai rpg-media#25, dont un test échouait exprès : `BLOCKED`, et la fusion
+par l'API avec l'identité administrateur des agents a été refusée (HTTP 405, « 2 of 2 required status checks are in
+progress », puis « Required status check "pytest" is failing »). La PR a été fermée sans fusion.
+
 ## Ce que les agents ne font jamais
 
 - Modifier, désactiver ou supprimer une règle de protection ou un ruleset (`…/branches/main/protection`, `…/rulesets`,

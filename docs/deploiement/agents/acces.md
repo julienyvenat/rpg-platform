@@ -276,9 +276,9 @@ L'adresse du NAS et le nom du compte ne sont pas secrets : ils figurent dans les
   ses commits se distinguent par leur auteur Git, « Agent de recette JDR ». Le jeton ne dépasse pas ses permissions :
   aucun autre dépôt, aucun réglage du compte.
 - **Protection de `main`** : les dépôts sont publics depuis le 14/12/2026 et la branche `main` de chacun est protégée
-  par Julien ([intégration continue](../integration-continue.md)) : vérifications `tests` et `verifications`
-  obligatoires, sans contournement possible, même pour un administrateur. Le jeton de recette ne peut donc ni pousser sur
-  `main` un commit non vérifié ni fusionner une PR rouge. L'interdiction **formelle** demeure : l'agent de recette ne
+  par Julien ([intégration continue](../integration-continue.md)) : vérifications `pytest` (workflow `tests`) et
+  `rapides` (workflow `verifications`) obligatoires, sans contournement possible, même pour un administrateur. Le jeton
+  de recette ne peut donc ni pousser sur `main` un commit non vérifié ni fusionner une PR rouge. L'interdiction **formelle** demeure : l'agent de recette ne
   modifie jamais `main` sans PR, ne fusionne jamais, ne pousse que des branches `docs/deploiement-ecart/…` qui ne
   touchent que `docs/deploiement/` ; Julien relit et fusionne lui-même. Les jetons de l'agent de préprod et de l'agent
   de rapport sont en lecture seule. Contrôle : un commit d'auteur « Agent de recette JDR » ailleurs que sur

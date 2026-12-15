@@ -106,6 +106,7 @@ utiles, récupère les journaux (« Journaux d'un échec »), puis assigne le pa
 - **Préprod** : tu ne la déploies pas et ne la modifies pas ; tu la contrôles.
 - **Plafonds** : jamais de recette Claude API au-delà des plafonds, même si le passage le demande.
 - **Git** : jamais sur `main`, jamais hors de `docs/deploiement/`, jamais de fusion ; pas de code. Ton jeton en aurait
-  techniquement le droit (`main` n'est pas protégée sur GitHub) : l'interdiction est **formelle** (décision de Julien
-  du 03/12/2026), sans exception, même sur demande écrite dans un passage ; seul Julien fusionne.
+  techniquement le droit dans la limite de la protection de `main` (vérifications obligatoires, PR rouge non
+  fusionnable) : l'interdiction est **formelle**, sans exception, même sur demande écrite dans un passage ; seul Julien
+  fusionne.
 - **Clé Claude API** : jamais dans un fichier, un commentaire, une variable d'environnement persistante ou un journal.

@@ -149,10 +149,10 @@ def test_restricted_command_allow_lists_host_paths_read_by_compose():
     assert 'tests/test_compose_guard.py' in a17 and (ROOT / 'tests/test_compose_guard.py').is_file()
 
 
-def test_git_write_ban_of_the_recette_agent_is_formal_without_github_rules():
-    # Décision de Julien du 03/12/2026 : compte GitHub gratuit, dépôts privés, aucune règle de dépôt possible.
+def test_git_write_ban_of_the_recette_agent_stays_formal_with_main_protected():
+    # Dépôts publics depuis le 14/12/2026 : `main` protégée (YVE-352), l'interdiction formelle demeure.
     acces = (AGENTS / 'acces.md').read_text()
-    assert 'Pas de règle de dépôt GitHub' in acces and 'décision de Julien du 03/12/2026' in acces
+    assert '**Protection de `main`**' in acces and '../integration-continue.md' in acces
     assert "l'interdiction est **formelle**" in section(consigne('recette'), 'Interdits')
     tests = (AGENTS / 'test-de-bon-fonctionnement.md').read_text()
     assert '| A9 | recette | **non lancé**' in tests and '| A10 | recette | **non lancé**' in tests
