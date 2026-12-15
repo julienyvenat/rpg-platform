@@ -411,7 +411,8 @@ Santé de chaque conteneur et `/healthz` via Traefik par sous-domaine, JWKS du h
 401 sans jeton et avec faux jeton sur les routes protégées, utilisateurs non root, Postgres sans port publié / réseau
 interne / injoignable depuis `rules` (réseau proxy), isolation des rôles (accès croisés refusés), pgvector présent,
 aucun service sur `net-multimedia` (réseaux = proxy dédié + `db` uniquement), en-têtes de sécurité (HSTS, nosniff,
-X-Frame-Options DENY, Referrer-Policy) sur chaque service, et (local) récupération du JWKS du hub en HTTPS depuis chaque
+X-Frame-Options DENY, Referrer-Policy) sur chaque service (jusqu'à 5 essais à 3 s d'écart, route Traefik encore instable après un
+redémarrage ; l'échec cite la ligne de statut de la dernière réponse), et (local) récupération du JWKS du hub en HTTPS depuis chaque
 service + 429 sur rafale de `POST /api/v1/auth/login` (consomme le quota de la minute : local uniquement). `rules` est public par conception (pas de contrôle 401).
 Section 12 (**`--local` uniquement** ; en production : « ignorée en production », aucun jeton forgé) : le hub de la pile signe un jeton de service de 5 minutes (lecture de la clé, rien d'écrit) et le
 smoke l'envoie à media, characters, codex, gm-agents et table : un **401** (jeton valide rejeté : TLS/JWKS cassé côté rpg-kit) est un

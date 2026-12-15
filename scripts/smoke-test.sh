@@ -228,14 +228,29 @@ for s in $APPS; do
 done
 
 echo "== 10. En-têtes de sécurité (middleware Traefik) sur chaque service"
+# Juste après un redémarrage, la réponse peut venir quelques secondes d'ailleurs que de la route du service (YVE-356 :
+# rules sans nosniff juste après deployer, puis complet après remettre ; voir aussi le contrôle 2) : jusqu'à 5 essais à
+# 3 s d'écart, signalés par une NOTE. Une absence qui dure reste un échec et dit qui a répondu.
 for s in $APPS; do
-  h="$(hdrs "$s" /healthz)"
-  miss=""
-  printf '%s\n' "$h" | grep -q '^strict-transport-security: max-age=[1-9][0-9]*' || miss="$miss HSTS"
-  printf '%s\n' "$h" | grep -q '^x-content-type-options: nosniff' || miss="$miss nosniff"
-  printf '%s\n' "$h" | grep -q '^x-frame-options: deny' || miss="$miss frame-deny"
-  printf '%s\n' "$h" | grep -q '^referrer-policy: ' || miss="$miss referrer-policy"
-  [ -z "$miss" ] && pass "$s : HSTS, nosniff, X-Frame-Options DENY, Referrer-Policy" || fail "$s : en-têtes manquants :$miss"
+  try=0
+  while :; do
+    h="$(hdrs "$s" /healthz)"
+    miss=""
+    printf '%s\n' "$h" | grep -q '^strict-transport-security: max-age=[1-9][0-9]*' || miss="$miss HSTS"
+    printf '%s\n' "$h" | grep -q '^x-content-type-options: nosniff' || miss="$miss nosniff"
+    printf '%s\n' "$h" | grep -q '^x-frame-options: deny' || miss="$miss frame-deny"
+    printf '%s\n' "$h" | grep -q '^referrer-policy: ' || miss="$miss referrer-policy"
+    try=$((try + 1))
+    { [ -z "$miss" ] || [ "$try" -ge 5 ]; } && break
+    sleep 3
+  done
+  # Qui a répondu : ligne de statut, en-têtes reçus (noms seulement) et server/via, pour la note et l'échec.
+  status="$(printf '%s\n' "$h" | head -1)"
+  names="$(printf '%s\n' "$h" | sed -n 's/^\([a-z0-9-]*\): .*/\1/p' | tr '\n' ' ')"
+  who="$(printf '%s\n' "$h" | grep -E '^(server|via): ' | tr '\n' ' ')"
+  [ "$try" -gt 1 ] && [ -z "$miss" ] && echo "NOTE  $s : en-têtes complets à l'essai n° $try seulement (route instable ?)"
+  [ -z "$miss" ] && pass "$s : HSTS, nosniff, X-Frame-Options DENY, Referrer-Policy" \
+    || fail "$s : en-têtes manquants :$miss (${status:-aucune réponse} ; $try essais ; reçus : ${names:-aucun} ${who})"
 done
 
 if [ "$LOCAL" = 1 ]; then
