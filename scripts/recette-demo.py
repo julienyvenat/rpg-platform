@@ -240,6 +240,8 @@ class Demo:
                         done_setups[setup] = f'mise en place « {setup} » : {type(error).__name__} : {error}'
                 if done_setups[setup]:
                     raise Failed(done_setups[setup])
+                if setup == 'mj':  # écrans des joueurs ouverts : sans présence depuis 90 s, la table les refuse (YVE-378)
+                    self.present('mj')
                 observed = func(self)
                 if self.broken == item['id']:
                     raise Failed('étape volontairement cassée (--casser) ; constaté : ' + observed)

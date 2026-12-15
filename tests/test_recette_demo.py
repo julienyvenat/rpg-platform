@@ -1090,7 +1090,7 @@ def test_deux_executions_de_la_liste_avec_la_meme_graine_donnent_le_meme_deroule
 
     def run(seed):
         d = demo(seed=seed)
-        d.table = FakeTable()
+        d.table, d.present = FakeTable(), lambda game: None
         d.run_steps(STEPS, {p['id']: p['enabled'] for p in DEMO['passages']})
         return d.log, d.fingerprint()
     first, second = run(11), run(11)
@@ -1194,3 +1194,36 @@ def test_le_combat_joue_l_ambiance_de_combat_puis_l_exploration_revient(monkeypa
     current['value'], ended[:] = 'narration', []
     with pytest.raises(rd.Failed, match='combat'):
         rd.check_combat_ambiance(d)
+
+
+class PresenceMember:
+    def __init__(self, role, log):
+        self.role, self.log = role, log
+
+    def api(self, method, service, path, body=None, headers=None):
+        self.log.append((self.role, method, service, path, body))
+        return 200, {}
+
+
+def test_chaque_etape_de_la_partie_au_mj_humain_renouvelle_la_presence_de_ses_joueurs(monkeypatch):
+    """YVE-378 : le hub oublie un joueur non vu depuis 90 s et la table refuse alors ses commandes (404). Les écrans des
+    joueurs restent ouverts pendant toute la partie au MJ humain : leur présence est renouvelée avant chaque étape."""
+    log = []
+
+    def setup_human(d):
+        d.games['mj'] = {'session': 's-mj', 'gm': 'mj', 'players': ['joueur1', 'joueur2'],
+                         'characters': {'joueur1': 'characters:character/a', 'joueur2': 'characters:character/b'}}
+
+    def check(d):
+        log.append(('étape', d.step))
+        return 'vu'
+    monkeypatch.setattr(rd, 'CHECKS', {'butin-objet': ('mj', 'mj', check), 'inventaire-de-groupe-partage': ('mj', 'mj', check)})
+    monkeypatch.setattr(rd, 'SETUPS', {'mj': setup_human})
+    d = demo()
+    d.team = {role: PresenceMember(role, log) for role in ('mj', 'joueur1', 'joueur2')}
+    d.run_steps(STEPS, {p['id']: True for p in DEMO['passages']})
+    presence = '/api/v1/sessions/s-mj/presence'
+    renewed = [('mj', 'PUT', 'hub', presence, {}),
+               ('joueur1', 'PUT', 'hub', presence, {'character_ref': 'characters:character/a'}),
+               ('joueur2', 'PUT', 'hub', presence, {'character_ref': 'characters:character/b'})]
+    assert log == [*renewed, ('étape', 'butin-objet'), *renewed, ('étape', 'inventaire-de-groupe-partage')]
