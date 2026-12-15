@@ -8,14 +8,16 @@ collecte ». Bibliothèque standard Python seulement : aucune dépendance, image
 
 - Toutes les 30 s, `GET /healthz` de chaque service (réseau interne `sante`, en-tête `Host` public du service, en-tête
   `X-Sante-Token`) : en ligne ou non, temps de réponse mesuré ici, version, dernier redémarrage, dépendances, mesures
-  propres au service (fournisseurs d'IA, files et carte graphique de media, connexions de la table).
+  propres au service (fournisseurs d'IA, files et carte graphique de media, connexions de la table, temps d'ouverture
+  des tables et de changement de vue mesurés par les navigateurs).
 - Toutes les 10 s, `GET /healthz/journaux` : lignes de log nouvelles depuis le curseur ; un service redémarré (autre
   `instance`) est relu depuis le début de son anneau.
 - `scripts/backup.sh` note chaque sauvegarde (date, succès ou échec, taille) : `python -m rpg_sante backup ok|failed [octets]`.
 - Voyant (`rpg_sante/etat.py`, seuils en tête du fichier) : rouge après 2 minutes sans réponse ou dépendance en panne ;
   orange si lent (médiane > 1 s), en échec depuis moins de 2 minutes, dépendance dégradée, fournisseur d'IA en échec sur la
   moitié de ses appels des 10 dernières minutes, file de 20 jobs ou plus, carte graphique injoignable, latence des joueurs
-  > 1 s ; inconnu sans mesure ou si la collecte est arrêtée. Phrases FR + EN par fonction.
+  > 1 s, dépassement durable des objectifs d'accès rapide (sur l'heure, au moins 3 mesures et une médiane au-delà de 3 s pour
+  ouvrir une table ou de 1 s pour changer de vue, SA-10b) ; inconnu sans mesure ou si la collecte est arrêtée. Phrases FR + EN par fonction.
 - Alertes Pushover (`rpg_sante/alertes.py`, lot 4), vérifiées après chaque passe de mesures. **Urgent** (priorité 1, passe
   les heures calmes de Pushover ; sur iPhone, activer « Critical Alerts » pour la haute priorité dans l'app afin de sonner
   en mode silencieux) : production tombée (hub en panne) ; service en panne pendant une partie en cours, avec le nom de la

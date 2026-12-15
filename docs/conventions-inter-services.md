@@ -253,7 +253,7 @@ montant, un nom ni un texte saisi** :
 | rpg-media | `storage` : `free_bytes`, `total_bytes` du volume ; `jobs` : `queued`, `running`, `failed_last_hour`, chacun `{image, speech, sound}` ; `gpu` : `configured`, `reachable`, `busy`, `memory_used_bytes`, `memory_total_bytes` (`null` si inconnus) ; `ai_providers` |
 | rpg-gm-agents | `ai_providers` |
 | rpg-hub | `sessions` : parties en cours (état `running`), au plus 200, `[{session_id, name}]` ; `name` = nom de la partie (français, sinon la première langue), cité dans les alertes urgentes (lot 4) |
-| rpg-table | `connections` : `active_sessions`, `connections`, `latency_ms_p50`, `latency_ms_max`, `sessions` (`[{session_id, connections, latency_ms_p50}]`) |
+| rpg-table | `connections` : `active_sessions`, `connections`, `latency_ms_p50`, `latency_ms_max`, `sessions` (`[{session_id, connections, latency_ms_p50}]`) ; `timings` (accès rapide aux tables, lot 1) : `window_s` (3600), puis `table_open` et `view_switch`, chacun `{target_ms, count, p50_ms, max_ms, over_target}` sur la dernière heure, mesurés par les navigateurs (ouverture : objectif 3 000 ms ; changement de vue : 1 000 ms), sans joueur ni partie |
 | autres | `{}` |
 
 `ai_providers` est une liste d'au plus 200 lignes
