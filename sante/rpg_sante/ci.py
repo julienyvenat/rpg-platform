@@ -59,6 +59,8 @@ class EtatCI:
         except (OSError, ValueError, http.client.HTTPException):
             return None
         for annotation in annotations if statut == 200 and isinstance(annotations, list) else []:
+            if not isinstance(annotation, dict):
+                continue
             message = str(annotation.get('message') or '').strip()
             if annotation.get('annotation_level') != 'failure' or not message or SANS_DETAIL.fullmatch(message):
                 continue
@@ -77,15 +79,16 @@ class EtatCI:
             statut, corps, entetes = None, None, {}
         if statut == 304:
             nouveau = {'checked_at': iso(self.horloge()), 'error': None}
+        elif (statut == 200 and isinstance(corps, dict) and isinstance(corps.get('check_runs'), list)
+              and corps.get('total_count') != len(corps['check_runs'])):  # une seule page lue (100 jobs)
+            nouveau = {'error': 'GitHub : réponse incomplète'}
         elif statut == 200 and isinstance(corps, dict) and isinstance(corps.get('check_runs'), list):
             jobs = [j for j in corps['check_runs'] if isinstance(j, dict)]
             sha = next((j.get('head_sha') for j in jobs if j.get('head_sha')), None)
             rouges = {j.get('name'): j for j in jobs if j.get('status') == 'completed' and j.get('conclusion') not in VERTS}
             en_cours = sorted({str(j.get('name')) for j in jobs if j.get('status') != 'completed'})
-            if not any(str(j.get('name', '')).startswith('pytest') for j in jobs):
-                niveau = 'missing'
-            else:
-                niveau = 'red' if rouges else 'pending' if en_cours else 'green'
+            reussi = any(str(j.get('name', '')).startswith('pytest') and j.get('conclusion') == 'success' for j in jobs)
+            niveau = 'red' if rouges else 'pending' if en_cours else 'green' if reussi else 'missing'
             nouveau = {'level': niveau, 'sha': sha, 'checked_at': iso(self.horloge()), 'running': en_cours,
                        'error': None, 'url': f'https://github.com/{self.proprietaire}/{depot}/commit/{sha}/checks'
                        if sha else None,
@@ -100,7 +103,11 @@ class EtatCI:
 
     def relever_tout(self):
         for depot in self.depots:
-            self.relever(depot)
+            try:
+                self.relever(depot)
+            except Exception:  # réponse inattendue : ce dépôt garde son état, les suivants sont relevés
+                with self._verrou:
+                    self._etat[depot] = {**self._etat[depot], 'error': 'GitHub : réponse inattendue'}
 
     def lire(self):
         with self._verrou:

@@ -38,7 +38,8 @@ Tu es réveillé quand un passage (« Passage en préprod — … ») t'est assi
    `deployer` ne déploie qu'un commit dont la CI GitHub Actions est finie et verte (CI-10) ; sinon il répond, avant
    toute action, `refus : <dépôt> : CI rouge pour <commit> : <jobs>`, `CI en cours …`, `aucune CI …` ou
    `état de la CI … illisible`, avec le lien de la CI. « CI en cours » : attends 10 minutes et relance une fois la même
-   commande. Tout autre refus de la CI, ou « en cours » une seconde fois, est un échec de l'étape `deployer` : rien
+   commande ; « limite d'appels GitHub atteinte … relancer deployer après HH:MM UTC » : attends cette heure et relance
+   une fois. Tout autre refus de la CI, ou le même refus une seconde fois, est un échec de l'étape `deployer` : rien
    n'a été déployé, ne lance pas `remettre` ; colle la ligne du refus dans ton commentaire.
 4. Dans l'ordre : `etat`, `sauvegarder` (note le nom de la sauvegarde), `deployer`, `donnees-de-test`, `sante`,
    `test-restauration` (attendu : `test de restauration du <JJ/MM/AAAA> : PASS`, code 0 ; la recette le reprend pour

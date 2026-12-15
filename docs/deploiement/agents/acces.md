@@ -96,7 +96,8 @@ Paperclip, ou y copier un `.env`. L'accès à Docker vaut un accès administrate
     empreinte, plus le paquet `playwright` de PyPI ;
   - n'exécute qu'une action à la fois (verrou ; `etat` n'est jamais bloqué) ;
   - `deployer` refuse, avant toute action, un commit dont la CI GitHub Actions n'est pas finie et verte : un job en
-    échec, en cours, aucun job `pytest` (commit d'avant la CI) ou API GitHub illisible (CI-10). Il lit les check-runs du
+    échec, en cours, aucun job `pytest` réussi (commit d'avant la CI), limite d'appels atteinte (heure de relance
+    donnée) ou API GitHub illisible (CI-10). Il lit les check-runs du
     commit par l'API publique de GitHub, sans jeton (dépôts publics) ;
   - prend ses scripts dans sa **copie installée** (`/usr/local/lib/rpg-preprod`, commit dans `VERSION`), pas dans la
     préprod : un changement de `scripts/`, `deploy/`, `recette/` ou `sante/` n'agit qu'après une réinstallation.

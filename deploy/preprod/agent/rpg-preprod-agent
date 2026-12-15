@@ -12,6 +12,7 @@ du rôle est refusé (code 64). Chaque appel est écrit dans le journal du NAS, 
 import datetime
 import fcntl
 import grp
+import http.client
 import io
 import json
 import os
@@ -362,34 +363,40 @@ CI_GREEN = ('success', 'skipped', 'neutral')  # conclusions d'un check-run qui n
 
 
 def github_json(url, timeout=20):
-    """GET de l'API GitHub sans jeton (dépôts publics) ni mandataire : (statut HTTP, corps JSON ou None)."""
+    """GET de l'API GitHub sans jeton (dépôts publics) ni mandataire : (statut HTTP, corps JSON ou None, en-têtes)."""
     import urllib.error
     import urllib.request
     request = urllib.request.Request(url, headers={'Accept': 'application/vnd.github+json',
                                                    'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'rpg-preprod-agent'})
     try:
         with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=timeout) as response:
-            return response.status, json.loads(response.read(4 * 1024 * 1024))
+            return response.status, json.loads(response.read(4 * 1024 * 1024)), dict(response.headers)
     except urllib.error.HTTPError as exc:
-        return exc.code, None
+        return exc.code, None, dict(exc.headers or {})
 
 
 def check_ci(config, target):
     """CI-10 (AGD-12b) : seul un commit dont la CI GitHub Actions est finie et verte se déploie. Refus si elle est rouge,
-    en cours, absente (aucun job `pytest`, commit d'avant la CI) ou illisible."""
+    en cours, absente (aucun job `pytest` réussi, commit d'avant la CI) ou illisible. 60 appels par heure sans jeton,
+    partagés avec les collecteurs de la page santé du même NAS : une limite atteinte dit quand relancer."""
     repo, sha = target.split('=')
     owner = config['GITHUB_OWNER']
     checks = f'https://github.com/{owner}/{repo}/commit/{sha}/checks'
     rule = f'seul un commit aux tests verts se déploie (CI-10) ; voir {checks}'
     try:
-        status, body = github_json(f'{config["GITHUB_API"]}/repos/{owner}/{repo}/commits/{sha}/check-runs?per_page=100')
-    except (OSError, ValueError):
-        status, body = 'injoignable', None
+        status, body, headers = github_json(
+            f'{config["GITHUB_API"]}/repos/{owner}/{repo}/commits/{sha}/check-runs?per_page=100')
+    except (OSError, ValueError, http.client.HTTPException):
+        status, body, headers = 'injoignable', None, {}
+    reset = headers.get('X-RateLimit-Reset', '')
+    if status in (403, 429) and headers.get('X-RateLimit-Remaining') == '0' and reset.isdigit():
+        at = datetime.datetime.fromtimestamp(int(reset), datetime.timezone.utc).strftime('%H:%M')
+        raise Refused(f"{repo} : limite d'appels GitHub atteinte, état de la CI de {sha[:12]} non lu : {rule} ; "
+                      f'relancer deployer après {at} UTC')
     runs = body.get('check_runs') if isinstance(body, dict) else None
-    if status != 200 or not isinstance(runs, list) or not all(isinstance(r, dict) for r in runs):
+    if (status != 200 or not isinstance(runs, list) or not all(isinstance(r, dict) for r in runs)
+            or body.get('total_count') != len(runs)):  # une seule page lue : plus de 100 jobs = illisible
         raise Refused(f'{repo} : état de la CI de {sha[:12]} illisible (GitHub : {status}) : {rule} ; réessayer plus tard')
-    if not any(str(r.get('name', '')).startswith('pytest') for r in runs):
-        raise Refused(f'{repo} : aucune CI pour {sha[:12]} (pas de job pytest) : {rule}')
     failed = sorted({str(r.get('name')) for r in runs
                      if r.get('status') == 'completed' and r.get('conclusion') not in CI_GREEN})
     if failed:
@@ -398,6 +405,8 @@ def check_ci(config, target):
     if running:
         raise Refused(f'{repo} : CI en cours pour {sha[:12]} : {", ".join(running)} : {rule} ; relancer deployer quand '
                       'elle est finie')
+    if not any(str(r.get('name', '')).startswith('pytest') and r.get('conclusion') == 'success' for r in runs):
+        raise Refused(f'{repo} : aucune CI pour {sha[:12]} (pas de job pytest réussi) : {rule}')
 
 
 def installed_version(config):

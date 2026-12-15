@@ -87,10 +87,26 @@ def test_main_rouge_avec_le_test_en_echec():
 
 def test_en_cours_et_absente():
     reponses = {**runs_main('rpg-hub', run('pytest', None, 'in_progress')), **runs_main('rpg-rules'),
-                **runs_main('rpg-media', run('rapides'))}
-    ci, _ = releve(reponses, ('rpg-hub', 'rpg-rules', 'rpg-media'))
+                **runs_main('rpg-media', run('rapides')), **runs_main('rpg-codex', run('pytest', 'skipped'), run('rapides'))}
+    ci, _ = releve(reponses, ('rpg-hub', 'rpg-rules', 'rpg-media', 'rpg-codex'))
     niveaux = {item['repo']: (item['level'], item['running']) for item in ci.lire()['items']}
-    assert niveaux == {'rpg-hub': ('pending', ['pytest']), 'rpg-rules': ('missing', []), 'rpg-media': ('missing', [])}
+    assert niveaux == {'rpg-hub': ('pending', ['pytest']), 'rpg-rules': ('missing', []), 'rpg-media': ('missing', []),
+                       'rpg-codex': ('missing', [])}
+
+
+def test_reponse_inattendue_sans_arret_de_la_passe():
+    # Plus d'une page de jobs (un rouge pourrait être sur la suivante), annotation qui n'est pas un objet : la passe
+    # continue pour les dépôts suivants.
+    reponses = runs_main('rpg-hub', run('pytest'))
+    reponses[f'{API}/rpg-hub/commits/main/check-runs?per_page=100'][1]['total_count'] = 101
+    reponses.update(runs_main('rpg-rules', run('pytest', 'failure', ident=7)))
+    reponses[f'{API}/rpg-rules/check-runs/7/annotations'] = (200, ['texte', None])
+    reponses.update(runs_main('rpg-media', run('pytest')))
+    ci, _ = releve(reponses, ('rpg-hub', 'rpg-rules', 'rpg-media'))
+    items = {item['repo']: item for item in ci.lire()['items']}
+    assert items['rpg-hub']['level'] == 'unknown' and items['rpg-hub']['error'] == 'GitHub : réponse incomplète'
+    assert items['rpg-rules']['level'] == 'red' and items['rpg-rules']['failed'][0]['message'] is None
+    assert items['rpg-media']['level'] == 'green'
 
 
 def test_etag_un_releve_inchange_ne_coute_rien_et_garde_l_etat():

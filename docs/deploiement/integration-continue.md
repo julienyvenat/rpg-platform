@@ -84,7 +84,9 @@ progress », puis « Required status check "pytest" is failing »). La PR a ét�
 - **Préprod (CI-10, AGD-12b)** : la commande des agents sur le NAS ne déploie qu'un commit dont la CI est finie et
   verte. `deployer <dépôt>=<commit>` lit les check-runs du commit par l'API publique de GitHub, sans jeton, et refuse
   avant toute action, avec le lien de la CI : `CI rouge pour <commit> : <jobs>`, `CI en cours …`, `aucune CI …`
-  (pas de job `pytest`, par exemple un commit d'avant le 14/12/2026) ou `état de la CI … illisible`. La chaîne
+  (pas de job `pytest` réussi, par exemple un commit d'avant le 14/12/2026), `limite d'appels GitHub atteinte …`
+  (60 appels par heure sans jeton, partagés avec la page santé ; l'heure de relance est donnée) ou
+  `état de la CI … illisible`. La chaîne
   s'arrête sur un rapport d'échec ([consigne de l'agent de préprod](agents/consignes/preprod.md)). Production : Julien
   vérifie lui-même la case 2 de la [checklist](06-checklist-production.md).
 - **Page santé (CI-8, SA-10c)** : le collecteur `rpg-sante` relève toutes les 30 minutes la CI du dernier commit de

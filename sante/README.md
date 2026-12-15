@@ -32,7 +32,7 @@ collecte ». Bibliothèque standard Python seulement : aucune dépendance, image
   dernier commit de `main` de chacun des huit dépôts, par l'API publique de GitHub, **sans jeton** (dépôts publics),
   réseau de sortie `alertes`. `green` (tous les jobs finis en succès), `red` (un job en échec : nom, lien et premier
   échec précis donné par GitHub, test, règle de style ou erreur de type, s'il en annonce un), `pending` (un job en
-  cours), `missing` (aucun job `pytest`), `unknown` (jamais lu). Sans jeton, GitHub permet 60 appels par heure et par
+  cours), `missing` (aucun job `pytest` réussi), `unknown` (jamais lu). Sans jeton, GitHub permet 60 appels par heure et par
   adresse, partagés entre la production, la préprod et la commande des agents du même NAS : une passe coûte un appel
   par dépôt, même quand `main` n'a pas changé (ETag, réponse 304 comptée aussi), plus un par job rouge d'un commit
   nouveau. Une limite atteinte ou GitHub injoignable garde le dernier état connu, avec la raison dans `error`. Rien
