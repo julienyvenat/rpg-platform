@@ -695,5 +695,6 @@ networks:
   # Réseau interne de la page santé : le collecteur, les sept services qu'il sonde et le hub qui lit son API.
   sante:
     internal: true
-  # Sortie vers api.pushover.net, pour le seul collecteur rpg-sante : aucun service n'y est joignable.
+  # Sortie vers api.pushover.net (alertes) et api.github.com (état de la CI, sans jeton), pour le seul collecteur
+  # rpg-sante : aucun service n'y est joignable.
   alertes: {}

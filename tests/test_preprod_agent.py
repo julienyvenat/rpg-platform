@@ -36,6 +36,31 @@ def config(tmp_path):
             'LOCK': str(tmp_path / 'agent.lock'), 'RENDER_USER': getpass.getuser()}
 
 
+GREEN = [{'name': 'pytest', 'status': 'completed', 'conclusion': 'success'},
+         {'name': 'rapides', 'status': 'completed', 'conclusion': 'success'}]
+
+
+class GitHub:
+    """API GitHub simulée : check-runs de chaque commit demandé (CI verte par défaut), URL notées."""
+
+    def __init__(self, runs=GREEN, status=200):
+        self.runs, self.status, self.urls = runs, status, []
+
+    def __call__(self, url, timeout=20):
+        self.urls.append(url)
+        if isinstance(self.status, Exception):
+            raise self.status
+        body = {'total_count': len(self.runs), 'check_runs': self.runs} if self.status == 200 else None
+        return self.status, body
+
+
+@pytest.fixture(autouse=True)
+def github(monkeypatch):
+    fake = GitHub()
+    monkeypatch.setattr(agent, 'github_json', fake)
+    return fake
+
+
 class Runner:
     def __init__(self, code=0):
         self.calls, self.code = [], code
@@ -247,6 +272,36 @@ def test_deployer_accepts_a_main_commit_with_its_full_sha(config, hub):
     assert (code, err) == (0, '')
     assert run.calls[-1][0][3:] == ['deploy', '--yes', f'rpg-hub={main}']
     assert any('fetch' in argv for argv, _, _ in run.calls)
+
+
+def test_deployer_checks_the_ci_of_each_resolved_commit(config, hub, github):
+    _, main, _ = hub
+    code, err, _ = call(config, 'preprod', f'deployer rpg-hub={main[:9]}', GitRunner())
+    assert (code, err) == (0, '')
+    assert github.urls == [f'https://api.github.com/repos/julienyvenat/rpg-hub/commits/{main}/check-runs?per_page=100']
+
+
+@pytest.mark.parametrize('runs, status, expected', [
+    ([{'name': 'pytest (0)', 'status': 'completed', 'conclusion': 'success'},
+      {'name': 'pytest (1)', 'status': 'completed', 'conclusion': 'failure'},
+      {'name': 'pytest (1)', 'status': 'completed', 'conclusion': 'failure'},  # run push et run pull_request
+      {'name': 'rapides', 'status': 'completed', 'conclusion': 'cancelled'}], 200,
+     'CI rouge pour {sha} : pytest (1), rapides'),
+    ([{'name': 'pytest', 'status': 'in_progress', 'conclusion': None}], 200, 'CI en cours pour {sha}'),
+    ([], 200, 'aucune CI pour {sha}'),
+    ([{'name': 'rapides', 'status': 'completed', 'conclusion': 'success'}], 200, 'aucune CI pour {sha}'),
+    (GREEN, 403, 'état de la CI de {sha} illisible (GitHub : 403)'),
+    (GREEN, OSError('réseau coupé'), 'état de la CI de {sha} illisible (GitHub : injoignable)'),
+])
+def test_deployer_refuses_a_commit_whose_ci_is_not_green(config, hub, github, runs, status, expected):
+    # CI-10 / AGD-12b : rouge, en cours, absente ou illisible = refus avant toute action, message clair.
+    _, main, _ = hub
+    github.runs, github.status = runs, status
+    code, err, run = call(config, 'preprod', f'deployer rpg-hub={main}', GitRunner())
+    assert code == agent.REFUSED
+    assert f'refus : rpg-hub : {expected.format(sha=main[:12])}' in err
+    assert 'CI-10' in err and f'https://github.com/julienyvenat/rpg-hub/commit/{main}/checks' in err
+    assert not [argv for argv, _, _ in run.calls if argv[0] != 'git']  # rien n'est déployé
 
 
 def test_deployer_refuses_a_commit_outside_main(config, hub):

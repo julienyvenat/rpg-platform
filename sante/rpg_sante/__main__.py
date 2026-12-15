@@ -7,6 +7,7 @@ from pathlib import Path
 
 from rpg_sante.alertes import Alertes, envoyeur_pushover
 from rpg_sante.api import creer_serveur, version_deployee
+from rpg_sante.ci import EtatCI
 from rpg_sante.collecte import Collecteur, lire_cibles, maintenant_utc
 from rpg_sante.etat import iso
 from rpg_sante.stockage import Stockage
@@ -40,7 +41,9 @@ def main(argv):
     collecteur = Collecteur(base, lire_cibles(env.get('SANTE_TARGETS', ''), env.get('SANTE_DOMAIN', '')),
                             env.get('RPG_SANTE_TOKEN', ''), int(env.get('SANTE_MEASURE_INTERVAL_S', '30')),
                             int(env.get('SANTE_LOG_INTERVAL_S', '10')), alertes=alertes,
-                            intervalle_retention=int(env.get('SANTE_RETENTION_INTERVAL_S', '3600')))
+                            intervalle_retention=int(env.get('SANTE_RETENTION_INTERVAL_S', '3600')),
+                            ci=EtatCI() if env.get('SANTE_CI_INTERVAL_S', '1800') != '0' else None,
+                            intervalle_ci=int(env.get('SANTE_CI_INTERVAL_S', '1800')))
     serveur = creer_serveur(collecteur, env.get('SANTE_API_TOKEN', ''), port=int(env.get('SANTE_PORT', '8000')),
                             version=version_deployee())
     collecteur.demarrer()

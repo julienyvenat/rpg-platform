@@ -79,6 +79,19 @@ Constaté le 15/12/2026 (YVE-352) sur la PR d'essai rpg-media#25, dont un test �
 par l'API avec l'identité administrateur des agents a été refusée (HTTP 405, « 2 of 2 required status checks are in
 progress », puis « Required status check "pytest" is failing »). La PR a été fermée sans fusion.
 
+## Préprod et page santé (lot 4)
+
+- **Préprod (CI-10, AGD-12b)** : la commande des agents sur le NAS ne déploie qu'un commit dont la CI est finie et
+  verte. `deployer <dépôt>=<commit>` lit les check-runs du commit par l'API publique de GitHub, sans jeton, et refuse
+  avant toute action, avec le lien de la CI : `CI rouge pour <commit> : <jobs>`, `CI en cours …`, `aucune CI …`
+  (pas de job `pytest`, par exemple un commit d'avant le 14/12/2026) ou `état de la CI … illisible`. La chaîne
+  s'arrête sur un rapport d'échec ([consigne de l'agent de préprod](agents/consignes/preprod.md)). Production : Julien
+  vérifie lui-même la case 2 de la [checklist](06-checklist-production.md).
+- **Page santé (CI-8, SA-10c)** : le collecteur `rpg-sante` relève toutes les 30 minutes la CI du dernier commit de
+  `main` des huit dépôts ([sante/README.md](../../sante/README.md)) ; la page admin du hub (`/admin/sante`, section
+  « Intégration continue ») montre pour chacun vert, rouge, en cours ou absente, le commit, et pour une CI rouge le job
+  en échec, son lien et le premier échec précis que GitHub en donne. Les badges des README restent la vue publique.
+
 ## Ce que les agents ne font jamais
 
 - Modifier, désactiver ou supprimer une règle de protection ou un ruleset (`…/branches/main/protection`, `…/rulesets`,

@@ -84,7 +84,8 @@ def creer_serveur(collecteur, jeton_api, hote='0.0.0.0', port=8000, version=None
     routes = {'/healthz': (sante, False), '/api/v1/status': (lambda _: collecteur.etat(), True),
               '/api/v1/services': (services, True), '/api/v1/measures': (mesures, True),
               '/api/v1/logs': (journaux, True), '/api/v1/backup': (lambda _: {'backup': stockage.derniere_sauvegarde()}, True),
-              '/api/v1/alerts': (alertes, True), '/api/v1/history': (historique, True)}
+              '/api/v1/alerts': (alertes, True), '/api/v1/history': (historique, True),
+              '/api/v1/ci': (lambda _: collecteur.ci.lire() if collecteur.ci is not None else {'items': []}, True)}
 
     class Gestionnaire(BaseHTTPRequestHandler):
         server_version = 'rpg-sante'
