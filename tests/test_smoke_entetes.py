@@ -48,6 +48,7 @@ def test_entetes_presents_apres_une_reponse_transitoire(tmp_path, responses, cal
     out, n = run(tmp_path, responses)
     assert 'FAILS=0' in out and 'PASS rules : HSTS, nosniff' in out, out
     assert n == calls
+    assert ('NOTE  rules : en-têtes complets à l\'essai n° %d' % calls in out) == (calls > 1), out
 
 
 @pytest.mark.parametrize('response,missing', [(PARTIAL, 'nosniff'), ('\\n', 'HSTS nosniff frame-deny referrer-policy')])
@@ -58,3 +59,7 @@ def test_absence_durable_reste_un_echec_avec_le_statut(tmp_path, response, missi
     assert f'FAIL rules : en-têtes manquants : {missing}' in out
     assert ('http/2 404' if response == PARTIAL else 'aucune réponse') in out
     assert n == 5
+    if response == PARTIAL:
+        assert 'reçus : content-type referrer-policy strict-transport-security x-frame-options' in out, out
+    else:
+        assert 'reçus : aucun' in out, out

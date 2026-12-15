@@ -228,9 +228,9 @@ for s in $APPS; do
 done
 
 echo "== 10. En-têtes de sécurité (middleware Traefik) sur chaque service"
-# Comme au contrôle 2, une route recréée peut encore répondre quelques secondes par autre chose que le service (YVE-356 :
-# rules sans nosniff juste après deployer, puis complet après remettre) : jusqu'à 5 essais à 3 s d'écart. Une absence
-# qui dure reste un échec, avec la ligne de statut de la dernière réponse.
+# Juste après un redémarrage, la réponse peut venir quelques secondes d'ailleurs que de la route du service (YVE-356 :
+# rules sans nosniff juste après deployer, puis complet après remettre ; voir aussi le contrôle 2) : jusqu'à 5 essais à
+# 3 s d'écart, signalés par une NOTE. Une absence qui dure reste un échec et dit qui a répondu.
 for s in $APPS; do
   try=0
   while :; do
@@ -244,9 +244,13 @@ for s in $APPS; do
     { [ -z "$miss" ] || [ "$try" -ge 5 ]; } && break
     sleep 3
   done
+  # Qui a répondu : ligne de statut, en-têtes reçus (noms seulement) et server/via, pour la note et l'échec.
   status="$(printf '%s\n' "$h" | head -1)"
+  names="$(printf '%s\n' "$h" | sed -n 's/^\([a-z0-9-]*\): .*/\1/p' | tr '\n' ' ')"
+  who="$(printf '%s\n' "$h" | grep -E '^(server|via): ' | tr '\n' ' ')"
+  [ "$try" -gt 1 ] && [ -z "$miss" ] && echo "NOTE  $s : en-têtes complets à l'essai n° $try seulement (route instable ?)"
   [ -z "$miss" ] && pass "$s : HSTS, nosniff, X-Frame-Options DENY, Referrer-Policy" \
-    || fail "$s : en-têtes manquants :$miss (${status:-aucune réponse} ; $try essais)"
+    || fail "$s : en-têtes manquants :$miss (${status:-aucune réponse} ; $try essais ; reçus : ${names:-aucun} ${who})"
 done
 
 if [ "$LOCAL" = 1 ]; then
