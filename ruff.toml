@@ -1,0 +1,7 @@
+target-version = "py310"
+
+[lint]
+# CDC Intégration continue, lot 2 (CI-6), job « verifications » de la CI. Règles de départ : les erreurs qui cassent à
+# l'exécution (syntaxe, noms non définis, comparaisons et formats invalides), muettes sur le code existant. Élargir
+# règle par règle, en corrigeant le code dans la même PR, jamais par une désactivation globale.
+select = ["E9", "F50", "F52", "F60", "F63", "F7", "F70", "F82"]
