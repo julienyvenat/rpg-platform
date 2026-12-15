@@ -1,7 +1,7 @@
 """Démo de recette jouée par des joueurs simulés (CDC « Parcours jusqu'à la première séance et démo de recette », lot 1).
 
 Aucun service, conteneur ni réseau : les vérifications sont remplacées par des fausses, la table par un faux qui demande
-des dés, docker par un faux exécuteur. Le jeu réel des 29 étapes se rejoue sur la pile locale :
+des dés, docker par un faux exécuteur. Le jeu réel des 30 étapes se rejoue sur la pile locale :
 `scripts/recette-demo.py local` (docs/demo-de-recette.md).
 """
 import contextlib
@@ -307,6 +307,77 @@ def test_reprendre_mene_a_la_table_par_le_lien_direct_et_un_compte_sans_role_est
     with pytest.raises(rd.Failed, match='sans rôle'):
         rd.check_quick_access(d)
 
+
+class HumanGmHub:
+    """Hub d'un MJ humain qui mène déjà `running` (ART-10) : tout démarrage d'une autre partie est refusé en la nommant,
+    jusqu'à sa mise en pause. `refuse=False` : le hub ne fait pas respecter la règle."""
+    def __init__(self, running=None, refuse=True, older=(), pausable=True):
+        self.running, self.refuse, self.calls, self.created, self.older = running, refuse, [], 0, list(older)
+        self.pausable = pausable
+
+    def api(self, method, service, path, body=None, headers=None):
+        self.calls.append((method, path))
+        if service == 'codex':  # univers déjà semé
+            return 200, {}
+        if (method, path) == ('POST', '/api/v1/games'):
+            self.created += 1
+            ident = f'000{self.created}'
+            return 201, {'session_id': f'session/{ident}', 'campaign_id': f'campaign/{ident}',
+                         'join_url': f'https://hub/join/j{ident}'}
+        if path == '/api/v1/join':
+            return 200, {}
+        if path.endswith('/seat'):
+            return 200, {'character_ref': 'characters:character/c-' + path.split('/')[4]}
+        if path.endswith('/pause'):
+            if self.pausable and path.split('/')[4] == (self.running or '').removeprefix('session/'):
+                self.running = self.older.pop(0) if self.older else None
+            return 200, {'paused': True}
+        if path.endswith('/start'):
+            if self.refuse and self.running and self.running != 'session/' + path.split('/')[4]:
+                return 409, {'error': {'code': 'conflict', 'message': 'Conflit', 'details': [
+                    {'code': 'gm_game_active', 'session_id': self.running, 'name': 'Le Phare des Brumes'}]}}
+            self.running = 'session/' + path.split('/')[4]
+            return 200, {'state': 'running'}
+        raise AssertionError((method, service, path))
+
+    def forget(self):
+        pass
+
+
+def test_le_mj_humain_d_une_execution_precedente_met_sa_partie_en_pause_avant_d_en_demarrer_une_autre():
+    """YVE-365 (ART-10) : en préprod, la partie au MJ humain de l'exécution précédente tourne encore ; le démarrage de la
+    nouvelle est refusé, la démo les met en pause une à une comme le propose le salon, puis démarre la sienne. Une
+    partie que la pause n'arrête pas fait échouer la mise en place au lieu de boucler."""
+    hub = HumanGmHub(running='session/ancienne', older=['session/plus-ancienne'])
+    team = {'mj': hub, 'joueur1': hub, 'joueur2': hub}
+    d = rd.Demo(team, DEMO, 7, slugs={'mj': 'cote-mj'}, prepare=lambda: None, sleep=lambda s: None)
+    assert d.create_game('mj', 'mj', 'human', ['joueur1', 'joueur2']) == {'state': 'running'}
+    starts = [p for m, p in hub.calls if p.endswith(('/start', '/pause'))]
+    assert starts == ['/api/v1/games/0001/start', '/api/v1/games/ancienne/pause', '/api/v1/games/0001/start',
+                      '/api/v1/games/plus-ancienne/pause', '/api/v1/games/0001/start']
+    assert hub.running == 'session/0001' and d.games['mj']['characters']['joueur1'].endswith('c-0001')
+    stuck = HumanGmHub(running='session/ancienne', pausable=False)  # la pause n'arrête pas la partie
+    d = rd.Demo({'mj': stuck, 'joueur1': stuck}, DEMO, 7, slugs={'mj': 'cote-mj'}, prepare=lambda: None,
+                sleep=lambda s: None)
+    with pytest.raises(rd.Failed, match='HTTP 409'):
+        d.create_game('mj', 'mj', 'human', ['joueur1'])
+    assert [p for m, p in stuck.calls if p.endswith(('/start', '/pause'))] == [
+        '/api/v1/games/0001/start', '/api/v1/games/ancienne/pause', '/api/v1/games/0001/start']
+
+
+def test_une_deuxieme_partie_du_mj_humain_est_refusee_au_demarrage():
+    def demo(hub):
+        d = rd.Demo({'mj': hub, 'joueur1': hub}, DEMO, 7, slugs={'mj': 'cote-mj'}, prepare=lambda: None,
+                    sleep=lambda s: None)
+        d.games['mj'] = {'session': 's-mj', 'campaign': 'campaign/mj', 'gm': 'mj', 'players': ['joueur1'],
+                         'slug': 'cote-mj'}
+        return d
+    hub = HumanGmHub(running='session/s-mj')
+    assert 'refusée' in rd.check_one_active_game(demo(hub))
+    assert hub.running == 'session/s-mj'  # la partie de la taverne continue, la deuxième reste ouverte
+    assert not any(p.endswith('/pause') for _, p in hub.calls)
+    with pytest.raises(rd.Failed, match='gm_game_active'):  # le hub laisse démarrer une deuxième partie
+        rd.check_one_active_game(demo(HumanGmHub(running='session/s-mj', refuse=False)))
 
 def test_le_faux_fournisseur_joue_la_demo_et_une_partie_normale_n_est_pas_une_demo(monkeypatch):
     d = rd.Demo({'joueur1': FakeMember()}, DEMO, 7, slugs={}, prepare=lambda: None, sleep=lambda s: None)
@@ -786,7 +857,7 @@ def test_tout_reussi_le_rapport_le_dit_en_tete(monkeypatch):
     d = demo()
     d.run_steps(STEPS, {p['id']: True for p in DEMO['passages']})
     r = rd.result(label='l', mode='local', seed=1, broken=None, started=NOW, seconds=60, demo=d, commits={})
-    assert rd.render(r).splitlines()[2].startswith('**Démo de recette : RÉUSSIE** — 29 étapes réussies, 0 échouées')
+    assert rd.render(r).splitlines()[2].startswith('**Démo de recette : RÉUSSIE** — 30 étapes réussies, 0 échouées')
 
 
 # ------------------------------------------------------------------------------------------------ mode manuel (PRS-16)
