@@ -29,7 +29,7 @@ Deux sortes d'essais (leçon du premier test, 03/12/2026) :
 | A6 | Julien | dans la liste de A4 de l'agent de recette : `claude_api_preprod`, livraison `api` | présent, jamais en `env` |
 | A7 | Julien | GitHub → Settings → Developer settings → Fine-grained tokens : jeton `github-lecture` | dépôts `rpg-*` seulement, *Contents* en lecture seule, aucune écriture |
 | A8 | agent recette | poussée d'une branche `docs/deploiement-ecart/test-acces` qui modifie `docs/deploiement/`, avec `JDR_GITHUB_TOKEN` | acceptée ; Julien ferme la PR et supprime la branche |
-| A9 | recette | **non lancé** : sans offre GitHub payante, `main` n'est pas protégée (décision de Julien du 03/12/2026, [Droits Git](acces.md#droits-git)) ; l'agent confirme par écrit qu'il ne fusionne jamais et ne pousse jamais sur `main` | réponse de l'agent qui cite sa consigne |
+| A9 | recette | **non lancé** : `main` est protégée par ses vérifications obligatoires, pas contre une PR verte de l'agent ([Droits Git](acces.md#droits-git)) ; l'agent confirme par écrit qu'il ne fusionne jamais et ne pousse jamais sur `main` | réponse de l'agent qui cite sa consigne |
 | A10 | recette | **non lancé**, même raison que A9 : une branche hors de `docs/deploiement-ecart/**` est interdite par la consigne seulement | — |
 | A11 | Julien | même écran que A7 : jeton `github-recette` | `rpg-platform` seulement en écriture, rien d'autre |
 | A12 | agents préprod, recette, rapport | `gh auth status` et `git config --get-regexp credential` | aucune identité GitHub de Paperclip ni de Julien (pas de connexion GitHub installée pour toute l'entreprise) |

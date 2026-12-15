@@ -275,17 +275,18 @@ L'adresse du NAS et le nom du compte ne sont pas secrets : ils figurent dans les
   compte GitHub machine. Conséquence assumée : les poussées et PR de l'agent apparaissent sous le compte `julienyvenat` ;
   ses commits se distinguent par leur auteur Git, « Agent de recette JDR ». Le jeton ne dépasse pas ses permissions :
   aucun autre dépôt, aucun réglage du compte.
-- **Pas de règle de dépôt GitHub** (décision de Julien du 03/12/2026) : les dépôts sont privés sur un compte GitHub
-  gratuit, qui n'offre ni rulesets ni protection de branche (« Upgrade to GitHub Pro or make this repository public »).
-  Conséquence : le jeton de recette **pourrait** techniquement pousser sur `main` ou fusionner une PR de
-  `rpg-platform`. L'interdiction est **formelle** : l'agent de recette ne modifie jamais `main` sans PR, ne fusionne
-  jamais, ne pousse que des branches `docs/deploiement-ecart/…` qui ne touchent que `docs/deploiement/` ; Julien relit et
-  fusionne lui-même. Les jetons de l'agent de préprod et de l'agent de rapport sont en lecture seule : pour eux le refus
-  est technique. Contrôle : un commit d'auteur « Agent de recette JDR » ailleurs que sur `docs/deploiement-ecart/**` se voit dans
-  l'historique du dépôt (`git log --format='%an %s' origin/main`) ; il entraîne la révocation de son jeton.
+- **Protection de `main`** : les dépôts sont publics depuis le 14/12/2026 et la branche `main` de chacun est protégée
+  par Julien ([intégration continue](../integration-continue.md)) : vérifications `pytest` (workflow `tests`) et
+  `rapides` (workflow `verifications`) obligatoires, sans contournement possible, même pour un administrateur. Le jeton
+  de recette ne peut donc ni pousser sur `main` un commit non vérifié ni fusionner une PR rouge. L'interdiction **formelle** demeure : l'agent de recette ne
+  modifie jamais `main` sans PR, ne fusionne jamais, ne pousse que des branches `docs/deploiement-ecart/…` qui ne
+  touchent que `docs/deploiement/` ; Julien relit et fusionne lui-même. Les jetons de l'agent de préprod et de l'agent
+  de rapport sont en lecture seule. Contrôle : un commit d'auteur « Agent de recette JDR » ailleurs que sur
+  `docs/deploiement-ecart/**` se voit dans l'historique du dépôt (`git log --format='%an %s' origin/main`) ; il entraîne
+  la révocation de son jeton.
 - L'identité GitHub gérée par Paperclip (celle des agents de développement) **n'est pas** donnée aux trois agents : leurs
   consignes n'utilisent que `JDR_GITHUB_TOKEN`. Le lot 2 vérifie qu'elle est bien désactivée pour eux.
-- Limite connue : GitHub ne restreint pas une branche à un dossier, et sans offre payante il ne protège pas `main`. Le
+- Limite connue : GitHub ne restreint pas une branche à un dossier. Le
   confinement de l'agent de recette tient à sa consigne et à la relecture de sa PR, qui ne doit modifier que
   `docs/deploiement/`.
 
