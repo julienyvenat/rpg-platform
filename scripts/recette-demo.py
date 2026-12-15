@@ -240,6 +240,8 @@ class Demo:
                         done_setups[setup] = f'mise en place « {setup} » : {type(error).__name__} : {error}'
                 if done_setups[setup]:
                     raise Failed(done_setups[setup])
+                if setup == 'mj':  # écrans des joueurs ouverts : sans présence depuis 90 s, la table les refuse (YVE-378)
+                    self.present('mj')
                 observed = func(self)
                 if self.broken == item['id']:
                     raise Failed('étape volontairement cassée (--casser) ; constaté : ' + observed)
@@ -351,6 +353,7 @@ def setup_human(d):
     d.gm_write('mj', 'PATCH', '/map', {'map': {'width': 20, 'height': 10}})
     g = d.games['mj']
     g['tokens'] = {}
+    d.present('mj')  # le pion d'un personnage cherche son joueur parmi les présents ; la préparation a pu durer 90 s
     for index, role in enumerate(g['players']):
         created = d.gm_write('mj', 'POST', '/tokens', {'source_ref': g['characters'][role], 'name': {'fr': role}, 'x': 1,
                                                'y': 4 + index, 'visibility': 'public'})
