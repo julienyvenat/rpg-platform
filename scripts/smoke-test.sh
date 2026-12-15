@@ -228,14 +228,25 @@ for s in $APPS; do
 done
 
 echo "== 10. En-têtes de sécurité (middleware Traefik) sur chaque service"
+# Comme au contrôle 2, une route recréée peut encore répondre quelques secondes par autre chose que le service (YVE-356 :
+# rules sans nosniff juste après deployer, puis complet après remettre) : jusqu'à 5 essais à 3 s d'écart. Une absence
+# qui dure reste un échec, avec la ligne de statut de la dernière réponse.
 for s in $APPS; do
-  h="$(hdrs "$s" /healthz)"
-  miss=""
-  printf '%s\n' "$h" | grep -q '^strict-transport-security: max-age=[1-9][0-9]*' || miss="$miss HSTS"
-  printf '%s\n' "$h" | grep -q '^x-content-type-options: nosniff' || miss="$miss nosniff"
-  printf '%s\n' "$h" | grep -q '^x-frame-options: deny' || miss="$miss frame-deny"
-  printf '%s\n' "$h" | grep -q '^referrer-policy: ' || miss="$miss referrer-policy"
-  [ -z "$miss" ] && pass "$s : HSTS, nosniff, X-Frame-Options DENY, Referrer-Policy" || fail "$s : en-têtes manquants :$miss"
+  try=0
+  while :; do
+    h="$(hdrs "$s" /healthz)"
+    miss=""
+    printf '%s\n' "$h" | grep -q '^strict-transport-security: max-age=[1-9][0-9]*' || miss="$miss HSTS"
+    printf '%s\n' "$h" | grep -q '^x-content-type-options: nosniff' || miss="$miss nosniff"
+    printf '%s\n' "$h" | grep -q '^x-frame-options: deny' || miss="$miss frame-deny"
+    printf '%s\n' "$h" | grep -q '^referrer-policy: ' || miss="$miss referrer-policy"
+    try=$((try + 1))
+    { [ -z "$miss" ] || [ "$try" -ge 5 ]; } && break
+    sleep 3
+  done
+  status="$(printf '%s\n' "$h" | head -1)"
+  [ -z "$miss" ] && pass "$s : HSTS, nosniff, X-Frame-Options DENY, Referrer-Policy" \
+    || fail "$s : en-têtes manquants :$miss (${status:-aucune réponse} ; $try essais)"
 done
 
 if [ "$LOCAL" = 1 ]; then
