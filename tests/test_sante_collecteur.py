@@ -1,5 +1,6 @@
 """Collecteur de santé (CDC Page santé, lot 1) : mesures, journaux, voyant, API réservée au hub."""
 import json
+import statistics
 import sys
 import threading
 import time
@@ -337,7 +338,7 @@ def test_une_reponse_http_invalide_ne_bloque_pas_la_passe(stockage):
 
 def mesures_table(ouverture, vue):
     def ligne(objectif, valeurs):
-        return {'target_ms': objectif, 'count': len(valeurs), 'p50_ms': sorted(valeurs)[len(valeurs) // 2] if valeurs else None,
+        return {'target_ms': objectif, 'count': len(valeurs), 'p50_ms': round(statistics.median(valeurs)) if valeurs else None,
                 'max_ms': max(valeurs, default=None), 'over_target': sum(v > objectif for v in valeurs)}
     return {'window_s': 3600, 'table_open': ligne(3000, ouverture), 'view_switch': ligne(1000, vue)}
 
@@ -353,7 +354,7 @@ def test_temps_d_ouverture_et_de_vue_gardes_sans_identite(stockage):
     assert mesure['metrics']['timings'] == {
         'window_s': 3600,
         'table_open': {'target_ms': 3000, 'count': 3, 'p50_ms': 2500, 'max_ms': 4100, 'over_target': 1},
-        'view_switch': {'target_ms': 1000, 'count': 2, 'p50_ms': 1500, 'max_ms': 1500, 'over_target': 1}}
+        'view_switch': {'target_ms': 1000, 'count': 2, 'p50_ms': 900, 'max_ms': 1500, 'over_target': 1}}
     assert 'SENTINELLE' not in json.dumps(mesure) and 'session/1' not in json.dumps(mesure)
 
 
@@ -373,6 +374,7 @@ def test_depassement_durable_des_objectifs_passe_a_l_orange(stockage, ouverture,
 @pytest.mark.parametrize('ouverture, vue', [
     ([9000, 9000], [5000, 5000]),  # deux mesures lentes ne font pas un dépassement durable
     ([1000, 2000, 9000], [200, 300, 4000]),  # une ouverture lente isolée : la médiane reste sous l'objectif
+    ([3000, 3000, 3000], [1000, 1000, 1000]),  # une médiane égale à l'objectif le tient encore
 ])
 def test_depassement_isole_reste_vert(stockage, ouverture, vue):
     corps = corps_sante('rpg-table', metrics={'timings': mesures_table(ouverture, vue)})
