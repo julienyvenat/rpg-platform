@@ -853,15 +853,17 @@ def check_zone(d):
 
 
 def check_measure(d):
-    """Mesure des distances, lot 1 (MD-1, MD-8, MD-9) : la règle d'un joueur, du pion de son personnage à la créature la
-    plus éloignée qu'il voit, mesurée par rpg-rules ; privée, ni l'autre joueur ni la télé ne la reçoivent ; partagée,
-    la télé la montre."""
+    """Mesure des distances, lot 1 (MD-1, MD-8, MD-9) : la règle d'un joueur, du pion de son personnage à l'ennemi le
+    plus éloigné qu'il voit, mesurée par rpg-rules ; privée, ni l'autre joueur, ni le MJ, ni la vue de la télé ne la
+    reçoivent ; partagée, la vue de la télé la montre."""
     g = d.games['mj']
     role, other = g['players'][0], g['players'][1]
     tokens = state_tokens(d, 'mj', role)
     mine = next(t for t in tokens if t.get('id') == g['tokens'][role])
-    target = max((t for t in tokens if t.get('id') != mine['id']),
-                 key=lambda t: max(abs(t['x'] - mine['x']), abs(t['y'] - mine['y'])))
+    enemies = [t for t in tokens if not str(t.get('source_ref') or '').startswith('characters:')]
+    if not enemies:
+        raise Failed("aucun ennemi visible du joueur pour la mesure")
+    target = max(enemies, key=lambda t: max(abs(t['x'] - mine['x']), abs(t['y'] - mine['y'])))
     ident = str(uuid4())
     body = {'measure_id': ident, 'points': [{'x': int(mine['x']), 'y': int(mine['y'])}, {'x': int(target['x']), 'y': int(target['y'])}],
             'lang': 'fr'}
@@ -875,7 +877,8 @@ def check_measure(d):
     def tv():
         items = d.table('mj', g['gm'], 'GET', '/measures?view=tv').get('items') or []
         return any(m.get('measure_id') == ident for m in items)
-    seen = d.table('mj', other, 'GET', '/measures').get('items') or []
+    seen = [*(d.table('mj', other, 'GET', '/measures').get('items') or []),
+            *(d.table('mj', g['gm'], 'GET', '/measures').get('items') or [])]
     if tv() or any(m.get('measure_id') == ident for m in seen):
         raise Failed("mesure privée visible d'un autre écran")
     d.table('mj', role, 'POST', '/measures', body | {'shared': True}, what='partage de la mesure')

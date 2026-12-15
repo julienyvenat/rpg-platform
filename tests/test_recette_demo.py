@@ -468,16 +468,18 @@ def test_le_mj_choisit_la_taverne_et_la_verrouille_le_mode_ne_la_change_plus():
 
 class MeasureTable:
     """Table de la mesure des distances : une mesure privée n'est rendue qu'à son auteur ; partagée, à la télé aussi.
-    `leak` : la table montrerait une mesure privée à la télé ; `down` : le moteur de règles ne répond pas."""
+    `leak` : la table montrerait une mesure privée à la télé (`tv`) ou au MJ (`gm`) ; `down` : le moteur ne répond pas."""
 
-    def __init__(self, leak=False, down=False):
+    def __init__(self, leak=None, down=False):
         self.leak, self.down, self.calls, self.measures = leak, down, [], {}
 
     def __call__(self, game, role, method, path, body=None, **kw):
         self.calls.append((role, method, path, body))
         if path == '/state':
-            return {'tokens': [{'id': 'token/j1', 'x': 2, 'y': 3}, {'id': 'token/loup', 'x': 8, 'y': 3},
-                               {'id': 'token/gwen', 'x': 4, 'y': 4}]}
+            return {'tokens': [{'id': 'token/j1', 'source_ref': 'characters:character/j1', 'x': 2, 'y': 3},
+                               {'id': 'token/loup', 'source_ref': 'codex:npc/loup', 'x': 8, 'y': 3},
+                               {'id': 'token/j2', 'source_ref': 'characters:character/j2', 'x': 12, 'y': 9},
+                               {'id': 'token/gwen', 'source_ref': 'codex:npc/gwen', 'x': 4, 'y': 4}]}
         if method == 'POST':
             cells = max(abs(body['points'][1]['x'] - body['points'][0]['x']), abs(body['points'][1]['y'] - body['points'][0]['y']))
             self.measures[body['measure_id']] = item = {**body, 'actor': role, 'shared': body.get('shared', False),
@@ -487,11 +489,13 @@ class MeasureTable:
             self.measures.pop(path.rsplit('/', 1)[-1], None)
             return None
         tv = path.endswith('view=tv')
-        return {'items': [m for m in self.measures.values() if m['shared'] or self.leak and tv or not tv and m['actor'] == role]}
+        leaks = self.leak == 'tv' and tv or self.leak == 'gm' and role == 'mj' and not tv
+        return {'items': [m for m in self.measures.values() if m['shared'] or leaks or not tv and m['actor'] == role]}
 
 
 def test_un_joueur_mesure_jusqu_a_l_ennemi_le_plus_eloigne_puis_partage_sur_la_tele():
-    """Mesure des distances, lot 1 : 9 m (6 cases) du pion au loup, vue du seul joueur, puis sur la télé, puis effacée."""
+    """Mesure des distances, lot 1 : 9 m (6 cases) du pion au loup (l'autre joueur, plus loin, n'est pas un ennemi), vue
+    du seul joueur, puis sur la télé, puis effacée."""
     d = demo()
     d.games['mj'] = {'gm': 'mj', 'players': ['joueur1', 'joueur2'], 'tokens': {'joueur1': 'token/j1'}}
     d.table = table = MeasureTable()
@@ -500,9 +504,10 @@ def test_un_joueur_mesure_jusqu_a_l_ennemi_le_plus_eloigne_puis_partage_sur_la_t
     assert posts[0]['points'] == [{'x': 2, 'y': 3}, {'x': 8, 'y': 3}] and posts[1]['shared'] is True
     assert {role for role, method, *_ in table.calls if method in ('POST', 'DELETE')} == {'joueur1'}
     assert table.measures == {}  # effacée à la fin : rien ne reste sur la télé
-    d.table = MeasureTable(leak=True)
-    with pytest.raises(rd.Failed, match='privée visible'):
-        rd.check_measure(d)
+    for leak in ('tv', 'gm'):  # ni la télé, ni le MJ ne voient une mesure privée (MD-8)
+        d.table = MeasureTable(leak=leak)
+        with pytest.raises(rd.Failed, match='privée visible'):
+            rd.check_measure(d)
     d.table = MeasureTable(down=True)
     with pytest.raises(rd.Failed, match='sans le moteur'):
         rd.check_measure(d)
