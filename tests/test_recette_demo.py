@@ -1,7 +1,7 @@
 """Démo de recette jouée par des joueurs simulés (CDC « Parcours jusqu'à la première séance et démo de recette », lot 1).
 
 Aucun service, conteneur ni réseau : les vérifications sont remplacées par des fausses, la table par un faux qui demande
-des dés, docker par un faux exécuteur. Le jeu réel des 28 étapes se rejoue sur la pile locale :
+des dés, docker par un faux exécuteur. Le jeu réel des 29 étapes se rejoue sur la pile locale :
 `scripts/recette-demo.py local` (docs/demo-de-recette.md).
 """
 import contextlib
@@ -269,6 +269,43 @@ def test_la_demo_en_deux_clics_ouvre_une_partie_du_mj_de_la_demo_sans_vraie_camp
     d.team['joueur2'] = FakeMember(demo=False)
     with pytest.raises(rd.Failed, match='pas une démo'):
         rd.check_two_clicks(d)
+
+
+class QuickAccessMember:
+    """Accès rapide (YVE-361) : parties en cours du hub et refus de la table, selon le compte."""
+
+    def __init__(self, items, table=200):
+        self.items, self.table = items, table
+
+    def api(self, method, service, path, body=None, headers=None):
+        if (method, service, path) == ('GET', 'hub', '/api/v1/games/current'):
+            return 200, {'items': self.items}
+        if (method, service, path) == ('GET', 'table', '/api/v1/sessions/s-ia/state'):
+            return self.table, {'error': {'code': 'not_found', 'message': 'Not found'}} if self.table == 404 else {}
+        raise AssertionError((method, service, path))
+
+
+def test_reprendre_mene_a_la_table_par_le_lien_direct_et_un_compte_sans_role_est_refuse():
+    table = 'https://table.example/sessions/s-ia'
+    ia = {'session_id': 'session/s-ia', 'state': 'running', 'role': 'player', 'table_url': table, 'resume_url': table}
+    other = {**ia, 'session_id': 'session/s-autre', 'state': 'open', 'table_url': None, 'resume_url': '/games/s-autre/seat'}
+    team = {'joueur1': QuickAccessMember([ia, other]), 'joueur3': QuickAccessMember([], table=404)}
+    d = rd.Demo(team, DEMO, 7, slugs={}, prepare=lambda: None, sleep=lambda s: None)
+    d.games['ia'] = {'session': 's-ia', 'campaign': 'campaign/ia', 'gm': 'hote', 'players': ['joueur1', 'joueur2']}
+    assert 'Reprendre' in rd.check_quick_access(d)
+    team['joueur1'].items = [other, ia]  # la partie en cours n'est pas en tête
+    with pytest.raises(rd.Failed, match='en tête'):
+        rd.check_quick_access(d)
+    team['joueur1'].items = [{**ia, 'resume_url': '/games/s-ia/seat'}]  # « Reprendre » ne mène pas à la table
+    with pytest.raises(rd.Failed, match='lien direct'):
+        rd.check_quick_access(d)
+    team['joueur1'].items = [ia]
+    team['joueur3'].items = [ia]  # un compte sans rôle dans la partie la voit
+    with pytest.raises(rd.Failed, match='sans rôle'):
+        rd.check_quick_access(d)
+    team['joueur3'] = QuickAccessMember([], table=200)  # … ou la table le laisse entrer
+    with pytest.raises(rd.Failed, match='sans rôle'):
+        rd.check_quick_access(d)
 
 
 def test_le_faux_fournisseur_joue_la_demo_et_une_partie_normale_n_est_pas_une_demo(monkeypatch):
@@ -749,7 +786,7 @@ def test_tout_reussi_le_rapport_le_dit_en_tete(monkeypatch):
     d = demo()
     d.run_steps(STEPS, {p['id']: True for p in DEMO['passages']})
     r = rd.result(label='l', mode='local', seed=1, broken=None, started=NOW, seconds=60, demo=d, commits={})
-    assert rd.render(r).splitlines()[2].startswith('**Démo de recette : RÉUSSIE** — 28 étapes réussies, 0 échouées')
+    assert rd.render(r).splitlines()[2].startswith('**Démo de recette : RÉUSSIE** — 29 étapes réussies, 0 échouées')
 
 
 # ------------------------------------------------------------------------------------------------ mode manuel (PRS-16)
