@@ -55,6 +55,7 @@ CAPTURE = SCRIPTS.parent / 'recette/demo/capture.py'
 CAPTURE_DOCKERFILE = SCRIPTS.parent / 'recette/demo/capture.Dockerfile'
 CAPTURE_IMAGE = 'rpg-recette-capture'
 DEFAULT_SEED = 1
+MAX_PAUSED = 100  # parties d'exécutions précédentes mises en pause au plus, au démarrage d'une partie au MJ humain
 PREGENS = ('magicien-humain', 'guerriere-naine')  # personnages prêts proposés par le hub au siège d'un joueur
 LOCAL_USERS = {'hote': 'admin', 'mj': 'admin', 'joueur1': 'alice', 'joueur2': 'bob',
                'joueur3': 'carol', 'joueur4': 'dave'}
@@ -93,6 +94,14 @@ class Refused(Exception):
 def expect(status, accepted, what):
     if status not in accepted:
         raise Failed(f'{what} : HTTP {status}')
+
+
+def active_game(status, value):
+    """Refus d'une deuxième partie active d'un MJ humain (hub, ART-10) : la partie qu'il mène déjà, sinon None."""
+    error = value.get('error') if status == 409 and isinstance(value, dict) else None
+    details = error.get('details') if isinstance(error, dict) else None
+    return next((d.get('session_id') for d in details or [] if isinstance(d, dict) and d.get('code') == 'gm_game_active'
+                 and isinstance(d.get('session_id'), str)), None)
 
 
 def reason(value):
@@ -185,8 +194,8 @@ class Demo:
             self.sleep(every)
 
     # ---- parties ----
-    def create_game(self, game, owner, gm_type, players):
-        slug = self.slugs[game]
+    def open_game(self, owner, gm_type, players, slug):
+        """Partie créée au salon, joueurs assis avec un personnage prêt ; pas encore démarrée."""
         status, _ = self.team[owner].api('GET', 'codex', f'/api/v1/universes/{slug}')
         if status == 404:  # pile locale : univers semé ici ; en préprod, par `preprod seed`
             preprod.seed_universe(self.team[owner], slug, self.demo)
@@ -203,9 +212,25 @@ class Demo:
             self.team[role].forget()
             seat = self.call(role, 'PUT', 'hub', f'/api/v1/games/{session}/seat', {'pregen': pregen}, what=f'siège de {role}')
             characters[role] = seat['character_ref']
-        self.games[game] = {'session': session, 'campaign': lobby['campaign_id'], 'gm': owner, 'players': list(players),
-                            'characters': characters, 'slug': slug}
-        started = self.call(owner, 'POST', 'hub', f'/api/v1/games/{session}/start', what='démarrage de la partie')
+        return {'session': session, 'campaign': lobby['campaign_id'], 'gm': owner, 'players': list(players),
+                'characters': characters, 'slug': slug}
+
+    def create_game(self, game, owner, gm_type, players):
+        self.games[game] = self.open_game(owner, gm_type, players, self.slugs[game])
+        session = self.games[game]['session']
+        paused = set()
+        while True:
+            status, started = self.team[owner].api('POST', 'hub', f'/api/v1/games/{session}/start')
+            other = active_game(status, started)
+            # Un MJ humain ne mène qu'une partie active (ART-10) : celles des exécutions précédentes sont mises en pause,
+            # comme le propose le salon, puis le démarrage est rejoué.
+            if not other or other in paused or len(paused) >= MAX_PAUSED:
+                break
+            self.call(owner, 'POST', 'hub', f"/api/v1/games/{other.removeprefix('session/')}/pause",
+                      what='mise en pause de la partie déjà menée')
+            paused.add(other)
+        if status not in (200, 201):
+            raise Failed(f'démarrage de la partie : HTTP {status}{reason(started)}')
         self.note('partie', game=game, gm_type=gm_type, players=len(players))
         return started
 
@@ -562,6 +587,33 @@ def check_quick_access(d):
     if 'session/' + session in {item['session_id'] for item in outsider} or status not in (403, 404):
         raise Failed(f'un compte sans rôle dans la partie la voit ou y entre (table : HTTP {status})')
     return f'« Reprendre » en tête de l’accueil mène au lien direct {link} ; un compte sans rôle est refusé ({status})'
+
+
+def check_one_active_game(d):
+    """Accès rapide, lot 4 (YVE-365, ART-10) : un MJ humain ne mène qu'une partie active. Une deuxième partie du MJ
+    simulé, un joueur assis, est refusée au démarrage par le hub (409 `gm_game_active`) en nommant la partie de la
+    taverne, qui continue ; la deuxième reste ouverte au MJ, son joueur en est retiré (ses « Parties en cours » ne
+    grossissent pas d'une exécution à l'autre). Le sélecteur de parties, l'état gardé et la pastille « ton tour »
+    se voient dans le navigateur (rpg-table, tests/test_game_switcher_browser.py, test_quick_access_real.py) et à la
+    main (PRS-16)."""
+    taverne = d.games['mj']
+    gm = taverne['gm']
+    opened = d.open_game(gm, 'human', ['joueur1'], taverne['slug'])
+    try:
+        status, value = d.team[gm].api('POST', 'hub', f"/api/v1/games/{opened['session']}/start")
+    finally:
+        campaign = opened['campaign'].removeprefix('campaign/')
+        members = d.call(gm, 'GET', 'hub', f'/api/v1/campaigns/{campaign}/members', what='joueurs de la deuxième partie')
+        for member in members['items']:
+            if member['role'] == 'player':
+                d.call(gm, 'DELETE', 'hub', f"/api/v1/campaigns/{campaign}/members/{member['user_id'].removeprefix('user/')}",
+                       what='retrait du joueur de la deuxième partie')
+    named = active_game(status, value)
+    if named is None or named.removeprefix('session/') != taverne['session']:
+        raise Failed(f'deuxième partie du MJ humain au démarrage : HTTP {status}{reason(value)}, '
+                     f'attendu 409 gm_game_active sur la partie de la taverne')
+    return 'deuxième partie du MJ humain refusée au démarrage (409), la partie de la taverne proposée à la pause ; ' \
+           'la taverne continue'
 
 
 def check_scene(d):
@@ -1240,6 +1292,7 @@ CHECKS = {
     'taverne-pnj-voix': ('mj', 'mj', check_npc_voice),
     'taverne-indice': ('mj', 'mj', check_clue),
     'taverne-pupitre': ('mj', 'mj', check_tavern_ambiance),
+    'taverne-une-partie': ('mj', 'mj', check_one_active_game),
     'sentier-brouillard': ('mj', 'mj', check_fog),
     'porte-jet-cache': ('mj', 'mj', check_hidden_roll),
     'combat-initiative': ('mj', 'mj', check_initiative),
