@@ -1,7 +1,7 @@
 """Démo de recette jouée par des joueurs simulés (CDC « Parcours jusqu'à la première séance et démo de recette », lot 1).
 
 Aucun service, conteneur ni réseau : les vérifications sont remplacées par des fausses, la table par un faux qui demande
-des dés, docker par un faux exécuteur. Le jeu réel des 30 étapes se rejoue sur la pile locale :
+des dés, docker par un faux exécuteur. Le jeu réel des 32 étapes se rejoue sur la pile locale :
 `scripts/recette-demo.py local` (docs/demo-de-recette.md).
 """
 import contextlib
@@ -589,6 +589,67 @@ def test_un_joueur_mesure_jusqu_a_l_ennemi_le_plus_eloigne_puis_partage_sur_la_t
         rd.check_measure(d)
 
 
+class RangeTable:
+    """Table des portées : le loup est hors de portée d'un sort de contact ; une demande va au MJ seul, une exception
+    accordée laisse partir le jet. `leak` : l'autre joueur verrait la demande ; `lax` : la table laisserait partir un jet
+    hors de portée sans exception ; `down` : le moteur ne répond pas."""
+
+    def __init__(self, leak=False, lax=False, down=False):
+        self.leak, self.lax, self.down, self.calls, self.requests = leak, lax, down, [], {}
+
+    def __call__(self, game, role, method, path, body=None, accepted=(200, 201), **kw):
+        self.calls.append((role, method, path, body))
+        if path == '/state':
+            return {'version': 4, 'tokens': [{'id': 'token/j1', 'source_ref': 'characters:character/j1', 'x': 2, 'y': 3},
+                                             {'id': 'token/loup', 'source_ref': 'codex:npc/loup', 'x': 8, 'y': 3},
+                                             {'id': 'token/j2', 'source_ref': 'characters:character/j2', 'x': 3, 'y': 3}]}
+        if path == '/ranges':
+            return {'approximate': self.down, 'targets': [
+                {'target': 'token/loup', 'band': None if self.down else 'out_of_range', 'distance_feet': 30, 'distance_meters': 9},
+                {'target': 'token/j2', 'band': None if self.down else 'normal', 'distance_feet': 5, 'distance_meters': 1.5}]}
+        if path == '/range-requests' and method == 'POST':
+            ident = f'range-request/{len(self.requests)}'
+            self.requests[ident] = item = {'id': ident, 'status': 'pending', 'actor': role}
+            return item
+        if path.startswith('/range-requests?') or path == '/range-requests':
+            items = [r for r in self.requests.values() if r['status'] == 'pending']
+            return {'items': items if role == 'mj' or self.leak else []}
+        if path.endswith('/decision'):
+            ident = 'range-request/' + path.split('/')[2]
+            self.requests[ident]['status'] = 'accepted' if body['accepted'] else 'refused'
+            return self.requests[ident]
+        if path == '/resolve':
+            granted = self.requests.get(body.get('range_exception'), {}).get('status') == 'accepted'
+            status = 200 if granted or self.lax else 409
+            if status not in accepted:
+                raise rd.Failed(f'jet : HTTP {status}')
+            return {'outcome': 'effects'}
+        raise AssertionError(path)
+
+
+def test_hors_de_portee_le_mj_refuse_puis_accorde_et_l_exception_est_au_journal():
+    """Mesure des distances, lot 2 : le loup à 9 m est hors de portée d'un sort de contact ; jet refusé ; demande au MJ
+    seul ; refusée, rien ne part ; accordée, le jet part et l'exception est lue au journal du hub."""
+    d = demo()
+    d.games['mj'] = {'gm': 'mj', 'players': ['joueur1', 'joueur2'], 'tokens': {'joueur1': 'token/j1'}, 'session': 's'}
+    d.table = table = RangeTable()
+    journal = []
+    d.call = lambda role, method, service, path, body=None, **kw: {'items': journal}
+    d.wait = lambda what, probe, timeout=60.0, every=1.0: probe() or (_ for _ in ()).throw(rd.Failed(what))
+    journal.append({'data': {'range_request_id': 'range-request/1'}})
+    assert rd.check_range(d).startswith('cible à 9 m hors de portée de Poigne électrique : jet refusé')
+    resolves = [body for role, method, path, body in table.calls if path == '/resolve']
+    assert [r.get('range_exception') for r in resolves] == [None, 'range-request/0', 'range-request/1']
+    assert all(r['range'] == {'spell': 'spell/shocking-grasp'} and r['action']['target'] == 'token/loup' for r in resolves)
+    for broken, match in ((dict(leak=True), 'autre joueur'), (dict(lax=True), 'HTTP 200'), (dict(down=True), 'sans le moteur')):
+        d.table = RangeTable(**broken)
+        with pytest.raises(rd.Failed, match=match):
+            rd.check_range(d)
+    d.table, journal[:] = RangeTable(), []
+    with pytest.raises(rd.Failed, match='journal'):
+        rd.check_range(d)
+
+
 class VisionTable:
     """Table d'une carte avec murs (passage « Murs et lumière ») : la vue de chaque joueur selon la porte et la lumière.
     `leak` : ce que la table enverrait à tort au joueur (`gwen`, porte `secret`e, clé `dc`)."""
@@ -909,7 +970,7 @@ def test_tout_reussi_le_rapport_le_dit_en_tete(monkeypatch):
     d = demo()
     d.run_steps(STEPS, {p['id']: True for p in DEMO['passages']})
     r = rd.result(label='l', mode='local', seed=1, broken=None, started=NOW, seconds=60, demo=d, commits={})
-    assert rd.render(r).splitlines()[2].startswith('**Démo de recette : RÉUSSIE** — 30 étapes réussies, 0 échouées')
+    assert rd.render(r).splitlines()[2].startswith('**Démo de recette : RÉUSSIE** — 32 étapes réussies, 0 échouées')
 
 
 # ------------------------------------------------------------------------------------------------ mode manuel (PRS-16)
