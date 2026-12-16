@@ -1123,6 +1123,50 @@ def check_vision_door(d):
             'ouverte d’un clic par la joueuse, elle laisse voir Gwen')
 
 
+def check_vision_measure(d):
+    """Mesure des distances, lot 3 (MD-5, MD-10) : porte refermée et l'autre côté du mur oublié, la règle de la
+    magicienne ne va pas jusqu'à Gwen cachée, et le refus est le même que sur une case vide jamais vue ; le MJ mesure
+    Gwen. Porte rouverte, le trajet proposé à la joueuse contourne le mur par la porte, aussi long que celui du MJ."""
+    g = d.games['mj']
+    role, gm = g['players'][0], g['gm']
+    hero = g['tokens'][role]
+    for token, (x, y) in ((hero, (9, 4)), (g['tokens'][GWEN], (14, 4))):
+        d.gm_write('mj', 'POST', f"/tokens/{token.split('/', 1)[1]}/move", {'x': x, 'y': y, 'override_speed': True})
+    d.gm_write('mj', 'PATCH', '/fog', {'enabled': False})
+    d.gm_write('mj', 'POST', '/ambiance', {'ambiance': 'day'})
+    d.gm_write('mj', 'PUT', '/walls', {'walls': vision_walls(door='closed'), 'lights': []})
+    d.gm_write('mj', 'POST', '/vision/explored', {'action': 'reset', 'area': {'x': 10, 'y': 0, 'w': 10, 'h': 10}})
+
+    def ruler(who, x, y):
+        return d.table('mj', who, 'POST', '/measures', {'measure_id': str(uuid4()), 'lang': 'fr',
+            'points': [{'x': 9, 'y': 4}, {'x': x, 'y': y}]}, accepted=(200, 422), what='règle de la mesure')
+    d.note('mesure hors de vue', role=role)
+    refused = [((ruler(role, x, y).get('error') or {}).get('code')) for x, y in ((14, 4), (17, 1))]
+    if refused != ['measure_out_of_sight'] * 2:
+        raise Failed(f"la joueuse mesure jusqu'à ce qu'elle ne voit pas (Gwen, puis une case vide) : {refused}")
+    seen = ruler(gm, 14, 4)
+    distance = seen.get('distance') or {}
+    if 'error' in seen or seen.get('approximate') or not distance.get('cells'):
+        raise Failed(f"le MJ ne mesure pas Gwen par le moteur de règles : {seen}")
+    d.table('mj', gm, 'DELETE', f"/measures/{seen['measure_id']}", accepted=(204,), what='mesure du MJ effacée')
+    d.note('trajet', role=role)
+    d.gm_write('mj', 'POST', '/doors', {'wall_id': DOOR, 'door': 'open'})
+    d.gm_write('mj', 'POST', f"/tokens/{hero.split('/', 1)[1]}/move", {'x': 8, 'y': 1, 'override_speed': True})
+    query = f"/tokens/{hero.split('/', 1)[1]}/path?x=12&y=3"
+    planned = d.table('mj', role, 'GET', query, what='trajet proposé à la joueuse')
+    route = planned.get('path') or []
+    crossing = [(a, b) for a, b in zip(route, route[1:]) if (a[0] < 10) != (b[0] < 10)]
+    if route[-1:] != [[12, 3]] or not crossing or any(a[1] not in (4, 5) or b[1] not in (4, 5) for a, b in crossing):
+        raise Failed(f'le trajet proposé à la joueuse ne passe pas par la porte : {route}')
+    cells = planned.get('cells')
+    if not cells or cells <= 4 or d.table('mj', gm, 'GET', query, what='trajet du MJ').get('cells') != cells:
+        raise Failed(f'trajet de la joueuse en {cells} cases, différent de celui du MJ ou à travers le mur')
+    d.gm_write('mj', 'POST', f"/tokens/{hero.split('/', 1)[1]}/move", {'x': 9, 'y': 4, 'override_speed': True})
+    label = f"{distance['meters']:g}".replace('.', ',') + f" m ({distance['cells']} cases)"
+    return (f"règle de la joueuse refusée jusqu'à Gwen cachée comme sur une case jamais vue, le MJ mesure Gwen à {label} ; "
+            f"trajet proposé par la porte ouverte en {cells} cases au lieu de 4")
+
+
 def check_vision_lantern(d):
     g = d.games['mj']
     role, other = g['players']
@@ -1360,6 +1404,7 @@ CHECKS = {
     'butin-objet': ('mj', 'mj', check_loot),
     'inventaire-de-groupe-partage': ('mj', 'mj', check_party_loot),
     'vision-porte': ('mj', 'mj', check_vision_door),
+    'vision-mesure': ('mj', 'mj', check_vision_measure),
     'vision-lanterne': ('mj', 'mj', check_vision_lantern),
     'xp-montee': ('mj', 'mj', check_xp_level_up),
     'fin-recapitulatif': ('ia', 'ia', check_recap),

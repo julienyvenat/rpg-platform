@@ -706,6 +706,51 @@ def test_sous_terre_la_lanterne_n_eclaire_qu_autour_d_elle_et_la_naine_voit_dans
         rd.check_vision_lantern(vision_demo(leaking))
 
 
+class SightTable:
+    """Carte du phare pour la mesure (Mesure des distances, lot 3) : porte refermée et l'autre côté oublié, la règle d'un
+    joueur ne va pas au-delà du mur ; porte ouverte, le trajet passe par elle. `leak` : `ruler`, la table mesurerait
+    jusqu'à Gwen cachée ; `empty`, elle ne refuserait que la case de Gwen (le refus la trahirait) ; `path`, le trajet
+    traverserait le mur."""
+
+    def __init__(self, leak=None):
+        self.leak, self.door, self.calls = leak, 'closed', []
+
+    def __call__(self, game, role, method, path, body=None, accepted=(200, 201), **kw):
+        self.calls.append((role, method, path, body))
+        if path == '/doors':
+            self.door = body['door']
+        if path == '/measures':
+            end = body['points'][-1]
+            hidden = role != 'mj' and self.door == 'closed' and end['x'] >= 10 and (
+                self.leak != 'ruler' and (self.leak != 'empty' or (end['x'], end['y']) == (14, 4)))
+            if hidden:
+                assert 422 in accepted
+                return {'error': {'code': 'measure_out_of_sight', 'request_id': 'r'}}
+            return {'measure_id': body['measure_id'], 'distance': {'cells': 5, 'feet': 25, 'meters': 7.5}, 'approximate': False}
+        if '/path?' in path:
+            route = [[8, 1], [9, 2], [10, 3], [11, 3], [12, 3]] if self.leak == 'path' else \
+                [[8, 1], [9, 2], [9, 3], [9, 4], [10, 4], [11, 3], [12, 3]]
+            return {'path': route, 'cells': len(route) - 1, 'movement_cells': len(route) - 1}
+        return {'version': 3, 'combat': None}
+
+
+def test_la_regle_ne_va_pas_jusqu_a_gwen_cachee_et_le_trajet_passe_par_la_porte():
+    """Mesure des distances, lot 3 (MD-5, MD-10) : la joueuse ne mesure ni jusqu'à Gwen cachée ni dans l'inexploré
+    (même refus) ; le MJ mesure tout ; le trajet proposé contourne le mur par la porte."""
+    table = SightTable()
+    d = vision_demo(table)
+    assert rd.check_vision_measure(d) == ("règle de la joueuse refusée jusqu'à Gwen cachée comme sur une case jamais vue, "
+                                          "le MJ mesure Gwen à 7,5 m (5 cases) ; trajet proposé par la porte ouverte en "
+                                          "6 cases au lieu de 4")
+    reset = next(body for role, method, path, body in table.calls if path == '/vision/explored')
+    assert reset['action'] == 'reset' and reset['area'] == {'x': 10, 'y': 0, 'w': 10, 'h': 10}
+    assert [role for role, method, path, _ in table.calls if method == 'DELETE'] == ['mj']  # rien ne reste
+    for leak, message in (('ruler', "jusqu'à ce qu'elle ne voit pas"), ('empty', "jusqu'à ce qu'elle ne voit pas"),
+                          ('path', 'ne passe pas par la porte')):
+        with pytest.raises(rd.Failed, match=message):
+            rd.check_vision_measure(vision_demo(SightTable(leak)))
+
+
 class FakeOnboardingHub:
     """Assistant « Préparer ta première partie » du hub (docs/onboarding.md) : choix, partie, lien, barre, lancement."""
 
