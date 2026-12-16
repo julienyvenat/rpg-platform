@@ -944,6 +944,60 @@ def check_measure(d):
     return f"mesure de {label} par le moteur de règles ; vue du seul joueur, puis partagée sur la télé"
 
 
+def check_range(d):
+    """Mesure des distances, lot 2 (MD-7, MD-12, MD-13) : avec Poigne électrique (contact), l'ennemi le plus éloigné que
+    le joueur voit est hors de portée et son jet est refusé ; « Demander au MJ » : la demande ne va qu'au MJ ; refusée,
+    rien ne part ; accordée, le jet part et l'exception est au journal de la partie."""
+    g = d.games['mj']
+    role, other, gm = g['players'][0], g['players'][1], g['gm']
+    mine = g['tokens'][role]
+    enemies = {t['id'] for t in state_tokens(d, 'mj', role) if not str(t.get('source_ref') or '').startswith('characters:')}
+    source, label = {'spell': 'spell/shocking-grasp'}, 'Poigne électrique'
+    d.note('portée', role=role)
+    ranges = d.table('mj', role, 'POST', '/ranges', {'user': mine, 'source': source, 'lang': 'fr'}, what='portées du joueur')
+    if ranges.get('approximate'):
+        raise Failed('portées sans le moteur de règles')
+    far = [b for b in ranges.get('targets') or [] if b.get('band') == 'out_of_range' and b.get('target') in enemies]
+    if not far:
+        raise Failed(f"aucun ennemi hors de portée d'un sort de contact : {ranges.get('targets')}")
+    target = max(far, key=lambda b: b.get('distance_feet') or 0)
+    action = {'kind': 'attack_roll', 'label': label, 'user': mine, 'target': target['target'],
+              'rollers': [{'creature': mine, 'modifier': 5}]}
+
+    def attack(exception=None, accepted=(200,)):
+        version = d.table('mj', gm, 'GET', '/state')['version']
+        return d.table('mj', role, 'POST', '/resolve', {'operation_id': str(uuid4()), 'expected_version': version, 'action': action,
+            'range': source, 'lang': 'fr', **({'range_exception': exception} if exception else {})}, accepted=accepted,
+            what='jet hors de portée' + (' avec exception' if exception else ''))
+
+    def ask():
+        return d.table('mj', role, 'POST', '/range-requests', {'operation_id': str(uuid4()), 'user': mine, 'target': target['target'],
+                                                              'source': source, 'label': label, 'lang': 'fr'}, what='demande au MJ')
+
+    def decide(item, accepted):
+        ident = item['id'].removeprefix('range-request/')
+        d.table('mj', gm, 'POST', f'/range-requests/{ident}/decision', {'operation_id': str(uuid4()), 'accepted': accepted,
+            **({} if accepted else {'reason': 'Trop loin pour un sort de contact.'})}, what='décision du MJ')
+    attack(accepted=(409,))  # hors de portée, sans exception : rien ne part
+    refused = ask()
+    if refused['id'] not in [i.get('id') for i in d.table('mj', gm, 'GET', '/range-requests?status=pending').get('items') or []]:
+        raise Failed('demande absente chez le MJ')
+    if d.table('mj', other, 'GET', '/range-requests').get('items'):
+        raise Failed("demande visible d'un autre joueur")
+    decide(refused, False)
+    attack(refused['id'], accepted=(409,))
+    granted = ask()
+    decide(granted, True)
+    attack(granted['id'])
+    path = f"/api/v1/sessions/{g['session']}/journal?limit=200"
+    d.wait("exception de portée au journal", lambda: any(
+        (e.get('data') or {}).get('range_request_id') == granted['id'] for e in d.call(role, 'GET', 'hub', path).get('items') or []),
+        timeout=30)
+    metres = f"{(target.get('distance_meters') or 0):g} m"
+    return (f"cible à {metres} hors de portée de {label} : jet refusé ; demande au MJ vue de lui seul ; refusée, rien ne part ; "
+            "accordée, le jet part et l'exception est au journal")
+
+
 def check_condition(d):
     g = d.games['mj']
     role = g.get('poisoned') or g['players'][0]  # celui qui a raté la sauvegarde
@@ -1299,6 +1353,7 @@ CHECKS = {
     'combat-attaque': ('mj', 'mj', check_attack),
     'combat-zone': ('mj', 'mj', check_zone),
     'combat-mesure': ('mj', 'mj', check_measure),
+    'combat-portee': ('mj', 'mj', check_range),
     'combat-etat': ('mj', 'mj', check_condition),
     'effets-de-combat-carte': ('mj', 'mj', check_combat_effects),
     'combat-ambiance': ('mj', 'mj', check_combat_ambiance),
