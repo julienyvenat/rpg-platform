@@ -970,7 +970,7 @@ def test_tout_reussi_le_rapport_le_dit_en_tete(monkeypatch):
     d = demo()
     d.run_steps(STEPS, {p['id']: True for p in DEMO['passages']})
     r = rd.result(label='l', mode='local', seed=1, broken=None, started=NOW, seconds=60, demo=d, commits={})
-    assert rd.render(r).splitlines()[2].startswith('**Démo de recette : RÉUSSIE** — 32 étapes réussies, 0 échouées')
+    assert rd.render(r).splitlines()[2].startswith(f'**Démo de recette : RÉUSSIE** — {len(STEPS)} étapes réussies, 0 échouées')
 
 
 # ------------------------------------------------------------------------------------------------ mode manuel (PRS-16)
