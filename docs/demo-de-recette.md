@@ -134,6 +134,18 @@ partie au MJ IA, joueur1 écrit une note de groupe et une note privée, joueur2 
 fournisseur lit le carnet de groupe (`read_group_notebook`) et la narration cite la note partagée, jamais la privée. La
 dictée au micro du téléphone elle-même (API vocale du navigateur) reste à essayer à la main.
 
+**Hauteur et altitude** (passage `hauteur`, YVE-384, avec la démo de la mesure des distances, lot 5). Dans la partie au
+MJ humain, sans murs, de jour : le MJ fait voler le naufrageur des récifs à 9 m ; les deux joueurs reçoivent son
+altitude (pastille) et la règle de joueur1 jusqu'à lui compte la hauteur (`hauteur-vol`). Le naufrageur du Noroît, caché
+par le MJ et monté à 6 m, n'arrive chez aucun joueur, et la règle vers sa case donne la distance d'une case vide. Une
+sphère de 6 m posée au sol sous le naufrageur en vol ne le touche pas à 9 m, le touche à 3 m (`hauteur-zone`). Mis à
+terre en plein vol, il tombe : la chute est résolue par le moteur (`hauteur-chute`). Enfin, une palissade de 1 m et un
+mur de 6 m en x = 6 : au sol, joueur1 ne voit pas Gwen ; posée par le MJ sur un toit à 3 m, elle la voit par-dessus la
+palissade, jamais le naufrageur derrière le mur (`hauteur-toit`). Le toit est une altitude posée par le MJ : la démo n'a
+pas de carte du codex. Toit dessiné dans le Studio et pris tout seul, escalade, flèches d'un joueur, télé et contrôle
+des fuites par rôle sont vérifiés par la recette de la pile réelle ([recette-hauteur-altitude.md](recette-hauteur-altitude.md)).
+Le passage est ajouté au paquet de démo par rpg-codex (YVE-384).
+
 ## Nouvel hôte de bout en bout (lot 7)
 
 L'étape `arrivee-nouvel-hote` joue le parcours de l'hôte du hub (`docs/onboarding.md` du hub, lots 3 et 6) avant la
