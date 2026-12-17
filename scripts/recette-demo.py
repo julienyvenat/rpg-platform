@@ -1324,6 +1324,8 @@ def check_vision_lantern(d):
         raise Failed('la guerrière naine, qui voit dans le noir, ne voit pas Gwen')
     return ('sous terre, la lanterne n’éclaire qu’autour d’elle : le naufrageur en pleine lumière est vu, Gwen dans le '
             'noir ne l’est pas par la magicienne, mais l’est par la guerrière naine qui voit dans le noir')
+
+
 def place(d, token, x, y, **extra):
     """Pion posé par le MJ (placement libre, sans règle), avec son altitude au besoin."""
     d.gm_write('mj', 'POST', f"/tokens/{token.split('/', 1)[1]}/move", {'x': x, 'y': y, 'override_speed': True, **extra})
@@ -1361,7 +1363,7 @@ def check_height_flight(d):
         return d.table('mj', who, 'POST', '/measures', {'measure_id': str(uuid4()), 'lang': 'fr',
                                                         'points': [{'x': 3, 'y': 4}, {'x': x, 'y': y}]}, what='règle')
     d.note('règle', role=role)
-    flying, toward, empty, real = ruler(role, 8, 5), ruler(role, 12, 2), ruler(role, 12, 1), ruler(gm, 12, 2)
+    flying, toward, empty, real = ruler(role, 8, 5), ruler(role, 12, 2), ruler(role, 12, 6), ruler(gm, 12, 2)
     for measure in (flying, toward, empty, real):
         d.table('mj', role if measure is not real else gm, 'DELETE', f"/measures/{measure['measure_id']}",
                 accepted=(204,), what='règle effacée')
@@ -1420,14 +1422,13 @@ def check_height_fall(d):
     falls = answer.get('falls') or (answer.get('result') or {}).get('falls')
     after = token()
     hp = (after.get('rules') or {}).get('hit_points') or {}
-    start = before if before is not None else hp.get('max')
     if not falls:
         raise Failed(f"mis à terre à 9 m, le naufrageur ne tombe pas : {str(answer)[:300]}")
     if after.get('altitude_m'):
         raise Failed(f"après sa chute, le naufrageur reste à {after['altitude_m']} m")
-    if hp.get('current') is None or start is None or hp['current'] >= start:
-        raise Failed(f"chute sans dégâts : PV {start} → {hp.get('current')}")
-    return f"mis à terre à 9 m, le naufrageur tombe : chute résolue par le moteur, PV {start} → {hp['current']}, au sol"
+    if hp.get('current') is None or before is None or hp['current'] >= before:
+        raise Failed(f"chute sans dégâts : PV {before} → {hp.get('current')}")
+    return f"mis à terre à 9 m, le naufrageur tombe : chute résolue par le moteur, PV {before} → {hp['current']}, au sol"
 
 
 def check_height_roof(d):
