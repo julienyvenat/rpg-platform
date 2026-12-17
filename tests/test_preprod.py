@@ -36,6 +36,7 @@ class FakeStack:
 
     def __init__(self):
         self.passwords, self.universes, self.entities, self.campaigns, self.calls = {}, {}, {}, {}, []
+        self.tables = {}  # tables aléatoires de l'univers (passage tables-aleatoires)
         self.package = copy.deepcopy(PACKAGE)
         self.versions = {}  # version de campagne -> univers de base : le hub lie chaque partie avec version_from='base'
         self.leak = False  # vrai : le codex laisse un joueur lire une fiche « MJ seul »
@@ -79,6 +80,21 @@ class FakeStack:
                 assert body['visibility'] in ('gm', 'players') and body['universe_id'] == universe
                 self.entities[key] = {'body': None, 'field_visibility': {}, **body, 'revision': 1}  # défauts du codex
                 return 201, body, None
+            if method == 'POST' and path.endswith('/random-tables'):
+                key = (universe, body['id'])
+                if key in self.tables:
+                    return 409, None, None
+                self.tables[key] = {**body, 'origin': 'gm', 'status': 'corrected', 'revision': 1}
+                return 201, self.tables[key], None
+            if '/random-tables/' in path:
+                key = (universe, 'random-table/' + parts[6].split('?')[0])
+                if method == 'GET':
+                    return (200, copy.deepcopy(self.tables[key]), None) if key in self.tables else (404, None, None)
+                current = self.tables[key]
+                if body.pop('expected_revision') != current['revision']:
+                    return 409, None, None
+                current.update(body, revision=current['revision'] + 1)
+                return 200, current, None
             key = (universe, '/'.join(parts[6:8]).split('?')[0])
             if method == 'GET' and '/entities/' in path:
                 return (200, copy.deepcopy(self.entities[key]), None) if key in self.entities else (404, None, None)
@@ -273,6 +289,29 @@ def test_seed_brings_the_demo_of_an_existing_preprod_up_to_date(tmp_path):
     assert len([c for c in stack.calls if c[1] == 'PATCH']) == 2
 
 
+RUMORS = {'id': 'random-table/rumeurs-du-noroit', 'category': 'rumor', 'name': {'fr': 'Rumeurs du Noroît', 'en': 'Rumours'},
+          'rows': [{'id': 'phare', 'label': {'fr': 'Le phare', 'en': 'The lighthouse'}},
+                   {'id': 'araignees', 'label': {'fr': 'Araignées', 'en': 'Spiders'}, 'themes': ['spiders-insects']}]}
+
+
+def test_seed_creates_the_random_tables_of_the_demo_once_and_brings_them_up_to_date(tmp_path):
+    """Tables aléatoires, lot 5 : la table de rumeurs du paquet est créée dans chaque univers semé ; relancé, rien n'est
+    recréé ; une table modifiée dans le paquet est remise à jour (PRS-14)."""
+    stack = FakeStack()
+    stack.package['random_tables'] = [copy.deepcopy(RUMORS)]
+    preprod.seed(tmp_path, preprod.Platform(DOMAIN, stack), stack.create, out=lambda line: None)
+    for universe in ('universe/cote-des-brumes', 'universe/cote-des-brumes-ia'):
+        assert stack.tables[(universe, RUMORS['id'])]['rows'] == RUMORS['rows']
+    stack.calls.clear()
+    preprod.seed(tmp_path, preprod.Platform(DOMAIN, stack), stack.create, out=lambda line: None)
+    assert not [c for c in stack.calls if c[1] == 'PATCH']
+    stack.package['random_tables'][0]['rows'][0]['label'] = {'fr': 'Le phare éteint', 'en': 'The dark lighthouse'}
+    preprod.seed(tmp_path, preprod.Platform(DOMAIN, stack), stack.create, out=lambda line: None)
+    for universe in ('universe/cote-des-brumes', 'universe/cote-des-brumes-ia'):
+        table = stack.tables[(universe, RUMORS['id'])]
+        assert table['rows'][0]['label']['fr'] == 'Le phare éteint' and table['revision'] == 2
+
+
 def test_seed_ignores_the_defaults_the_codex_adds_to_stored_entities(tmp_path):
     stack = seeded(tmp_path)
     for entity in stack.entities.values():
@@ -363,11 +402,11 @@ def test_verify_still_fails_on_a_real_universe_named_like_a_demo(tmp_path):
 
 def test_verify_fails_when_an_enabled_passage_has_no_checklist_step(tmp_path):
     stack = seeded(tmp_path)
-    stack.package['passages'] += [{'id': 'tables-aleatoires', 'enabled': True}, {'id': 'pupitre', 'enabled': False}]
+    stack.package['passages'] += [{'id': 'carnet', 'enabled': True}, {'id': 'pupitre', 'enabled': False}]
     lines = []
     assert preprod.verify(tmp_path, preprod.Platform(DOMAIN, stack), query_for(stack), out=lines.append) == 1
     assert [line for line in lines if line.startswith('FAIL')] == [
-        'FAIL  liste de contrôle : des étapes pour chaque passage activé de la démo ; sans étape : tables-aleatoires']
+        'FAIL  liste de contrôle : des étapes pour chaque passage activé de la démo ; sans étape : carnet']
 
 
 def test_verify_fails_when_a_checklist_step_aims_at_a_passage_missing_from_the_demo(tmp_path):

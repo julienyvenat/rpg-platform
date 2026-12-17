@@ -1,7 +1,7 @@
 """Démo de recette jouée par des joueurs simulés (CDC « Parcours jusqu'à la première séance et démo de recette », lot 1).
 
 Aucun service, conteneur ni réseau : les vérifications sont remplacées par des fausses, la table par un faux qui demande
-des dés, docker par un faux exécuteur. Le jeu réel des 32 étapes se rejoue sur la pile locale :
+des dés, docker par un faux exécuteur. Le jeu réel des 36 étapes se rejoue sur la pile locale :
 `scripts/recette-demo.py local` (docs/demo-de-recette.md).
 """
 import contextlib
@@ -27,7 +27,7 @@ STEPS = rd.checklist()
 DEMO = {'scenario': 'scenario/phare-des-brumes',
         'passages': [{'id': p, 'enabled': p != 'pupitre', 'title': {'fr': p.title(), 'en': p}}
                      for p in ('arrivee', 'garde-fous', 'taverne', 'sentier', 'porte', 'combat', 'effets-de-combat', 'butin',
-                               'inventaire-de-groupe', 'vision', 'xp', 'fin', 'pupitre')]}
+                               'inventaire-de-groupe', 'vision', 'xp', 'fin', 'tables-aleatoires', 'pupitre')]}
 
 
 def demo(**kw):
@@ -648,6 +648,103 @@ def test_hors_de_portee_le_mj_refuse_puis_accorde_et_l_exception_est_au_journal(
     d.table, journal[:] = RangeTable(), []
     with pytest.raises(rd.Failed, match='journal'):
         rd.check_range(d)
+
+
+class RandomTablesStack:
+    """Tables aléatoires de la partie au MJ humain : rencontres de base filtrées par le niveau, rumeurs de l'univers dont
+    une ligne sur les araignées, écartée dès qu'un joueur a posé sa ligne. `leak` : un joueur reçoit le tirage privé ;
+    `unfiltered` : la ligne n'écarte rien ; `heavy` : rencontre hors du budget du groupe ; `extra` : le tirage montré
+    envoie aussi les lignes ; `slow` : 2 s par tirage."""
+    RUMORS = ['phare-eteint', 'lumieres-recifs', 'cloche-greve', 'araignees-cave']
+
+    def __init__(self, leak=False, unfiltered=False, heavy=False, extra=False, slow=False):
+        self.leak, self.unfiltered, self.heavy, self.extra, self.slow = leak, unfiltered, heavy, extra, slow
+        self.events, self.limits, self.draws, self.now, self.rng = [], [], [], 0.0, __import__('random').Random(3)
+
+    def table(self, game, role, method, path, body=None, **kw):
+        if path.startswith('/random-tables?'):
+            return {'tables': [{'id': rd.ENCOUNTERS}, {'id': rd.RUMORS}], 'party': {'level': 1, 'size': 2},
+                    'unavailable': [], 'draws': list(reversed(self.draws))}
+        if path == '/random-tables/draws':
+            self.now += 2.0 if self.slow else 0.1
+            return self.draw(body)
+        if path == '/random-tables/show':
+            draw = next(d for d in self.draws if d['id'] == body['draw_id'])
+            payload = {'draw_id': draw['id'], 'name': 'Rumeurs du Noroît', 'category': 'rumor', 'label': draw['result']['label'],
+                       'count': None, 'die': {'faces': 3, 'value': 1}, 'lang': 'fr'}
+            self.events.append({'seq': len(self.events) + 1, 'type': 'random_table.shown',
+                                'payload': payload | ({'rows': self.RUMORS} if self.extra else {})})
+            return {'draw': draw}
+        if path.startswith('/events'):
+            after = int(path.split('after_seq=')[1].split('&')[0])
+            return {'items': [e for e in self.events if e['seq'] > after and (role == 'mj' or e.get('public', True))]}
+        raise AssertionError(path)
+
+    def draw(self, body):
+        table = body.get('table') or next(d['table'] for d in self.draws if d['id'] == body['reroll_of'])
+        if table == rd.ENCOUNTERS:
+            result, filtered = {'row': 'bandit', 'label': 'Bandit', 'count': 2, 'xp': 500 if self.heavy else 50}, 18
+        else:
+            rows = [r for r in self.RUMORS if self.unfiltered or r != rd.SPIDERS or not self.limits]
+            if body.get('choose'):
+                if body['choose'] not in rows:
+                    return {'draw': None, 'referral': {'reason': 'invalid_request'}}
+                row = body['choose']
+            else:
+                row = self.rng.choice(rows)
+            result, filtered = {'row': row, 'label': row.replace('-', ' ')}, 4 - len(rows)
+        draw = {'id': f'draw/{len(self.draws)}', 'table': table, 'mode': 'reroll' if body.get('reroll_of') else 'roll',
+                'reroll_of': body.get('reroll_of'), 'result': result, 'steps': [{'filtered': filtered}]}
+        self.draws.append(draw)
+        self.events.append({'seq': len(self.events) + 1, 'type': 'random_table.drawn', 'payload': draw, 'public': self.leak})
+        return {'draw': draw, 'referral': None}
+
+
+def random_tables_demo(stack):
+    d = demo()
+    d.games['mj'] = {'gm': 'mj', 'players': ['joueur1', 'joueur2'], 'session': 's', 'campaign': 'campaign/c-mj'}
+    d.table = stack.table
+    d.clock = lambda: stack.now
+
+    class Member:
+        def api(self, method, service, path, body=None, headers=None):
+            assert path == '/api/v1/sessions/s/random-tables'
+            return 403, None
+
+        def browser(self, method, path, body=None):
+            assert path == '/api/v1/me/campaigns/c-mj/limits'  # la campagne de la partie, jamais le profil
+            stack.limits = body['items']
+            return 200, {'items': body['items']}
+    d.team = {role: Member() for role in ('mj', 'joueur1', 'joueur2')}
+    return d
+
+
+def test_le_mj_tire_une_rencontre_a_la_mesure_du_groupe_en_prive_puis_la_relance():
+    stack = RandomTablesStack()
+    observed = rd.check_random_encounter(random_tables_demo(stack))
+    assert observed.startswith('« Bandit » (×2, 50 XP sur un budget de 150) pour 2 personnages de niveau 1')
+    assert [d['mode'] for d in stack.draws] == ['roll', 'reroll'] and stack.draws[1]['reroll_of'] == 'draw/0'
+    for broken, match in ((dict(leak=True), 'non montré reçu par joueur1'), (dict(heavy=True), 'non adaptée')):
+        with pytest.raises(rd.Failed, match=match):
+            rd.check_random_encounter(random_tables_demo(RandomTablesStack(**broken)))
+
+
+def test_la_rumeur_montree_arrive_chez_les_joueurs_sans_les_autres_lignes():
+    assert 'montrée sur la télé et chez les joueurs avec son dé (d3)' in rd.check_random_rumor(random_tables_demo(RandomTablesStack()))
+    with pytest.raises(rd.Failed, match='envoie aussi rows'):
+        rd.check_random_rumor(random_tables_demo(RandomTablesStack(extra=True)))
+    with pytest.raises(rd.Failed, match='non montré'):
+        rd.check_random_rumor(random_tables_demo(RandomTablesStack(leak=True)))
+
+
+def test_un_theme_refuse_par_un_joueur_n_est_jamais_tire_ni_choisi():
+    stack = RandomTablesStack()
+    observed = rd.check_random_line(random_tables_demo(stack))
+    assert stack.limits == [{'type': 'line', 'theme': 'spiders-insects'}]
+    assert observed.startswith('16 tirages sans la rumeur des araignées') and 'choix refusé (invalid_request)' in observed
+    for broken, match in ((dict(unfiltered=True), 'malgré la ligne'), (dict(slow=True), 'au-delà de 1 s')):
+        with pytest.raises(rd.Failed, match=match):
+            rd.check_random_line(random_tables_demo(RandomTablesStack(**broken)))
 
 
 class VisionTable:

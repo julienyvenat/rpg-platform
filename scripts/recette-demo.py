@@ -73,6 +73,14 @@ SAFETY_THEME = 'confinement'  # thème sensible déclaré par le scénario de d�
 POTION = 'codex:item/potion-de-soins'
 LOOT_LANTERN = 'rules:equipment/lantern-hooded'  # objet du butin partagé (passage inventaire-de-groupe)
 LINE = "Des étrangers au Noroît ? Asseyez-vous, la brume ne lève pas."
+# Tables aléatoires (passage tables-aleatoires) : table de base des règles, table de rumeurs du paquet de démo, et la
+# ligne de cette table dont le thème est refusé par joueur1.
+ENCOUNTERS = 'rules:random_table/encounters-coastal'
+RUMORS = 'codex:random-table/rumeurs-du-noroit'
+SPIDERS, SPIDER_THEME = 'araignees-cave', 'spiders-insects'
+RUMOR_DRAWS = 16  # sans le filtre, la ligne des araignées (1 sur 4) sortirait 99 fois sur 100
+DRAW_SECONDS = 1.0  # CDC Tables aléatoires § 7 : tirage en moins d'une seconde (médiane des tirages de l'étape)
+ENCOUNTER_XP = {1: 75, 2: 150, 3: 225}  # budget d'XP « moderate » par personnage (SRD 5.2.1), niveaux des prêts
 FINAL = ('completed', 'failed', 'cancelled', 'uncertain')
 # Partie au MJ IA : ce que disent les joueurs simulés (le quai, la taverne, le phare), dans l'ordre.
 AI_ACTIONS = {
@@ -776,6 +784,115 @@ def check_clue(d):
     return "indice « La carte des récifs » lu par le joueur ; secret MJ de Corentin absent de sa fiche"
 
 
+def random_draw(d, body):
+    """Tirage du MJ d'un clic (rpg-table, tables aléatoires lot 3) ; rend (tirage, renvoi au MJ, secondes)."""
+    begin = d.clock()
+    done = d.table('mj', d.games['mj']['gm'], 'POST', '/random-tables/draws',
+                   {'operation_id': str(uuid4()), 'lang': 'fr', **body}, what='tirage de table')
+    return done.get('draw'), done.get('referral'), d.clock() - begin
+
+
+def random_events(d, role, after):
+    return [e for e in d.events('mj', role, after) if str(e.get('type') or '').startswith('random_table.')]
+
+
+def players_see_no_tables(d, after):
+    """Tables et tirages non montrés « MJ seul » (TA-11) : ni la liste ni un tirage chez un joueur."""
+    for role in d.games['mj']['players']:
+        status, _ = d.team[role].api('GET', 'table', f"/api/v1/sessions/{d.games['mj']['session']}/random-tables")
+        if status not in (403, 404):
+            raise Failed(f'liste des tables lue par {role} : HTTP {status}')
+        drawn = [e for e in random_events(d, role, after[role]) if e.get('type') != 'random_table.shown']
+        if drawn:
+            raise Failed(f"tirage non montré reçu par {role} : {drawn[0].get('type')}")
+
+
+def check_random_encounter(d):
+    """Tables aléatoires (TA-5, TA-9, TA-10, TA-11) : le MJ tire « Rencontres sur la côte » d'un clic ; le moteur écarte
+    les monstres trop forts pour le groupe ; le tirage n'est vu que du MJ ; relancé, c'est un nouveau tirage."""
+    g = d.games['mj']
+    after = {role: max([0] + [e.get('seq', 0) for e in d.events('mj', role)]) for role in g['players']}
+    listing = d.table('mj', g['gm'], 'GET', '/random-tables?lang=fr', what='liste des tables du MJ')
+    ids = {t.get('id') for t in listing.get('tables') or []}
+    missing = [t for t in (ENCOUNTERS, RUMORS) if t not in ids]
+    if missing:
+        raise Failed(f"tables absentes de la liste du MJ : {', '.join(missing)} (indisponibles : {listing.get('unavailable')})")
+    party = listing.get('party') or {}
+    if party.get('level') not in ENCOUNTER_XP:
+        raise Failed(f'niveau du groupe inattendu : {party}')
+    d.note('table', table=ENCOUNTERS)
+    first, referral, seconds = random_draw(d, {'table': ENCOUNTERS})
+    if not first:
+        raise Failed(f'rien de tiré : {referral}')
+    result, step = first.get('result') or {}, (first.get('steps') or [{}])[0]
+    budget = ENCOUNTER_XP[party['level']] * party.get('size', 1)
+    if not step.get('filtered') or not result.get('count') or not 0 < (result.get('xp') or 0) <= budget:
+        raise Failed(f"rencontre non adaptée au groupe de niveau {party['level']} : {json.dumps(result, ensure_ascii=False)}, "
+                     f"{step.get('filtered')} ligne(s) écartée(s)")
+    again, referral, more = random_draw(d, {'reroll_of': first['id']})
+    if not again or again.get('mode') != 'reroll' or again.get('reroll_of') != first['id']:
+        raise Failed(f'relance refusée : {referral or again}')
+    recent = {draw.get('id') for draw in d.table('mj', g['gm'], 'GET', '/random-tables?lang=fr').get('draws') or []}
+    if not {first['id'], again['id']} <= recent:
+        raise Failed('tirage ou relance absent des tirages du MJ')
+    players_see_no_tables(d, after)
+    return (f"« {result.get('label')} » (×{result['count']}, {result['xp']} XP sur un budget de {budget}) pour "
+            f"{party.get('size')} personnages de niveau {party['level']}, {step['filtered']} ligne(s) écartée(s) ; "
+            f"relancé : « {(again.get('result') or {}).get('label')} » ; vu du seul MJ ; {max(seconds, more):.2f} s au plus")
+
+
+def check_random_rumor(d):
+    """Tirage montré sur la télé (TA-12) : la rumeur tirée en privé arrive chez tous, nom de la table, ligne et dé
+    seulement ; les autres lignes de la table restent au MJ."""
+    g = d.games['mj']
+    after = {role: max([0] + [e.get('seq', 0) for e in d.events('mj', role)]) for role in g['players']}
+    d.note('table', table=RUMORS)
+    rumor, referral, _ = random_draw(d, {'table': RUMORS})
+    if not rumor:
+        raise Failed(f'rien de tiré : {referral}')
+    players_see_no_tables(d, after)
+    d.table('mj', g['gm'], 'POST', '/random-tables/show', {'operation_id': str(uuid4()), 'draw_id': rumor['id']},
+            what='tirage montré')
+    label = rumor['result'].get('label')
+    for role in g['players']:
+        shown = [e.get('payload') or {} for e in random_events(d, role, after[role]) if e.get('type') == 'random_table.shown']
+        if not shown or shown[-1].get('label') != label or not (shown[-1].get('die') or {}).get('faces'):
+            raise Failed(f'rumeur montrée absente chez {role} (ou sans son dé)')
+        extra = set(shown[-1]) - {'draw_id', 'name', 'category', 'label', 'count', 'die', 'lang'}
+        if extra:
+            raise Failed(f"le tirage montré envoie aussi {', '.join(sorted(extra))} à {role}")
+    return f"« {label} » montrée sur la télé et chez les joueurs avec son dé (d{shown[-1]['die']['faces']})"
+
+
+def check_random_line(d):
+    """Lignes des joueurs (TA-9) : joueur1 refuse en privé le thème « araignées et insectes » ; la rumeur des araignées
+    n'est plus jamais tirée, ni choisie par le MJ, et le refus n'est écrit dans aucun tirage."""
+    g = d.games['mj']
+    path = f"/api/v1/me/campaigns/{g['campaign'].removeprefix('campaign/')}/limits"
+    d.note('limite', role='joueur1', theme=SPIDER_THEME)
+    status, _ = d.team['joueur1'].browser('PUT', path, {'items': [{'type': 'line', 'theme': SPIDER_THEME}]})
+    expect(status, (200,), 'limites de joueur1')
+    rows, times = [], []
+    for _ in range(RUMOR_DRAWS):
+        draw, referral, seconds = random_draw(d, {'table': RUMORS})
+        if not draw:
+            raise Failed(f'rien de tiré : {referral}')
+        rows.append(draw['result'].get('row'))
+        times.append(seconds)
+        if SPIDER_THEME in json.dumps(draw):
+            raise Failed('le thème refusé est écrit dans le tirage')
+    if SPIDERS in rows:
+        raise Failed(f'la rumeur des araignées est tirée malgré la ligne de joueur1 ({rows.count(SPIDERS)} fois)')
+    chosen, referral, _ = random_draw(d, {'table': RUMORS, 'choose': SPIDERS})
+    if chosen:
+        raise Failed('le MJ a pu choisir la rumeur des araignées')
+    median = sorted(times)[len(times) // 2]
+    if median > DRAW_SECONDS:
+        raise Failed(f'tirage en {median:.2f} s (médiane), au-delà de {DRAW_SECONDS:g} s')
+    return (f"{RUMOR_DRAWS} tirages sans la rumeur des araignées ({len(set(rows))} rumeurs différentes) ; choix refusé "
+            f"({(referral or {}).get('reason')}) ; tirage en {median:.2f} s (médiane)")
+
+
 def check_fog(d):
     g = d.games['mj']
     d.gm_write('mj', 'PATCH', '/fog', {'enabled': True, 'revealed': [{'x': 0, 'y': 3, 'w': 4, 'h': 4}]})
@@ -1391,6 +1508,9 @@ CHECKS = {
     'taverne-indice': ('mj', 'mj', check_clue),
     'taverne-pupitre': ('mj', 'mj', check_tavern_ambiance),
     'taverne-une-partie': ('mj', 'mj', check_one_active_game),
+    'tables-rencontre': ('mj', 'mj', check_random_encounter),
+    'tables-rumeur': ('mj', 'mj', check_random_rumor),
+    'tables-ligne': ('mj', 'mj', check_random_line),
     'sentier-brouillard': ('mj', 'mj', check_fog),
     'porte-jet-cache': ('mj', 'mj', check_hidden_roll),
     'combat-initiative': ('mj', 'mj', check_initiative),

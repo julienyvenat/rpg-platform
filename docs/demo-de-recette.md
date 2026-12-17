@@ -36,7 +36,7 @@ codex déployé ne sert pas la démo.
 - **MJ IA** (`preprod-hote`) : scène préparée du quai, ambiance, narration, garde-fous de table, fin de séance,
   mémoire de campagne ;
 - **MJ humain** (`preprod-mj`, ici un MJ simulé) : réplique de Corentin avec sa voix, indice, taverne verrouillée au
-  pupitre d'ambiance, brouillard, jet caché,
+  pupitre d'ambiance, tables aléatoires, brouillard, jet caché,
   combat (initiative, attaque, zone, mesure des distances, portée et « Demander au MJ », état), butin, murs et lumière. Les commandes de règles sont celles d'un MJ humain : le faux
   fournisseur ne fait aucune mécanique.
 
@@ -111,6 +111,14 @@ Gwen dans le noir ne l'est que par joueur2 (guerrière naine, vision dans le noi
 (`PUT /walls`) : la démo n'a pas de carte du codex. Import de cartes, couloir sombre, porte verrouillée, contrôle des
 fuites et parcours navigateur sont vérifiés par la recette de la pile réelle
 ([recette-murs-vision.md](recette-murs-vision.md)). Le passage est activé dans le paquet de démo par rpg-codex (YVE-199).
+
+**Tables aléatoires** (passage `tables-aleatoires`, YVE-391). Dans la partie au MJ humain, à la taverne, le MJ tire
+d'un clic « Rencontres sur la côte » (table de base de rpg-rules) : le moteur écarte les monstres trop forts pour le
+groupe de niveau 1 et rend une rencontre dans son budget d'XP ; le tirage reste au MJ (ni la liste ni le tirage chez un
+joueur), puis il le relance. Il tire ensuite « Rumeurs du Noroît », table de l'univers semée depuis le paquet de démo
+(`random_tables`, `preprod seed`), et la montre sur la télé : les joueurs reçoivent le nom de la table, la rumeur et le
+dé, rien d'autre. Enfin joueur1 refuse en privé le thème « Araignées et insectes » pour cette campagne : en 16 tirages,
+la rumeur des araignées ne sort jamais, le MJ ne peut pas la choisir, et la médiane d'un tirage reste sous une seconde.
 
 ## Nouvel hôte de bout en bout (lot 7)
 
