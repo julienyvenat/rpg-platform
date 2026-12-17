@@ -1426,9 +1426,11 @@ def check_height_fall(d):
         raise Failed(f"mis à terre à 9 m, le naufrageur ne tombe pas : {str(answer)[:300]}")
     if after.get('altitude_m'):
         raise Failed(f"après sa chute, le naufrageur reste à {after['altitude_m']} m")
-    if hp.get('current') is None or before is None or hp['current'] >= before:
-        raise Failed(f"chute sans dégâts : PV {before} → {hp.get('current')}")
-    return f"mis à terre à 9 m, le naufrageur tombe : chute résolue par le moteur, PV {before} → {hp['current']}, au sol"
+    # Un monstre jamais blessé n'a pas encore de PV sur son pion : il est à son maximum, fixé par le moteur à la chute.
+    start = before if before is not None else hp.get('max')
+    if hp.get('current') is None or start is None or hp['current'] >= start:
+        raise Failed(f"chute sans dégâts : PV {start} → {hp.get('current')}")
+    return f"mis à terre à 9 m, le naufrageur tombe : chute résolue par le moteur, PV {start} → {hp['current']}, au sol"
 
 
 def check_height_roof(d):
