@@ -652,14 +652,14 @@ def test_hors_de_portee_le_mj_refuse_puis_accorde_et_l_exception_est_au_journal(
 
 class RandomTablesStack:
     """Tables aléatoires de la partie au MJ humain : rencontres de base filtrées par le niveau, rumeurs de l'univers dont
-    une ligne sur les araignées, écartée dès qu'un joueur a posé sa ligne. `leak` : un joueur reçoit le tirage privé ;
-    `unfiltered` : la ligne n'écarte rien ; `heavy` : rencontre hors du budget du groupe ; `extra` : le tirage montré
-    envoie aussi les lignes ; `slow` : 2 s par tirage."""
+    une ligne sur les araignées, écartée dès qu'un joueur a posé sa ligne ; journal de séance du hub (MJ : tout ;
+    joueurs : le public). `leak` : un tirage privé au journal public ; `unfiltered` : la ligne n'écarte rien ; `heavy` :
+    rencontre hors du budget du groupe ; `extra` : le tirage montré envoie aussi les lignes ; `slow` : 2 s par tirage."""
     RUMORS = ['phare-eteint', 'lumieres-recifs', 'cloche-greve', 'araignees-cave']
 
     def __init__(self, leak=False, unfiltered=False, heavy=False, extra=False, slow=False):
         self.leak, self.unfiltered, self.heavy, self.extra, self.slow = leak, unfiltered, heavy, extra, slow
-        self.events, self.limits, self.draws, self.now, self.rng = [], [], [], 0.0, __import__('random').Random(3)
+        self.journal, self.limits, self.draws, self.now, self.rng = [], [], [], 0.0, __import__('random').Random(3)
 
     def table(self, game, role, method, path, body=None, **kw):
         if path.startswith('/random-tables?'):
@@ -670,15 +670,20 @@ class RandomTablesStack:
             return self.draw(body)
         if path == '/random-tables/show':
             draw = next(d for d in self.draws if d['id'] == body['draw_id'])
-            payload = {'draw_id': draw['id'], 'name': 'Rumeurs du Noroît', 'category': 'rumor', 'label': draw['result']['label'],
-                       'count': None, 'die': {'faces': 3, 'value': 1}, 'lang': 'fr'}
-            self.events.append({'seq': len(self.events) + 1, 'type': 'random_table.shown',
-                                'payload': payload | ({'rows': self.RUMORS} if self.extra else {})})
+            shown = {'draw_id': draw['id'], 'name': 'Rumeurs du Noroît', 'category': 'rumor', 'label': draw['result']['label'],
+                     'count': None, 'die': {'faces': 3, 'value': 1}, 'lang': 'fr'}
+            self.write('public', shown | ({'rows': self.RUMORS} if self.extra else {}), 'shown')
             return {'draw': draw}
-        if path.startswith('/events'):
-            after = int(path.split('after_seq=')[1].split('&')[0])
-            return {'items': [e for e in self.events if e['seq'] > after and (role == 'mj' or e.get('public', True))]}
         raise AssertionError(path)
+
+    def write(self, visibility, data, action):
+        self.journal.append({'visibility': visibility, 'text': action, 'data': data | {'kind': 'random_table', 'action': action}})
+
+    def call(self, role, method, service, path, body=None, **kw):
+        assert (method, service) == ('GET', 'hub') and path.startswith('/api/v1/sessions/s/journal?')
+        items = [e for e in self.journal if role == 'mj' or e['visibility'] == 'public']
+        offset = int(path.split('offset=')[1])
+        return {'items': items[offset:offset + 200], 'total': len(items)}
 
     def draw(self, body):
         table = body.get('table') or next(d['table'] for d in self.draws if d['id'] == body['reroll_of'])
@@ -696,15 +701,16 @@ class RandomTablesStack:
         draw = {'id': f'draw/{len(self.draws)}', 'table': table, 'mode': 'reroll' if body.get('reroll_of') else 'roll',
                 'reroll_of': body.get('reroll_of'), 'result': result, 'steps': [{'filtered': filtered}]}
         self.draws.append(draw)
-        self.events.append({'seq': len(self.events) + 1, 'type': 'random_table.drawn', 'payload': draw, 'public': self.leak})
+        self.write('public' if self.leak else 'gm', draw, 'drawn')
         return {'draw': draw, 'referral': None}
 
 
 def random_tables_demo(stack):
     d = demo()
     d.games['mj'] = {'gm': 'mj', 'players': ['joueur1', 'joueur2'], 'session': 's', 'campaign': 'campaign/c-mj'}
-    d.table = stack.table
+    d.table, d.call = stack.table, stack.call
     d.clock = lambda: stack.now
+    d.wait = lambda what, probe, timeout=60.0, every=1.0: probe() or (_ for _ in ()).throw(rd.Failed(what))
 
     class Member:
         def api(self, method, service, path, body=None, headers=None):
@@ -724,7 +730,7 @@ def test_le_mj_tire_une_rencontre_a_la_mesure_du_groupe_en_prive_puis_la_relance
     observed = rd.check_random_encounter(random_tables_demo(stack))
     assert observed.startswith('« Bandit » (×2, 50 XP sur un budget de 150) pour 2 personnages de niveau 1')
     assert [d['mode'] for d in stack.draws] == ['roll', 'reroll'] and stack.draws[1]['reroll_of'] == 'draw/0'
-    for broken, match in ((dict(leak=True), 'non montré reçu par joueur1'), (dict(heavy=True), 'non adaptée')):
+    for broken, match in ((dict(leak=True), 'non montré lu par joueur1'), (dict(heavy=True), 'non adaptée')):
         with pytest.raises(rd.Failed, match=match):
             rd.check_random_encounter(random_tables_demo(RandomTablesStack(**broken)))
 
@@ -733,7 +739,7 @@ def test_la_rumeur_montree_arrive_chez_les_joueurs_sans_les_autres_lignes():
     assert 'montrée sur la télé et chez les joueurs avec son dé (d3)' in rd.check_random_rumor(random_tables_demo(RandomTablesStack()))
     with pytest.raises(rd.Failed, match='envoie aussi rows'):
         rd.check_random_rumor(random_tables_demo(RandomTablesStack(extra=True)))
-    with pytest.raises(rd.Failed, match='non montré'):
+    with pytest.raises(rd.Failed, match='non montré lu par joueur1'):
         rd.check_random_rumor(random_tables_demo(RandomTablesStack(leak=True)))
 
 

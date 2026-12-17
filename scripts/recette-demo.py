@@ -792,26 +792,32 @@ def random_draw(d, body):
     return done.get('draw'), done.get('referral'), d.clock() - begin
 
 
-def random_events(d, role, after):
-    return [e for e in d.events('mj', role, after) if str(e.get('type') or '').startswith('random_table.')]
+def random_journal(d, role):
+    """Entrées de tables aléatoires du journal de séance du hub, telles que les lit `role` (TA-8) : un joueur n'y lit
+    que les tirages montrés (visibilité publique), le MJ tous."""
+    path, items = f"/api/v1/sessions/{d.games['mj']['session']}/journal", []
+    while True:
+        page = d.call(role, 'GET', 'hub', f'{path}?limit=200&offset={len(items)}', what='journal de la séance')
+        items += page.get('items') or []
+        if not page.get('items') or len(items) >= page.get('total', 0):
+            return [e for e in items if (e.get('data') or {}).get('kind') == 'random_table']
 
 
-def players_see_no_tables(d, after):
+def players_see_no_tables(d):
     """Tables et tirages non montrés « MJ seul » (TA-11) : ni la liste ni un tirage chez un joueur."""
     for role in d.games['mj']['players']:
         status, _ = d.team[role].api('GET', 'table', f"/api/v1/sessions/{d.games['mj']['session']}/random-tables")
         if status not in (403, 404):
             raise Failed(f'liste des tables lue par {role} : HTTP {status}')
-        drawn = [e for e in random_events(d, role, after[role]) if e.get('type') != 'random_table.shown']
-        if drawn:
-            raise Failed(f"tirage non montré reçu par {role} : {drawn[0].get('type')}")
+        hidden = [e for e in random_journal(d, role) if (e.get('data') or {}).get('action') != 'shown']
+        if hidden:
+            raise Failed(f"tirage non montré lu par {role} au journal : {hidden[0].get('text')}")
 
 
 def check_random_encounter(d):
     """Tables aléatoires (TA-5, TA-9, TA-10, TA-11) : le MJ tire « Rencontres sur la côte » d'un clic ; le moteur écarte
     les monstres trop forts pour le groupe ; le tirage n'est vu que du MJ ; relancé, c'est un nouveau tirage."""
     g = d.games['mj']
-    after = {role: max([0] + [e.get('seq', 0) for e in d.events('mj', role)]) for role in g['players']}
     listing = d.table('mj', g['gm'], 'GET', '/random-tables?lang=fr', what='liste des tables du MJ')
     ids = {t.get('id') for t in listing.get('tables') or []}
     missing = [t for t in (ENCOUNTERS, RUMORS) if t not in ids]
@@ -832,36 +838,37 @@ def check_random_encounter(d):
     again, referral, more = random_draw(d, {'reroll_of': first['id']})
     if not again or again.get('mode') != 'reroll' or again.get('reroll_of') != first['id']:
         raise Failed(f'relance refusée : {referral or again}')
-    recent = {draw.get('id') for draw in d.table('mj', g['gm'], 'GET', '/random-tables?lang=fr').get('draws') or []}
-    if not {first['id'], again['id']} <= recent:
-        raise Failed('tirage ou relance absent des tirages du MJ')
-    players_see_no_tables(d, after)
+    d.wait('tirage et relance au journal du MJ', lambda: {first['id'], again['id']} <= {
+        (e.get('data') or {}).get('id') for e in random_journal(d, g['gm'])}, timeout=30)
+    players_see_no_tables(d)
     return (f"« {result.get('label')} » (×{result['count']}, {result['xp']} XP sur un budget de {budget}) pour "
             f"{party.get('size')} personnages de niveau {party['level']}, {step['filtered']} ligne(s) écartée(s) ; "
             f"relancé : « {(again.get('result') or {}).get('label')} » ; vu du seul MJ ; {max(seconds, more):.2f} s au plus")
 
 
 def check_random_rumor(d):
-    """Tirage montré sur la télé (TA-12) : la rumeur tirée en privé arrive chez tous, nom de la table, ligne et dé
-    seulement ; les autres lignes de la table restent au MJ."""
+    """Tirage montré sur la télé (TA-12) : la rumeur tirée en privé est montrée ; les écrans la reçoivent en direct
+    (`random_table.shown`) et le journal public de la séance la garde : nom de la table, rumeur et dé seulement, les
+    autres lignes de la table restent au MJ."""
     g = d.games['mj']
-    after = {role: max([0] + [e.get('seq', 0) for e in d.events('mj', role)]) for role in g['players']}
     d.note('table', table=RUMORS)
     rumor, referral, _ = random_draw(d, {'table': RUMORS})
     if not rumor:
         raise Failed(f'rien de tiré : {referral}')
-    players_see_no_tables(d, after)
     d.table('mj', g['gm'], 'POST', '/random-tables/show', {'operation_id': str(uuid4()), 'draw_id': rumor['id']},
             what='tirage montré')
     label = rumor['result'].get('label')
     for role in g['players']:
-        shown = [e.get('payload') or {} for e in random_events(d, role, after[role]) if e.get('type') == 'random_table.shown']
-        if not shown or shown[-1].get('label') != label or not (shown[-1].get('die') or {}).get('faces'):
-            raise Failed(f'rumeur montrée absente chez {role} (ou sans son dé)')
-        extra = set(shown[-1]) - {'draw_id', 'name', 'category', 'label', 'count', 'die', 'lang'}
+        shown = d.wait(f'rumeur montrée au journal de {role}', lambda: [
+            e.get('data') or {} for e in random_journal(d, role) if (e.get('data') or {}).get('draw_id') == rumor['id']],
+            timeout=30)[-1]
+        if shown.get('label') != label or not (shown.get('die') or {}).get('faces'):
+            raise Failed(f'rumeur montrée à {role} sans son texte ou sans son dé : {json.dumps(shown, ensure_ascii=False)[:200]}')
+        extra = set(shown) - {'draw_id', 'name', 'category', 'label', 'count', 'die', 'lang', 'kind', 'action', 'source_ref'}
         if extra:
             raise Failed(f"le tirage montré envoie aussi {', '.join(sorted(extra))} à {role}")
-    return f"« {label} » montrée sur la télé et chez les joueurs avec son dé (d{shown[-1]['die']['faces']})"
+    players_see_no_tables(d)
+    return f"« {label} » montrée sur la télé et chez les joueurs avec son dé (d{shown['die']['faces']})"
 
 
 def check_random_line(d):

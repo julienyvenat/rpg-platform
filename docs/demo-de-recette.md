@@ -116,8 +116,8 @@ fuites et parcours navigateur sont vérifiés par la recette de la pile réelle
 d'un clic « Rencontres sur la côte » (table de base de rpg-rules) : le moteur écarte les monstres trop forts pour le
 groupe de niveau 1 et rend une rencontre dans son budget d'XP ; le tirage reste au MJ (ni la liste ni le tirage chez un
 joueur), puis il le relance. Il tire ensuite « Rumeurs du Noroît », table de l'univers semée depuis le paquet de démo
-(`random_tables`, `preprod seed`), et la montre sur la télé : les joueurs reçoivent le nom de la table, la rumeur et le
-dé, rien d'autre. Enfin joueur1 refuse en privé le thème « Araignées et insectes » pour cette campagne : en 16 tirages,
+(`random_tables`, `preprod seed`), et la montre sur la télé : les écrans la reçoivent en direct, et les joueurs la lisent au journal public de la séance
+(hub) avec le nom de la table et le dé, rien d'autre ; aucun tirage non montré n'y figure pour eux. Enfin joueur1 refuse en privé le thème « Araignées et insectes » pour cette campagne : en 16 tirages,
 la rumeur des araignées ne sort jamais, le MJ ne peut pas la choisir, et la médiane d'un tirage reste sous une seconde.
 
 ## Nouvel hôte de bout en bout (lot 7)
