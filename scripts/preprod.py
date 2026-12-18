@@ -259,8 +259,24 @@ def update_entity(member, slug, entity):
         expect(status, (200,), f"mise à jour de la fiche {entity['id']}")
 
 
+def seed_random_table(member, slug, table, update):
+    """Table aléatoire de l'univers (passage tables-aleatoires) : créée une fois ; `update` la remet au contenu du paquet."""
+    base = f'/api/v1/universes/{slug}/random-tables'
+    status, _ = member.api('POST', 'codex', base, table)
+    expect(status, (201, 409), f"table {table['id']} de universe/{slug}")
+    if status != 409 or not update:
+        return
+    path = f"{base}/{table['id'].removeprefix('random-table/')}"
+    status, current = member.api('GET', 'codex', path)
+    expect(status, (200,), f"lecture de la table {table['id']}")
+    changes = {key: table[key] for key in ('name', 'category', 'rows') if not contains(current.get(key), table[key])}
+    if changes:
+        status, _ = member.api('PATCH', 'codex', path, {'expected_revision': current['revision'], **changes})
+        expect(status, (200,), f"mise à jour de la table {table['id']}")
+
+
 def seed_universe(member, slug, demo, update=False):
-    """Univers et fiches de la démo ; `update` remet à jour les fiches déjà présentes (sinon elles restent telles quelles)."""
+    """Univers, fiches et tables aléatoires de la démo ; `update` remet à jour les fiches déjà présentes (sinon elles restent telles quelles)."""
     universe = 'universe/' + slug
     status, _ = member.api('GET', 'codex', f'/api/v1/universes/{slug}')
     if status == 404:
@@ -277,6 +293,8 @@ def seed_universe(member, slug, demo, update=False):
         expect(status, (201, 409), f"fiche {entity['id']} de {universe}")  # 409 : déjà là (relance)
         if status == 409 and update:
             update_entity(member, slug, entity)
+    for table in demo.get('random_tables') or []:
+        seed_random_table(member, slug, table, update)
     return universe
 
 
