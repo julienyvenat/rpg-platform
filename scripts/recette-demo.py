@@ -341,6 +341,11 @@ def setup_ai(d):
     started = d.create_game('ia', owner, 'ai', ['joueur1', 'joueur2'])
     if (started.get('table') or {}).get('ai_gm') != 'connected':
         raise Failed(f"MJ IA non connecté au démarrage : {started.get('table')}")
+    # Yann, que les joueurs croisent au quai, leur est révélé (nom et description) : un MJ IA le fait par son outil
+    # `reveal`, que le faux fournisseur n'appelle pas. Sans révélation, aucune fiche n'entre au carnet (passage carnet).
+    d.call(owner, 'POST', 'codex', f'/api/v1/universes/{slug}/revelations', {
+        'resource_id': YANN.removeprefix('codex:'), 'campaign_ref': d.games['ia']['campaign'], 'scope': 'all_fields'},
+        what='Yann révélé aux joueurs')
 
     def catalog():  # la table garde le catalogue des scènes 60 s par campagne
         scenes = d.table('ia', owner, 'GET', '/scenes')

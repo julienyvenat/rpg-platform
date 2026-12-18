@@ -1341,6 +1341,30 @@ def test_la_mise_en_place_ia_ne_prepare_que_la_scene_attendue_et_le_stock_de_l_u
     assert asked == [['universe/cote-ia:scene/le-quai', 'universe/cote-ia:universe/cote-ia']]
 
 
+def test_la_mise_en_place_ia_revele_yann_aux_joueurs_de_la_campagne():
+    """Carnet du joueur (YVE-402) : sans révélation, la projection joueur du codex ne donne aucune fiche à gm-agents, et
+    aucune entrée automatique n'est écrite. Le faux fournisseur n'appelle pas l'outil `reveal` du MJ IA : la démo le fait."""
+    calls = []
+
+    class Hote:
+        def api(self, method, service, path, body=None):
+            return 200, {}
+
+    def call(role, method, service, path, body=None, **kw):
+        calls.append((role, method, service, path, body))
+        return {'scenes': [{'owner_id': 'scene/le-quai', 'state': 'ready', 'pending': False}]}
+
+    def create_game(game, owner, gm_type, players):
+        d.games[game] = {'campaign': 'campaign/c-ia', 'session': 's', 'gm': owner}
+        return {'table': {'ai_gm': 'connected'}}
+    d = rd.Demo({'hote': Hote()}, DEMO, 7, slugs={'ia': 'cote-ia'}, prepare=lambda owners: None, sleep=lambda s: None)
+    d.call, d.create_game = call, create_game
+    d.table = lambda *a, **kw: {'scenes': [{'id': 'scene/le-quai', 'state': 'ready'}]}
+    rd.setup_ai(d)
+    assert ('hote', 'POST', 'codex', '/api/v1/universes/cote-ia/revelations', {
+        'resource_id': 'npc/yann-le-passeur', 'campaign_ref': 'campaign/c-ia', 'scope': 'all_fields'}) in calls
+
+
 def ai_setup(scene, prepared):
     """Mise en place « ia » dont l'avancement rend toujours `scene` et la préparation `prepared` ; horloge de 10 s par appel."""
     class Hote:
