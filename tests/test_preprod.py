@@ -402,11 +402,11 @@ def test_verify_still_fails_on_a_real_universe_named_like_a_demo(tmp_path):
 
 def test_verify_fails_when_an_enabled_passage_has_no_checklist_step(tmp_path):
     stack = seeded(tmp_path)
-    stack.package['passages'] += [{'id': 'carnet', 'enabled': True}, {'id': 'pupitre', 'enabled': False}]
+    stack.package['passages'] += [{'id': 'carte-du-monde', 'enabled': True}, {'id': 'pupitre', 'enabled': False}]
     lines = []
     assert preprod.verify(tmp_path, preprod.Platform(DOMAIN, stack), query_for(stack), out=lines.append) == 1
     assert [line for line in lines if line.startswith('FAIL')] == [
-        'FAIL  liste de contrôle : des étapes pour chaque passage activé de la démo ; sans étape : carnet']
+        'FAIL  liste de contrôle : des étapes pour chaque passage activé de la démo ; sans étape : carte-du-monde']
 
 
 def test_verify_fails_when_a_checklist_step_aims_at_a_passage_missing_from_the_demo(tmp_path):
