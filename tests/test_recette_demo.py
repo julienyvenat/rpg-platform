@@ -27,7 +27,7 @@ STEPS = rd.checklist()
 DEMO = {'scenario': 'scenario/phare-des-brumes',
         'passages': [{'id': p, 'enabled': p != 'pupitre', 'title': {'fr': p.title(), 'en': p}}
                      for p in ('arrivee', 'garde-fous', 'taverne', 'sentier', 'porte', 'combat', 'effets-de-combat', 'butin',
-                               'inventaire-de-groupe', 'vision', 'xp', 'fin', 'tables-aleatoires', 'carnet', 'pupitre')]}
+                               'inventaire-de-groupe', 'vision', 'hauteur', 'xp', 'fin', 'tables-aleatoires', 'carnet', 'pupitre')]}
 
 
 def demo(**kw):
@@ -852,6 +852,123 @@ def test_la_regle_ne_va_pas_jusqu_a_gwen_cachee_et_le_trajet_passe_par_la_porte(
                           ('path', 'ne passe pas par la porte')):
         with pytest.raises(rd.Failed, match=message):
             rd.check_vision_measure(vision_demo(SightTable(leak)))
+
+
+class HeightTable:
+    """Table du passage « hauteur » : altitude des pions, règle, sphère, chute et vue par-dessus les murs bas.
+    `leak` : ce que la table ferait à tort — `hidden` (le pion caché envoyé au joueur), `ruler` (la règle prend son
+    altitude), `zone` (la sphère ignore la hauteur), `fall` (pas de chute), `wall` (la hauteur des murs ignorée)."""
+    HERO, OTHER, GWEN, FLYER, HIDDEN = 'token/a', 'token/b', 'token/gwen', 'token/vol', 'token/cache'
+
+    def __init__(self, leak=None):
+        self.leak, self.walls, self.calls = leak, [], []
+        self.tokens = {t: {'id': t, 'x': 0, 'y': 0, 'visibility': 'public'} for t in
+                       (self.HERO, self.OTHER, self.GWEN, self.FLYER, self.HIDDEN)}
+        self.tokens[self.FLYER]['rules'] = {'hit_points': {'current': 11, 'max': 11}}
+        self.measures = {}
+
+    def seen(self, token):
+        """Ce que voit la magicienne : mur de 1 m (y < 6) ou de 6 m (y ≥ 6) entre x = 6 et le pion, sauf du haut."""
+        if not self.walls or token['x'] < 6:
+            return True
+        height = 1 if token['y'] < 6 else 6
+        return self.leak == 'wall' or (self.tokens[self.HERO].get('altitude_m') or 0) > height
+
+    def altitude(self, role, x, y):
+        found = [t for t in self.tokens.values() if (t['x'], t['y']) == (x, y)
+                 and (role == 'mj' or t['visibility'] == 'public' or self.leak == 'ruler')]
+        return found[0].get('altitude_m') or 0 if found else 0
+
+    def __call__(self, game, role, method, path, body=None, accepted=(200, 201), **kw):
+        self.calls.append((role, method, path, body))
+        ident = 'token/' + path.split('/')[2] if path.startswith('/tokens/') else None
+        if path == '/state' and method == 'GET':
+            tokens = [dict(t) for t in self.tokens.values() if role == 'mj' or (
+                (t['visibility'] == 'public' or self.leak == 'hidden') and self.seen(t))]
+            return {'version': 3, 'combat': None, 'tokens': tokens}
+        if path == '/walls':
+            self.walls = body['walls']
+        elif ident and path.endswith('/move'):
+            self.tokens[ident].update(x=body['x'], y=body['y'])
+        elif ident and method == 'PATCH':
+            self.tokens[ident].update({k: v for k, v in body.items() if k in ('altitude_m', 'visibility')})
+        elif path == '/measures':
+            (x0, y0), (x1, y1) = ((p['x'], p['y']) for p in body['points'])
+            heights = [self.altitude(role, x0, y0), self.altitude(role, x1, y1)]
+            cells = max(abs(x1 - x0), abs(y1 - y0), round(abs(heights[1] - heights[0]) / 1.5))
+            self.measures[body['measure_id']] = role
+            return {'measure_id': body['measure_id'], 'approximate': False,
+                    'distance': {'cells': cells, 'feet': cells * 5, 'meters': cells * 1.5}} | (
+                {'altitudes_m': heights} if any(heights) else {})
+        elif method == 'DELETE':
+            assert self.measures.pop(path.rsplit('/', 1)[1]) == role
+            return {}
+        elif path == '/zones/check':
+            reach = 4 if self.leak == 'zone' else 4 - (self.tokens[self.FLYER].get('altitude_m') or 0) / 1.5
+            return {'status': 'checked', 'touched': [self.GWEN] + ([self.FLYER] if reach >= 0 else [])}
+        elif path == '/resolve':
+            flyer = self.tokens[self.FLYER]
+            if self.leak == 'fall' or not flyer.get('altitude_m'):
+                return {'outcome': 'effects', 'falls': []}
+            flyer.pop('altitude_m')
+            flyer['rules']['hit_points']['current'] = 2
+            return {'outcome': 'effects', 'falls': [{'creature': self.FLYER, 'fall_meters': 9}]}
+        return {'version': 3, 'combat': None}
+
+
+def height_demo(table):
+    d = demo()
+    d.games['mj'] = {'gm': 'mj', 'players': ['joueur1', 'joueur2'], 'tokens': {
+        'joueur1': HeightTable.HERO, 'joueur2': HeightTable.OTHER, rd.GWEN: HeightTable.GWEN,
+        rd.BANDITS[1]: HeightTable.FLYER, rd.BANDITS[0]: HeightTable.HIDDEN}}
+    d.table = table
+    return d
+
+
+def test_le_naufrageur_vole_a_9_m_et_la_regle_compte_la_hauteur_sans_trahir_le_cache():
+    """Hauteur et altitude, lot 4 (HA-1, HA-4, HA-11) : pastille chez chaque joueur, règle avec la hauteur, et vers un
+    pion caché en hauteur, la distance d'une case vide ; rien ne reste (règles effacées, caché redevenu public)."""
+    table = HeightTable()
+    assert rd.check_height_flight(height_demo(table)) == (
+        "naufrageur en vol à 9 m chez les deux joueurs ; règle de la magicienne jusqu'à lui : 9 m (6 cases), hauteur "
+        "comprise ; vers le naufrageur caché à 6 m, la distance d'une case vide, son altitude jamais envoyée")
+    assert not table.measures and table.tokens[HeightTable.HIDDEN] | {'x': 0, 'y': 0} == {
+        'id': HeightTable.HIDDEN, 'x': 0, 'y': 0, 'visibility': 'public', 'altitude_m': 0}
+    for leak, message in (('hidden', 'caché est envoyé'), ('ruler', 'le trahit')):
+        with pytest.raises(rd.Failed, match=message):
+            rd.check_height_flight(height_demo(HeightTable(leak)))
+
+
+def test_la_sphere_au_sol_epargne_le_naufrageur_a_9_m_et_le_touche_a_3_m():
+    table = HeightTable()
+    assert rd.check_height_zone(height_demo(table)).startswith('sphère de 6 m posée au sol : naufrageur à 9 m épargné')
+    assert table.tokens[HeightTable.FLYER]['altitude_m'] == 9  # prêt pour la chute
+    with pytest.raises(rd.Failed, match='touche le naufrageur à 9 m'):
+        rd.check_height_zone(height_demo(HeightTable('zone')))
+
+
+def test_le_naufrageur_mis_a_terre_en_vol_tombe_par_le_moteur():
+    table = HeightTable()
+    assert rd.check_height_fall(height_demo(table)) == (
+        'mis à terre à 9 m, le naufrageur tombe : chute résolue par le moteur, PV 11 → 2, au sol')
+    [resolve] = [body for role, method, path, body in table.calls if path == '/resolve']
+    assert resolve['action'] | {'source': None} == {'kind': 'apply_condition', 'target': HeightTable.FLYER,
+                                                    'condition': 'condition/prone', 'source': None}
+    with pytest.raises(rd.Failed, match='ne tombe pas'):
+        rd.check_height_fall(height_demo(HeightTable('fall')))
+
+
+def test_du_toit_la_magicienne_voit_par_dessus_la_palissade_pas_par_dessus_le_mur():
+    table = HeightTable()
+    table.tokens[HeightTable.GWEN].update(x=10, y=4)
+    assert rd.check_height_roof(height_demo(table)).startswith('au sol, la palissade de 1 m cache Gwen')
+    assert not table.walls and not table.tokens[HeightTable.HERO].get('altitude_m')  # rien ne reste
+    walls = next(body['walls'] for role, method, path, body in table.calls if path == '/walls' and body['walls'])
+    assert [(w['id'], w['height']) for w in walls] == [('palissade', 1), ('mur-du-hangar', 6)]
+    leaking = HeightTable('wall')
+    leaking.tokens[HeightTable.GWEN].update(x=10, y=4)
+    with pytest.raises(rd.Failed, match='palissade de 1 m'):
+        rd.check_height_roof(height_demo(leaking))
 
 
 class FakeOnboardingHub:

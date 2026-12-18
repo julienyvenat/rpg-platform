@@ -62,3 +62,6 @@ distance, fondus, musique qui baisse sous la voix, combat, curseurs, taverne ver
 Et la recette de l'XP et de la montée de niveau : XP d'un combat partagée absents compris, absents exclus par l'hôte,
 montée au niveau 4 avec refus, reprise et annulation, campagne en jalons, voir
 [docs/recette-xp-montee-de-niveau.md](docs/recette-xp-montee-de-niveau.md).
+Et la recette de la hauteur et de l'altitude : toit et palissade dessinés dans le Studio, archer qui voit par-dessus,
+créature volante et sphère, chute calculée par le moteur, altitude d'un ennemi caché jamais envoyée, voir
+[docs/recette-hauteur-altitude.md](docs/recette-hauteur-altitude.md).

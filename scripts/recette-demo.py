@@ -1324,6 +1324,143 @@ def check_vision_lantern(d):
         raise Failed('la guerrière naine, qui voit dans le noir, ne voit pas Gwen')
     return ('sous terre, la lanterne n’éclaire qu’autour d’elle : le naufrageur en pleine lumière est vu, Gwen dans le '
             'noir ne l’est pas par la magicienne, mais l’est par la guerrière naine qui voit dans le noir')
+
+
+def place(d, token, x, y, **extra):
+    """Pion posé par le MJ (placement libre, sans règle), avec son altitude au besoin."""
+    d.gm_write('mj', 'POST', f"/tokens/{token.split('/', 1)[1]}/move", {'x': x, 'y': y, 'override_speed': True, **extra})
+
+
+def lift(d, token, **fields):
+    """Correction du MJ sur un pion (HA-4) : altitude, visibilité."""
+    d.gm_write('mj', 'PATCH', f"/tokens/{token.split('/', 1)[1]}", fields)
+
+
+def check_height_flight(d):
+    """Hauteur et altitude, lot 4 (HA-1, HA-4, HA-11 ; Mesure des distances, lot 5) : le MJ fait voler un naufrageur à
+    9 m, chaque joueur lit son altitude ; la règle de la magicienne jusqu'à lui compte la hauteur. Un naufrageur caché,
+    monté à 6 m par le MJ, n'arrive jamais chez un joueur, et la règle vers sa case donne la distance d'une case vide."""
+    g = d.games['mj']
+    role, gm = g['players'][0], g['gm']
+    hero, flyer, hidden = g['tokens'][role], g['tokens'][BANDITS[1]], g['tokens'][BANDITS[0]]
+    d.gm_write('mj', 'PUT', '/walls', {'walls': [], 'lights': []})
+    d.gm_write('mj', 'PATCH', '/fog', {'enabled': False})
+    d.gm_write('mj', 'POST', '/ambiance', {'ambiance': 'day'})
+    for token, (x, y) in ((hero, (3, 4)), (g['tokens'][g['players'][1]], (3, 6)), (g['tokens'][GWEN], (10, 4)),
+                          (flyer, (8, 5)), (hidden, (12, 2))):
+        place(d, token, x, y)
+    d.note('vol', altitude_m=9)
+    lift(d, flyer, altitude_m=9)
+    lift(d, hidden, visibility='gm', altitude_m=6)
+    for player in g['players']:
+        seen = d.table('mj', player, 'GET', '/state')
+        if (creature(seen, flyer) or {}).get('altitude_m') != 9:
+            raise Failed(f'altitude du naufrageur en vol absente chez {player} : {creature(seen, flyer)}')
+        if hidden in json.dumps(seen):
+            raise Failed(f'le naufrageur caché est envoyé à {player}')
+
+    def ruler(who, x, y):
+        return d.table('mj', who, 'POST', '/measures', {'measure_id': str(uuid4()), 'lang': 'fr',
+                                                        'points': [{'x': 3, 'y': 4}, {'x': x, 'y': y}]}, what='règle')
+    d.note('règle', role=role)
+    flying, toward, empty, real = ruler(role, 8, 5), ruler(role, 12, 2), ruler(role, 12, 6), ruler(gm, 12, 2)
+    for measure in (flying, toward, empty, real):
+        d.table('mj', role if measure is not real else gm, 'DELETE', f"/measures/{measure['measure_id']}",
+                accepted=(204,), what='règle effacée')
+    distance = flying.get('distance') or {}
+    if flying.get('approximate') or flying.get('altitudes_m') != [0, 9] or distance.get('cells') != 6:
+        raise Failed(f"la règle jusqu'au naufrageur en vol ne compte pas ses 9 m : {flying.get('altitudes_m')}, {distance}")
+    if any((toward.get('altitudes_m') or [0, 0])[1:]) or toward.get('distance') != empty.get('distance'):
+        raise Failed(f"la règle vers le naufrageur caché le trahit : {toward.get('altitudes_m')}, {toward.get('distance')} "
+                     f"au lieu de {empty.get('distance')}")
+    if real.get('altitudes_m') != [0, 6]:
+        raise Failed(f"la règle du MJ ne voit pas le naufrageur caché à 6 m : {real.get('altitudes_m')}")
+    lift(d, hidden, visibility='public', altitude_m=0)
+    label = f"{distance['meters']:g}".replace('.', ',') + f" m ({distance['cells']} cases)"
+    return (f"naufrageur en vol à 9 m chez les deux joueurs ; règle de la magicienne jusqu'à lui : {label}, hauteur "
+            "comprise ; vers le naufrageur caché à 6 m, la distance d'une case vide, son altitude jamais envoyée")
+
+
+def check_height_zone(d):
+    """HA-9 : une sphère de 6 m posée au sol sous le naufrageur ne le touche pas à 9 m, le touche à 3 m ; Gwen, au sol
+    dans le rayon, toujours."""
+    g = d.games['mj']
+    flyer, gwen = g['tokens'][BANDITS[1]], g['tokens'][GWEN]
+
+    def touched():
+        zone = d.table('mj', g['gm'], 'POST', '/zones/check', {'placement_id': str(uuid4()), 'label': 'Boule de feu',
+            'lang': 'fr', 'template': {'shape': 'sphere', 'size_feet': 20, 'origin': {'x': 8, 'y': 5}}}, what='sphère')
+        if zone.get('status') != 'checked':
+            raise Failed(f"sphère sans le moteur de règles : {zone.get('status')}")
+        return set(zone.get('touched') or [])
+    lift(d, flyer, altitude_m=9)
+    high = touched()
+    lift(d, flyer, altitude_m=3)
+    low = touched()
+    lift(d, flyer, altitude_m=9)
+    if flyer in high or gwen not in high:
+        raise Failed('la sphère au sol touche le naufrageur à 9 m' if flyer in high else 'la sphère ne touche pas Gwen au sol')
+    if flyer not in low:
+        raise Failed('la sphère ne touche pas le naufrageur à 3 m, dans son rayon')
+    return 'sphère de 6 m posée au sol : naufrageur à 9 m épargné, touché à 3 m ; Gwen, au sol dans le rayon, touchée'
+
+
+def check_height_fall(d):
+    """HA-10 : le naufrageur mis à terre en plein vol tombe ; la table résout la chute par le moteur (dés, dégâts, état à
+    terre) et le ramène au sol."""
+    g = d.games['mj']
+    flyer = g['tokens'][BANDITS[1]]
+
+    def token():
+        return next(t for t in state_tokens(d, 'mj', g['gm']) if t.get('id') == flyer)
+    lift(d, flyer, altitude_m=9)
+    before = ((token().get('rules') or {}).get('hit_points') or {}).get('current')
+    d.note('chute', altitude_m=9)
+    answer = with_dice(d, 'mj', g['gm'], '/resolve', {'lang': 'fr', 'action': {
+        'kind': 'apply_condition', 'target': flyer, 'condition': 'condition/prone', 'source': g['tokens'][g['players'][1]]}},
+        'mise à terre', {})
+    falls = answer.get('falls') or (answer.get('result') or {}).get('falls')
+    after = token()
+    hp = (after.get('rules') or {}).get('hit_points') or {}
+    if not falls:
+        raise Failed(f"mis à terre à 9 m, le naufrageur ne tombe pas : {str(answer)[:300]}")
+    if after.get('altitude_m'):
+        raise Failed(f"après sa chute, le naufrageur reste à {after['altitude_m']} m")
+    # Un monstre jamais blessé n'a pas encore de PV sur son pion : il est à son maximum, fixé par le moteur à la chute.
+    start = before if before is not None else hp.get('max')
+    if hp.get('current') is None or start is None or hp['current'] >= start:
+        raise Failed(f"chute sans dégâts : PV {start} → {hp.get('current')}")
+    return f"mis à terre à 9 m, le naufrageur tombe : chute résolue par le moteur, PV {start} → {hp['current']}, au sol"
+
+
+def check_height_roof(d):
+    """HA-7, HA-12 : derrière une palissade de 1 m, Gwen est cachée à la magicienne au sol ; sur le toit (3 m, posée par
+    le MJ : la démo n'a pas de carte du codex), elle voit Gwen par-dessus, jamais le naufrageur derrière le mur de 6 m."""
+    g = d.games['mj']
+    role = g['players'][0]
+    hero, gwen, other = g['tokens'][role], g['tokens'][GWEN], g['tokens'][BANDITS[0]]
+    place(d, other, 10, 9)
+    d.gm_write('mj', 'PUT', '/walls', {'lights': [], 'walls': [
+        {'id': 'palissade', 'kind': 'wall', 'c': edge(6, 0, 6, 6), 'height': 1},
+        {'id': 'mur-du-hangar', 'kind': 'wall', 'c': edge(6, 6, 6, 10), 'height': 6}]})
+    ground = d.table('mj', role, 'GET', '/state')
+    if creature(ground, gwen) or creature(ground, other):
+        raise Failed('au sol, la magicienne voit par-dessus la palissade de 1 m')
+    d.note('toit', altitude_m=3)
+    lift(d, hero, altitude_m=3)
+    roof = d.table('mj', role, 'GET', '/state')
+    d.gm_write('mj', 'PUT', '/walls', {'walls': [], 'lights': []})
+    lift(d, hero, altitude_m=0)
+    if (creature(roof, hero) or {}).get('altitude_m') != 3:
+        raise Failed(f"la magicienne n'est pas à 3 m sur le toit : {creature(roof, hero)}")
+    if not creature(roof, gwen):
+        raise Failed('sur le toit, la magicienne ne voit pas Gwen par-dessus la palissade')
+    if creature(roof, other):
+        raise Failed('sur le toit, la magicienne voit par-dessus le mur de 6 m')
+    return ("au sol, la palissade de 1 m cache Gwen ; sur le toit à 3 m, la magicienne la voit par-dessus, jamais le "
+            "naufrageur derrière le mur de 6 m")
+
+
 def party_items(inventory):
     """Objets du groupe d'une vue d'inventaire de rpg-characters : sac commun et personnages."""
     places = [(inventory.get('stash') or {}).get('items') or []]
@@ -1689,6 +1826,10 @@ CHECKS = {
     'vision-porte': ('mj', 'mj', check_vision_door),
     'vision-mesure': ('mj', 'mj', check_vision_measure),
     'vision-lanterne': ('mj', 'mj', check_vision_lantern),
+    'hauteur-vol': ('mj', 'mj', check_height_flight),
+    'hauteur-zone': ('mj', 'mj', check_height_zone),
+    'hauteur-chute': ('mj', 'mj', check_height_fall),
+    'hauteur-toit': ('mj', 'mj', check_height_roof),
     'xp-montee': ('mj', 'mj', check_xp_level_up),
     'fin-recapitulatif': ('ia', 'ia', check_recap),
     'fin-memoire': ('ia', 'ia', check_memory),
