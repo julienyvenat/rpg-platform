@@ -39,6 +39,7 @@ import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlencode
 from uuid import uuid4
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -81,6 +82,13 @@ SPIDERS, SPIDER_THEME = 'araignees-cave', 'spiders-insects'
 RUMOR_DRAWS = 16  # sans le filtre, la ligne des araignées (1 sur 4) sortirait 99 fois sur 100
 DRAW_SECONDS = 1.0  # CDC Tables aléatoires § 7 : tirage en moins d'une seconde (médiane des tirages de l'étape)
 ENCOUNTER_XP = {1: 75, 2: 150, 3: 225}  # budget d'XP « moderate » par personnage (SRD 5.2.1), niveaux des prêts
+# Carnet du joueur (passage carnet) : Yann, rencontré au quai de la partie au MJ IA et montrable aux joueurs ; Corentin,
+# que le codex garde au MJ dans cet univers ; note dictée, lettre remise par le MJ, notes de groupe et privée.
+YANN, CORENTIN_REF = 'codex:npc/yann-le-passeur', 'codex:' + CORENTIN
+NOTE = ('Incendie du phare', "Corentin ment sur l'incendie du phare, à vérifier.")
+LETTER = ('Lettre scellée', "Rendez-vous au phare avant la marée. Personne ne doit savoir qui a allumé l'incendie. — M.")
+GROUP_NOTE, PRIVATE_NOTE = 'Yann doit nous prêter sa barque grise', "Pièce d'or cachée dans ma botte"
+READ_NOTEBOOK = 'Je relis à voix haute notre carnet de groupe avant de monter au phare.'
 FINAL = ('completed', 'failed', 'cancelled', 'uncertain')
 # Partie au MJ IA : ce que disent les joueurs simulés (le quai, la taverne, le phare), dans l'ordre.
 AI_ACTIONS = {
@@ -333,6 +341,11 @@ def setup_ai(d):
     started = d.create_game('ia', owner, 'ai', ['joueur1', 'joueur2'])
     if (started.get('table') or {}).get('ai_gm') != 'connected':
         raise Failed(f"MJ IA non connecté au démarrage : {started.get('table')}")
+    # Yann, que les joueurs croisent au quai, leur est révélé (nom et description) : un MJ IA le fait par son outil
+    # `reveal`, que le faux fournisseur n'appelle pas. Sans révélation, aucune fiche n'entre au carnet (passage carnet).
+    d.call(owner, 'POST', 'codex', f'/api/v1/universes/{slug}/revelations', {
+        'resource_id': YANN.removeprefix('codex:'), 'campaign_ref': d.games['ia']['campaign'], 'scope': 'all_fields'},
+        what='Yann révélé aux joueurs')
 
     def catalog():  # la table garde le catalogue des scènes 60 s par campagne
         scenes = d.table('ia', owner, 'GET', '/scenes')
@@ -1461,6 +1474,149 @@ def check_memory(d):
     return 'mémoire de campagne : Maëlle et Corentin retenus ; la séance suivante s’ouvre sur le résumé lu aux joueurs'
 
 
+def notebook(d, game, role, scope='mine', **params):
+    """Carnet de `role` lu par l'écran de son joueur (relais de la table, rpg-table docs/notebook.md)."""
+    query = urlencode({'scope': scope, 'limit': 200, **params})
+    return d.table(game, role, 'GET', f'/notebook?{query}', what=f'carnet de {role}').get('items') or []
+
+
+def entry_uuid(entry):
+    return entry['id'].removeprefix('notebook-entry/')
+
+
+def check_notebook_npc(d):
+    """Entrées automatiques (CJ-2, CJ-9) : après la séance au MJ IA, Yann le passeur, rencontré au quai, est noté seul dans
+    le carnet de chaque joueur présent ; Corentin, que le codex garde au MJ dans cet univers, n'y entre pas par sa fiche,
+    et aucun secret du MJ n'y figure."""
+    g = d.games['ia']
+    if 'gm_session' not in g:
+        raise Failed('séance non close (étape fin-recapitulatif)')
+    d.present('ia')
+    found = {}
+    for role in g['players']:
+        items = d.wait(f'Yann dans le carnet de {role}', lambda: (lambda items: items if any(
+            e.get('codex_ref') == YANN for e in items) else None)(notebook(d, 'ia', role)), timeout=60, every=3)
+        yann = next(e for e in items if e.get('codex_ref') == YANN)
+        if yann.get('source') != 'automatic' or yann.get('kind') != 'npc' or 'Yann' not in (yann.get('title') or ''):
+            raise Failed(f"entrée de Yann chez {role} : {json.dumps(yann, ensure_ascii=False)[:200]}")
+        if any(e.get('codex_ref') == CORENTIN_REF for e in items):
+            raise Failed(f'la fiche de Corentin, gardée au MJ, est dans le carnet de {role}')
+        if any(secret in json.dumps(items, ensure_ascii=False) for secret in SECRETS):
+            raise Failed(f'un secret du MJ est dans le carnet de {role}')
+        found[role] = (yann['title'], sum(e.get('source') == 'automatic' for e in items))
+    return '; '.join(f"« {title} » noté seul chez {role} ({count} entrée(s) automatique(s))" for role, (title, count)
+                     in found.items()) + ' ; ni fiche de Corentin ni secret du MJ'
+
+
+def check_notebook_dictation(d):
+    """Note dictée (CJ-1, CJ-10, CJ-11) : la dictée remplit le brouillon, enregistré côté serveur au fil de l'eau (une
+    coupure ne le perd pas) ; la note enregistrée l'efface, et se retrouve en cherchant « INCENDIE »."""
+    g, role = d.games['mj'], 'joueur1'
+    title, text = NOTE
+    d.note('dictée', role=role)
+    for part in (text[:len(text) // 2], text):  # la dictée arrive par morceaux, chacun enregistré
+        d.table('mj', role, 'PUT', '/notebook/drafts', {'kind': 'note', 'title': title, 'content': part},
+                what='brouillon de la note dictée')
+    drafts = d.table('mj', role, 'GET', '/notebook/drafts', what='brouillons relus').get('items') or []
+    if not any(x.get('entry_id') is None and x.get('content') == text for x in drafts):
+        raise Failed('note en cours perdue : le brouillon relu n’a pas le texte dicté')
+    entry = d.table('mj', role, 'POST', '/notebook', {'operation_id': str(uuid4()), 'kind': 'note', 'title': title,
+                                                      'content': text, 'from_draft': True}, what='note enregistrée')
+    if entry.get('visibility') != 'private' or entry.get('source') != 'player':
+        raise Failed(f"note enregistrée {entry.get('visibility')}, source {entry.get('source')} : privée attendue")
+    g['carnet'] = {'note': entry}
+    if any(x.get('entry_id') is None for x in d.table('mj', role, 'GET', '/notebook/drafts').get('items') or []):
+        raise Failed('brouillon resté après l’enregistrement de la note')
+    hits = notebook(d, 'mj', role, q='INCENDIE')
+    if entry['id'] not in {e.get('id') for e in hits}:
+        raise Failed(f'recherche « INCENDIE » : {len(hits)} entrée(s), sans la note dictée')
+    return "note dictée en 2 morceaux enregistrés, relue au brouillon, enregistrée privée ; « INCENDIE » la retrouve"
+
+
+def check_notebook_document(d):
+    """Document remis par le MJ (CJ-4, CJ-8, CJ-10) : la lettre arrive dans les documents du seul destinataire ; la
+    recherche « incendie » retrouve la note et la lettre ; partagée d'un geste, la lettre est au carnet de groupe."""
+    g = d.games['mj']
+    note = (g.get('carnet') or {}).get('note')
+    if not note:
+        raise Failed('note dictée absente (étape carnet-note)')
+    title, text = LETTER
+    d.note('document', role='joueur1')
+    d.table('mj', g['gm'], 'POST', '/chat', {'operation_id': str(uuid4()), 'text': text, 'to': g['characters']['joueur1'],
+                                             'document_title': title}, what='lettre remise par le MJ')
+    letter = next((e for e in notebook(d, 'mj', 'joueur1', kind='document') if e.get('title') == title), None)
+    if not letter or letter.get('source') != 'gm' or letter.get('visibility') != 'private' or letter.get('content') != text:
+        raise Failed(f"lettre absente ou altérée dans les documents de joueur1 : {json.dumps(letter, ensure_ascii=False)[:200]}")
+    if any(e.get('id') == letter['id'] for e in notebook(d, 'mj', 'joueur2') + notebook(d, 'mj', 'joueur2', 'group')):
+        raise Failed('lettre lue par joueur2 avant d’être partagée')
+    hits = {e.get('id') for e in notebook(d, 'mj', 'joueur1', q='incendie')}
+    if not {note['id'], letter['id']} <= hits:
+        raise Failed(f'recherche « incendie » : {len(hits)} entrée(s), sans la note ou la lettre')
+    d.table('mj', 'joueur1', 'PATCH', f'/notebook/{entry_uuid(letter)}', {
+        'expected_version': letter['version'], 'visibility': 'group'}, what='lettre partagée au groupe')
+    if not any(e.get('id') == letter['id'] and e.get('content') == text for e in notebook(d, 'mj', 'joueur2', 'group')):
+        raise Failed('lettre partagée absente du carnet de groupe de joueur2')
+    g['carnet']['letter'] = letter
+    return f"« {title} » au seul carnet de joueur1 ; « incendie » retrouve la note et la lettre ; partagée, lue par joueur2"
+
+
+def check_notebook_private(d):
+    """Carnet privé (CJ-6, tests par rôle) : la note privée de joueur1 est refusée au MJ (entrée, carnet, écran du
+    carnet) et à joueur2, et n'est jamais dans le carnet de groupe, la seule route que lit le MJ IA (CJ-12)."""
+    g = d.games['mj']
+    note, letter = ((g.get('carnet') or {}).get(k) for k in ('note', 'letter'))
+    if not note or not letter:
+        raise Failed('note dictée ou lettre partagée absente (étapes carnet-note et carnet-document)')
+    owner = d.character_id('mj', 'joueur1')
+    probes = ((g['gm'], 'characters', f'/api/v1/notebook/{entry_uuid(note)}', "le MJ lit l'entrée"),
+              (g['gm'], 'characters', f'/api/v1/characters/{owner}/notebook', 'le MJ lit le carnet de joueur1'),
+              (g['gm'], 'table', f"/api/v1/sessions/{g['session']}/notebook", "le MJ ouvre l'écran du carnet"),
+              ('joueur2', 'characters', f'/api/v1/notebook/{entry_uuid(note)}', "joueur2 lit l'entrée"),
+              ('joueur2', 'characters', f'/api/v1/characters/{owner}/notebook', 'joueur2 lit le carnet de joueur1'))
+    for path in {path for _, service, path, _ in probes if service == 'characters'}:  # témoin : ces routes existent
+        status, value = d.team['joueur1'].api('GET', 'characters', path)
+        if status != 200 or NOTE[1] not in json.dumps(value, ensure_ascii=False):
+            raise Failed(f'joueur1 ne relit pas sa note ({path.split("/notebook")[0]}…) : HTTP {status}')
+    for role, service, path, what in probes:
+        status, value = d.team[role].api('GET', service, path)
+        if status not in (403, 404) or NOTE[1] in json.dumps(value, ensure_ascii=False):
+            raise Failed(f'{what} : HTTP {status}')
+    if any(e.get('id') == note['id'] for e in notebook(d, 'mj', 'joueur2') + notebook(d, 'mj', 'joueur2', 'group')):
+        raise Failed('note privée de joueur1 dans le carnet de joueur2')
+    campaign = g['campaign'].removeprefix('campaign/')
+    group = d.call(g['gm'], 'GET', 'characters', f'/api/v1/campaigns/{campaign}/notebook?limit=200',
+                   what='carnet de groupe lu par le MJ').get('items') or []
+    if any(e.get('id') == note['id'] for e in group):
+        raise Failed('note privée de joueur1 dans le carnet de groupe (la route du MJ IA)')
+    if not any(e.get('id') == letter['id'] for e in group):
+        raise Failed('lettre partagée absente du carnet de groupe lu par le MJ')
+    return (f'note privée refusée au MJ (entrée, carnet, écran) et à joueur2 ({len(probes)} accès, 403/404) ; '
+            f'carnet de groupe lu par le MJ : {len(group)} entrée(s), la lettre sans la note privée')
+
+
+def check_notebook_ai(d):
+    """Le MJ IA lit le carnet de groupe (CJ-12) : un joueur l'évoque en jouant ; la narration cite la note partagée,
+    jamais la note privée écrite à côté. Le refus côté serveur est vérifié par `carnet-prive`."""
+    g = d.games['ia']
+    if 'gm_session' not in g:
+        raise Failed('séance non close (étape fin-recapitulatif)')
+    d.present('ia')
+    for title, visibility in ((GROUP_NOTE, 'group'), (PRIVATE_NOTE, 'private')):
+        d.table('ia', 'joueur1', 'POST', '/notebook', {'operation_id': str(uuid4()), 'kind': 'note', 'title': title,
+                                                       'content': title, 'visibility': visibility},
+                what=f'note {visibility} de joueur1')
+    status, texts = ai_action(d, 'joueur2', READ_NOTEBOOK)
+    if status != 'completed':
+        raise Failed(f'tour du MJ IA {status}')
+    said = ' '.join(texts)
+    if 'botte' in said.casefold():
+        raise Failed(f'le MJ IA cite la note privée de joueur1 : « {said[:200]} »')
+    if 'barque grise' not in said.casefold():
+        raise Failed(f'le MJ IA ne cite pas le carnet de groupe : « {said[:200]} »')
+    cited = said[max(0, said.casefold().find('carnet') - 60):][:200]
+    return f"narration : « …{cited} » ; la note privée n'y est pas"
+
+
 def check_tavern_ambiance(d):
     """Pupitre d'ambiance, lot 5 (§13, PA-8, PA-9) : le MJ humain choisit « Taverne animée » et la verrouille ; un
     changement de mode ne la change plus ; libérée, l'ambiance suit de nouveau la partie (mode d'origine rendu)."""
@@ -1536,6 +1692,11 @@ CHECKS = {
     'xp-montee': ('mj', 'mj', check_xp_level_up),
     'fin-recapitulatif': ('ia', 'ia', check_recap),
     'fin-memoire': ('ia', 'ia', check_memory),
+    'carnet-pnj': ('ia', 'ia', check_notebook_npc),
+    'carnet-note': ('mj', 'mj', check_notebook_dictation),
+    'carnet-document': ('mj', 'mj', check_notebook_document),
+    'carnet-prive': ('mj', 'mj', check_notebook_private),
+    'carnet-mj-ia': ('ia', 'ia', check_notebook_ai),
 }
 
 
@@ -1734,11 +1895,13 @@ def run_local(seed, broken, captures, out, paid=None):
     reason = missing_reason()
     if reason:
         raise Refused(reason)
-    env = {'GM_AGENTS_MEMORY_SWEEP_S': '10'}
+    # Projection joueur du codex : sans elle, gm-agents ne lit aucune fiche et n'écrit aucune entrée automatique du
+    # carnet (passage carnet), comme la surcharge de la préprod.
+    env = {'GM_AGENTS_MEMORY_SWEEP_S': '10', 'GM_AGENTS_CODEX_PLAYER_VIEW': 'projection'}
     if paid:
         for name in [n for n in os.environ if n.startswith('ANTHROPIC_')]:  # ex. en-têtes de la session de l'agent
             del os.environ[name]
-        env = claude.gm_env(*paid[:2], paid[3]) | {'ANTHROPIC_API_KEY': paid[2]}
+        env = env | claude.gm_env(*paid[:2], paid[3]) | {'ANTHROPIC_API_KEY': paid[2]}
     out.mkdir(mode=0o700, parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix='pile-', dir=out))
     # Banque de sons de la pile (catalogue de l'opérateur) : celle de la démo d'origine, dont les ambiances sont celles

@@ -34,10 +34,10 @@ codex déployé ne sert pas la démo.
 (aucune clé, coût nul), et vérifie chaque étape des passages activés. Deux parties, comme celles de `preprod seed` :
 
 - **MJ IA** (`preprod-hote`) : scène préparée du quai, ambiance, narration, garde-fous de table, fin de séance,
-  mémoire de campagne ;
+  mémoire de campagne, entrées automatiques du carnet et carnet de groupe lu par le MJ IA ;
 - **MJ humain** (`preprod-mj`, ici un MJ simulé) : réplique de Corentin avec sa voix, indice, taverne verrouillée au
   pupitre d'ambiance, tables aléatoires, brouillard, jet caché,
-  combat (initiative, attaque, zone, mesure des distances, portée et « Demander au MJ », état), butin, murs et lumière. Les commandes de règles sont celles d'un MJ humain : le faux
+  combat (initiative, attaque, zone, mesure des distances, portée et « Demander au MJ », état), butin, murs et lumière, carnet du joueur (note dictée, lettre remise par le MJ, carnet privé). Les commandes de règles sont celles d'un MJ humain : le faux
   fournisseur ne fait aucune mécanique.
 
 La mise en place est automatique : préparation du scénario, portrait et voix de Corentin confirmés (réplique fétiche
@@ -119,6 +119,20 @@ joueur), puis il le relance. Il tire ensuite « Rumeurs du Noroît », table de 
 (`random_tables`, `preprod seed`), et la montre sur la télé : les écrans la reçoivent en direct, et les joueurs la lisent au journal public de la séance
 (hub) avec le nom de la table et le dé, rien d'autre ; aucun tirage non montré n'y figure pour eux. Enfin joueur1 refuse en privé le thème « Araignées et insectes » pour cette campagne : en 16 tirages,
 la rumeur des araignées ne sort jamais, le MJ ne peut pas la choisir, et la médiane d'un tirage reste sous une seconde.
+
+**Carnet du joueur** (passage `carnet`, YVE-402). Après la séance au MJ IA, Yann le passeur, rencontré au quai et
+montrable aux joueurs, est noté seul dans le carnet de chaque joueur présent par la passe de mémoire de gm-agents ;
+Corentin, que le codex garde au MJ dans cet univers, n'y entre pas par sa fiche, et aucun secret du MJ n'y figure. La
+démo ouvre pour cela la projection joueur du codex à gm-agents (`GM_AGENTS_CODEX_PLAYER_VIEW=projection`, surcharges
+`deploy/preprod/recette-demo.yaml` et `recette-claude.yaml`, pile locale) : sans elle, aucune entrée automatique. Dans la
+partie au MJ humain, joueur1 dicte une note : son brouillon est enregistré à chaque morceau, puis la note, privée, se
+retrouve en cherchant « INCENDIE ». Le MJ remet une lettre scellée à joueur1 par un message privé (`POST /chat` avec
+`document_title`, comme la case « Remettre comme document ») : elle n'arrive que dans son carnet, « incendie » retrouve
+la note et la lettre, et la lettre partagée au groupe se lit chez joueur2. La note privée est refusée au MJ (entrée,
+carnet, écran du carnet) et à joueur2, et absente du carnet de groupe, seule route que lit le MJ IA (la démo n'a pas de jeton de service : le refus de `service/gm-agents` est couvert par les tests par rôle de rpg-characters). Enfin, dans la
+partie au MJ IA, joueur1 écrit une note de groupe et une note privée, joueur2 évoque le carnet en jouant : le faux
+fournisseur lit le carnet de groupe (`read_group_notebook`) et la narration cite la note partagée, jamais la privée. La
+dictée au micro du téléphone elle-même (API vocale du navigateur) reste à essayer à la main.
 
 ## Nouvel hôte de bout en bout (lot 7)
 

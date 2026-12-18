@@ -27,3 +27,11 @@ def test_preprod_uses_fake_providers_only():
     assert {OVERLAY[n] for n in ('GM_AGENTS_PREPARER_SPEECH_PROVIDER', 'GM_AGENTS_PREPARER_IMAGE_PROVIDER',
                                  'GM_AGENTS_PREPARER_SOUND_PROVIDER')} == {'fake-speech', 'fake-image', 'fake-sound-bank'}
     assert OVERLAY['LLM_PROVIDER'] == 'fake'
+
+
+def test_player_projection_on_for_the_notebook_passage():
+    # Carnet du joueur (YVE-402) : sans la projection joueur du codex, gm-agents n'écrit aucune entrée automatique.
+    assert OVERLAY['GM_AGENTS_CODEX_PLAYER_VIEW'] == 'projection'
+    claude = yaml.safe_load((ROOT / 'deploy/preprod/recette-claude.yaml').read_text())['services']['rpg-gm-agents']
+    assert claude['environment']['GM_AGENTS_CODEX_PLAYER_VIEW'] == 'projection'
+    assert "'GM_AGENTS_CODEX_PLAYER_VIEW': 'projection'" in (ROOT / 'scripts/recette-demo.py').read_text()

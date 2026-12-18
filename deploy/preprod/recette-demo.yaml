@@ -12,6 +12,9 @@ services:
       GM_AGENTS_FREE_ONLY: "false"
       # Passage de fin de séance de la mémoire relevé toutes les 10 s (120 s par défaut) : la démo l'attend.
       GM_AGENTS_MEMORY_SWEEP_S: "10"
+      # Projection joueur du codex (fiches révélées aux joueurs seulement) : sans elle, gm-agents n'écrit aucune entrée
+      # automatique du carnet du joueur (passage carnet).
+      GM_AGENTS_CODEX_PLAYER_VIEW: projection
       # Médias des éléments préparés (image, voix, ambiance de la scène du quai), comme la pile de la CI
       # (recette/support/stack.py) : sans eux, l'image et la musique restent « en cours » et la scène n'est jamais prête
       # (YVE-289). Fournisseurs factices, coût nul ; la préprod n'a pas de banque de sons réelle : banque factice.
