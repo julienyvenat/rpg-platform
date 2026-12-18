@@ -1609,7 +1609,8 @@ def check_notebook_ai(d):
         raise Failed(f'le MJ IA cite la note privée de joueur1 : « {said[:200]} »')
     if 'barque grise' not in said.casefold():
         raise Failed(f'le MJ IA ne cite pas le carnet de groupe : « {said[:200]} »')
-    return f"narration : « {said[:160]} » ; la note privée n'y est pas"
+    cited = said[max(0, said.casefold().find('carnet') - 60):][:200]
+    return f"narration : « …{cited} » ; la note privée n'y est pas"
 
 
 def check_tavern_ambiance(d):
