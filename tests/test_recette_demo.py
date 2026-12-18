@@ -1636,7 +1636,8 @@ def test_le_carnet_retrouve_la_note_dictee_et_la_lettre_partagee_et_garde_la_not
     book = FakeBook()
     d = notebook_demo(book)
     refused = type('Member', (), {'api': lambda self, *a: (404, {'error': {'code': 'not_found'}})})()
-    d.team = {'mj': refused, 'joueur2': refused}
+    owner = type('Member', (), {'api': lambda self, *a: (200, {'items': book.entries[:1]})})()
+    d.team = {'mj': refused, 'joueur2': refused, 'joueur1': owner}
     d.call = lambda role, method, service, path, **kw: {'items': [e for e in book.entries if e['visibility'] == 'group']}
     assert '« INCENDIE » la retrouve' in rd.check_notebook_dictation(d)
     assert book.drafts == {} and book.entries[0]['visibility'] == 'private'
@@ -1645,6 +1646,9 @@ def test_le_carnet_retrouve_la_note_dictee_et_la_lettre_partagee_et_garde_la_not
     assert 'la lettre sans la note privée' in rd.check_notebook_private(d)
     d.team['joueur2'] = type('Member', (), {'api': lambda self, *a: (200, {'content': rd.NOTE[1]})})()
     with pytest.raises(rd.Failed, match="joueur2 lit l'entrée : HTTP 200"):
+        rd.check_notebook_private(d)
+    d.team['joueur2'], d.team['joueur1'] = refused, refused  # route mal écrite : le témoin le dit
+    with pytest.raises(rd.Failed, match='joueur1 ne relit pas sa note'):
         rd.check_notebook_private(d)
 
 

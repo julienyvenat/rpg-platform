@@ -129,7 +129,7 @@ partie au MJ humain, joueur1 dicte une note : son brouillon est enregistré à c
 retrouve en cherchant « INCENDIE ». Le MJ remet une lettre scellée à joueur1 par un message privé (`POST /chat` avec
 `document_title`, comme la case « Remettre comme document ») : elle n'arrive que dans son carnet, « incendie » retrouve
 la note et la lettre, et la lettre partagée au groupe se lit chez joueur2. La note privée est refusée au MJ (entrée,
-carnet, écran du carnet) et à joueur2, et absente du carnet de groupe, seule route que lit le MJ IA. Enfin, dans la
+carnet, écran du carnet) et à joueur2, et absente du carnet de groupe, seule route que lit le MJ IA (la démo n'a pas de jeton de service : le refus de `service/gm-agents` est couvert par les tests par rôle de rpg-characters). Enfin, dans la
 partie au MJ IA, joueur1 écrit une note de groupe et une note privée, joueur2 évoque le carnet en jouant : le faux
 fournisseur lit le carnet de groupe (`read_group_notebook`) et la narration cite la note partagée, jamais la privée. La
 dictée au micro du téléphone elle-même (API vocale du navigateur) reste à essayer à la main.

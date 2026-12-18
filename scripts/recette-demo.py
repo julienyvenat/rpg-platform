@@ -1573,6 +1573,10 @@ def check_notebook_private(d):
               (g['gm'], 'table', f"/api/v1/sessions/{g['session']}/notebook", "le MJ ouvre l'écran du carnet"),
               ('joueur2', 'characters', f'/api/v1/notebook/{entry_uuid(note)}', "joueur2 lit l'entrée"),
               ('joueur2', 'characters', f'/api/v1/characters/{owner}/notebook', 'joueur2 lit le carnet de joueur1'))
+    for path in {path for _, service, path, _ in probes if service == 'characters'}:  # témoin : ces routes existent
+        status, value = d.team['joueur1'].api('GET', 'characters', path)
+        if status != 200 or NOTE[1] not in json.dumps(value, ensure_ascii=False):
+            raise Failed(f'joueur1 ne relit pas sa note ({path.split("/notebook")[0]}…) : HTTP {status}')
     for role, service, path, what in probes:
         status, value = d.team[role].api('GET', service, path)
         if status not in (403, 404) or NOTE[1] in json.dumps(value, ensure_ascii=False):
@@ -1592,7 +1596,7 @@ def check_notebook_private(d):
 
 def check_notebook_ai(d):
     """Le MJ IA lit le carnet de groupe (CJ-12) : un joueur l'évoque en jouant ; la narration cite la note partagée,
-    jamais la note privée écrite à côté."""
+    jamais la note privée écrite à côté. Le refus côté serveur est vérifié par `carnet-prive`."""
     g = d.games['ia']
     if 'gm_session' not in g:
         raise Failed('séance non close (étape fin-recapitulatif)')
