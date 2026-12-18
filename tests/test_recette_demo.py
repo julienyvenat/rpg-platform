@@ -1,7 +1,7 @@
 """Démo de recette jouée par des joueurs simulés (CDC « Parcours jusqu'à la première séance et démo de recette », lot 1).
 
 Aucun service, conteneur ni réseau : les vérifications sont remplacées par des fausses, la table par un faux qui demande
-des dés, docker par un faux exécuteur. Le jeu réel des 36 étapes se rejoue sur la pile locale :
+des dés, docker par un faux exécuteur. Le jeu réel des 41 étapes se rejoue sur la pile locale :
 `scripts/recette-demo.py local` (docs/demo-de-recette.md).
 """
 import contextlib
@@ -27,7 +27,7 @@ STEPS = rd.checklist()
 DEMO = {'scenario': 'scenario/phare-des-brumes',
         'passages': [{'id': p, 'enabled': p != 'pupitre', 'title': {'fr': p.title(), 'en': p}}
                      for p in ('arrivee', 'garde-fous', 'taverne', 'sentier', 'porte', 'combat', 'effets-de-combat', 'butin',
-                               'inventaire-de-groupe', 'vision', 'xp', 'fin', 'tables-aleatoires', 'pupitre')]}
+                               'inventaire-de-groupe', 'vision', 'xp', 'fin', 'tables-aleatoires', 'carnet', 'pupitre')]}
 
 
 def demo(**kw):
@@ -1559,3 +1559,104 @@ def test_chaque_etape_de_la_partie_au_mj_humain_renouvelle_la_presence_de_ses_jo
                ('joueur1', 'PUT', 'hub', presence, {'character_ref': 'characters:character/a'}),
                ('joueur2', 'PUT', 'hub', presence, {'character_ref': 'characters:character/b'})]
     assert log == [*renewed, ('étape', 'butin-objet'), *renewed, ('étape', 'inventaire-de-groupe-partage')]
+
+
+# ------------------------------------------------------------------------------------------------ carnet du joueur
+class FakeBook:
+    """Carnet tenu par rpg-characters, vu par l'écran du carnet (relais de la table) et par les accès directs."""
+
+    def __init__(self, leak=None):
+        self.entries, self.drafts, self.leak = [], {}, leak or set()
+
+    def add(self, owner, title, content, *, source='player', kind='note', visibility='private', codex_ref=None):
+        entry = {'id': f'notebook-entry/00000000-0000-4000-8000-{len(self.entries):012d}', 'owner': owner, 'kind': kind,
+                 'title': title, 'content': content, 'source': source, 'visibility': visibility, 'version': 1,
+                 'codex_ref': codex_ref}
+        self.entries.append(entry)
+        return entry
+
+    def table(self, game, role, method, path, body=None, **kw):
+        route, _, query = path.partition('?')
+        params = dict(p.split('=', 1) for p in query.split('&') if p)
+        if route == '/notebook/drafts':
+            if method == 'PUT':
+                self.drafts[role] = body
+            return {'items': [{'entry_id': None, **self.drafts[role]}] if role in self.drafts else []}
+        if route == '/notebook' and method == 'POST':
+            if body.pop('from_draft', False):
+                self.drafts.pop(role, None)
+            return self.add(role, body['title'], body['content'], visibility=body.get('visibility', 'private'))
+        if route == '/chat':
+            return self.add(body['to'].rsplit('/', 1)[1], body['document_title'], body['text'], source='gm', kind='document')
+        if route.startswith('/notebook/') and method == 'PATCH':
+            entry = next(e for e in self.entries if e['id'].endswith(route.rsplit('/', 1)[1]))
+            entry['visibility'] = body['visibility']
+            return entry
+        assert route == '/notebook' and method == 'GET', path
+        seen = [e for e in self.entries if (e['visibility'] == 'group' if params['scope'] == 'group' else e['owner'] == role)
+                or (e['title'] in self.leak and role != e['owner'])]
+        word = rd.re.sub('[ÉE]', 'e', params.get('q', '').lower())
+        return {'items': [e for e in seen if word in (e['title'] + e['content']).lower().replace('é', 'e')
+                          and params.get('kind', e['kind']) == e['kind']]}
+
+
+def notebook_demo(book):
+    d = demo()
+    d.table = book.table
+    d.games['mj'] = {'gm': 'mj', 'players': ['joueur1', 'joueur2'], 'session': 's', 'campaign': 'campaign/c',
+                     'characters': {'joueur1': 'characters:character/joueur1', 'joueur2': 'characters:character/joueur2'}}
+    return d
+
+
+def test_le_carnet_retrouve_la_note_dictee_et_la_lettre_partagee_et_garde_la_note_privee():
+    book = FakeBook()
+    d = notebook_demo(book)
+    refused = type('Member', (), {'api': lambda self, *a: (404, {'error': {'code': 'not_found'}})})()
+    d.team = {'mj': refused, 'joueur2': refused}
+    d.call = lambda role, method, service, path, **kw: {'items': [e for e in book.entries if e['visibility'] == 'group']}
+    assert '« INCENDIE » la retrouve' in rd.check_notebook_dictation(d)
+    assert book.drafts == {} and book.entries[0]['visibility'] == 'private'
+    assert 'partagée, lue par joueur2' in rd.check_notebook_document(d)
+    assert [e['visibility'] for e in book.entries] == ['private', 'group']
+    assert 'la lettre sans la note privée' in rd.check_notebook_private(d)
+    d.team['joueur2'] = type('Member', (), {'api': lambda self, *a: (200, {'content': rd.NOTE[1]})})()
+    with pytest.raises(rd.Failed, match="joueur2 lit l'entrée : HTTP 200"):
+        rd.check_notebook_private(d)
+
+
+def test_une_lettre_lue_par_un_autre_joueur_avant_d_etre_partagee_fait_echouer_l_etape():
+    book = FakeBook(leak={rd.LETTER[0]})
+    d = notebook_demo(book)
+    rd.check_notebook_dictation(d)
+    with pytest.raises(rd.Failed, match='lue par joueur2 avant'):
+        rd.check_notebook_document(d)
+
+
+def test_le_pnj_rencontre_est_note_seul_sans_fiche_gardee_au_mj_ni_secret(monkeypatch):
+    book = FakeBook()
+    d = notebook_demo(book)
+    d.games['ia'] = {**d.games['mj'], 'gm_session': 'g'}
+    monkeypatch.setattr(d, 'present', lambda game: None)
+    for role in ('joueur1', 'joueur2'):
+        book.add(role, 'Yann le passeur', 'Rencontré pendant la séance.', source='automatic', kind='npc', codex_ref=rd.YANN)
+    assert '« Yann le passeur » noté seul chez joueur2' in rd.check_notebook_npc(d)
+    book.add('joueur2', 'Corentin', rd.SECRETS[0], source='automatic', kind='npc', codex_ref=rd.CORENTIN_REF)
+    with pytest.raises(rd.Failed, match='Corentin, gardée au MJ'):
+        rd.check_notebook_npc(d)
+
+
+def test_le_mj_ia_cite_le_carnet_de_groupe_jamais_la_note_privee(monkeypatch):
+    book = FakeBook()
+    d = notebook_demo(book)
+    d.games['ia'] = {**d.games['mj'], 'gm_session': 'g'}
+    monkeypatch.setattr(d, 'present', lambda game: None)
+    said = ['Elarion se souvient de ce que le groupe a noté dans son carnet : « Yann doit nous prêter sa barque grise ».']
+    monkeypatch.setattr(rd, 'ai_action', lambda d, role, text: ('completed', said))
+    assert 'barque grise' in rd.check_notebook_ai(d)
+    assert [(e['title'], e['visibility']) for e in book.entries] == [(rd.GROUP_NOTE, 'group'), (rd.PRIVATE_NOTE, 'private')]
+    said[0] += " « Pièce d'or cachée dans ma botte »"
+    with pytest.raises(rd.Failed, match='note privée'):
+        rd.check_notebook_ai(d)
+    said[0] = 'Une narration sans le carnet.'
+    with pytest.raises(rd.Failed, match='ne cite pas le carnet de groupe'):
+        rd.check_notebook_ai(d)

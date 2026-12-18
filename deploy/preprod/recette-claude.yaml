@@ -25,6 +25,8 @@ services:
       MAX_TOKENS_PER_TURN: ${RECETTE_MAX_TOKENS_PER_TURN:?}
       MAX_TOKENS_PER_SESSION: ${RECETTE_MAX_TOKENS_PER_SESSION:?}
       GM_AGENTS_MEMORY_SWEEP_S: ${RECETTE_GM_AGENTS_MEMORY_SWEEP_S:?}
+      # Projection joueur du codex : entrées automatiques du carnet du joueur (démo de recette, passage carnet).
+      GM_AGENTS_CODEX_PLAYER_VIEW: projection
       # Alertes de budget à 50 % et 80 % (lot 3) : remises à Julien par Paperclip si le .env de la préprod les pose.
       LLM_ALERT_PAPERCLIP_URL: ${LLM_ALERT_PAPERCLIP_URL:-}
       LLM_ALERT_PAPERCLIP_KEY: ${LLM_ALERT_PAPERCLIP_KEY:-}
