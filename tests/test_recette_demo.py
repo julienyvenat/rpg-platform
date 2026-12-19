@@ -753,6 +753,68 @@ def test_un_theme_refuse_par_un_joueur_n_est_jamais_tire_ni_choisi():
             rd.check_random_line(random_tables_demo(RandomTablesStack(**broken)))
 
 
+class MudTable:
+    """Combat sur la carte 20 × 10 sans murs (Mesure des distances, lot 4) : la boue dessinée par le MJ compte double pour
+    la magicienne (9 m de déplacement) ; `free` : la table ne compterait pas la boue ; `leak` : la joueuse recevrait les
+    contours du MJ ; `lax` : la table laisserait passer un pas au-delà du restant ; `free_move` : le trajet compterait la
+    boue, pas le déplacement."""
+
+    def __init__(self, free=False, leak=False, lax=False, free_move=False):
+        self.free, self.leak, self.lax, self.free_move, self.calls = free, leak, lax, free_move, []
+        self.active, self.moved, self.mud, self.at = 'token/bandit', 0.0, [], (7, 4)
+
+    def __call__(self, game, role, method, path, body=None, accepted=(200, 201), **kw):
+        self.calls.append((role, method, path, body))
+        mud = {3, 4} if self.mud else set()
+        if path == '/combat/next':
+            self.active, self.moved = 'token/a' if self.active == 'token/bandit' else 'token/bandit', 0.0
+        elif path == '/terrain':
+            self.mud = body['difficult_terrain']
+        elif '/path?' in path:
+            x = int(path.split('x=')[1].split('&')[0])
+            cells = x - self.at[0]
+            extra = 0 if self.free else len([c for c in range(self.at[0] + 1, x + 1) if c in mud])
+            return {'path': [[c, 4] for c in range(self.at[0], x + 1)], 'cells': cells, 'movement_cells': cells + extra}
+        elif path.endswith('/move'):
+            x = body['x']
+            if not body.get('override_speed'):
+                cells = x - self.at[0] + (0 if self.free or self.free_move else len([c for c in range(self.at[0] + 1, x + 1) if c in mud]))
+                if self.moved + 5 * cells > 30 and not self.lax:
+                    assert 409 in accepted
+                    return {'error': {'code': 'movement_exceeded', 'request_id': 'r'}}
+                self.moved += 5 * cells
+            self.at = (x, body['y'])
+            return {}
+        if method != 'GET':
+            return {}
+        state = {'version': 5, 'map': {'width': 20, 'height': 10, 'distance_per_cell': 5, 'unit': 'ft'},
+                 'tokens': [{'id': 'token/a', 'x': self.at[0], 'y': self.at[1]}],
+                 'combat': {'active_token_id': self.active, 'moved_ft': self.moved, 'order': [
+                     {'token_id': 'token/bandit', 'walk_speed_ft': 30}, {'token_id': 'token/a', 'walk_speed_ft': 30}]}}
+        if self.mud:
+            cells = ''.join('1' if x in mud else '0' for _ in range(10) for x in range(20))
+            state['difficult_terrain'] = {'cells': cells} | ({'zones': self.mud} if role == 'mj' or self.leak else {})
+        return state
+
+
+def test_dans_la_boue_le_deplacement_compte_double_et_un_pas_au_dela_du_restant_est_refuse():
+    """Mesure des distances, lot 4 (MD-4, MD-6, MD-15, MD-16) : le MJ dessine la boue en partie ; à son tour, la
+    magicienne la traverse : 3 cases à plat, 5 de déplacement ; il lui reste 1,5 m et un pas de plus est refusé ; la boue
+    est retirée et le pion remis en place."""
+    table = MudTable()
+    d = vision_demo(table)
+    assert rd.check_mud(d) == ('boue dessinée par le MJ en partie ; la magicienne la traverse : 3 cases à plat, 5 de '
+                               'déplacement (la boue compte double) ; reste 1,5 m, un pas au-delà est refusé')
+    assert [path for role, method, path, _ in table.calls if path == '/combat/next'] == ['/combat/next']
+    moves = [(role, body) for role, method, path, body in table.calls if path.endswith('/move')]
+    assert [role for role, body in moves if not body.get('override_speed')] == ['joueur1', 'joueur1']
+    assert table.mud == [] and table.at == (7, 4)  # rien ne reste pour la suite de la démo
+    for broken, message in ((dict(free=True), 'la boue ne compte pas double'), (dict(leak=True), 'contours'),
+                            (dict(lax=True), 'au-delà du déplacement restant'), (dict(free_move=True), 'au lieu de')):
+        with pytest.raises(rd.Failed, match=message):
+            rd.check_mud(vision_demo(MudTable(**broken)))
+
+
 class VisionTable:
     """Table d'une carte avec murs (passage « Murs et lumière ») : la vue de chaque joueur selon la porte et la lumière.
     `leak` : ce que la table enverrait à tort au joueur (`gwen`, porte `secret`e, clé `dc`)."""
