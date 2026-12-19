@@ -1,5 +1,7 @@
 # Banc d'essai GTX 1080 (lot 0, identité des PNJ)
 
+Ce dossier contient deux bancs : celui des PNJ (voix et portraits) puis, plus bas, celui de la saisie vocale (Whisper).
+
 Mesure sur la vraie carte, avant tout développement du fournisseur local de rpg-media :
 
 - **Voix** : Qwen3-TTS VoiceDesign 1.7B (conception d'une voix à partir d'une description), Base 0.6B et Base 1.7B (clonage de cette voix sur des répliques), en français, en fp32 et en fp16.
@@ -48,3 +50,59 @@ Le choix proposé dans `rapport.md` ne tient compte que de la vitesse et de la m
 ## Tests
 
 La logique d'agrégation, de choix et d'estimation est testée sans GPU : `python -m pytest tests/test_gpu_bench.py` depuis la racine du dépôt.
+
+# Banc Whisper (lot 0, saisie vocale)
+
+Mesure, sur la même carte et avec la même image Docker, de quoi choisir le modèle de transcription de la saisie vocale (CDC « Saisie vocale avec Whisper », SV-4, SV-6, SV-8) :
+
+- **Modèles** : faster-whisper (CTranslate2) `small`, `medium` et `large-v3-turbo`, en int8 et en float32 sur la carte, puis en int8 sur le processeur (dernier recours).
+- **Vitesse** : temps par phrase de 3 à 8 s, à froid (chargement + première phrase) et à chaud (p50, p95, max) ; cible 1 à 2 s, seuil 4 s.
+- **Qualité** : taux d'erreur de mots et noms propres inventés retrouvés, calculés automatiquement, avec et sans le vocabulaire de l'univers (`initial_prompt`, `hotwords`), en français et en anglais, sur une voix propre et bruitée.
+- **Mémoire** : VRAM de chaque cas, puis Whisper chargé **à côté** du modèle de voix (Qwen3-TTS 1.7B Base fp32) ou d'images (SD 1.5 fp32) du serveur GPU local : tiennent-ils ensemble, et sinon combien coûte une permutation (décharger l'un, charger l'autre) ?
+
+Le corpus est synthétisé une fois par Qwen3-TTS VoiceDesign (deux voix par langue, ~25 min au premier lancement) et gardé dans le volume du cache Docker. Les phrases à transcrire passent en mémoire : le banc n'écrit aucun autre audio.
+
+## Lancer
+
+Mêmes prérequis que le banc des PNJ ci-dessus. Dans PowerShell, depuis ce dossier :
+
+```powershell
+.\run-whisper.ps1
+```
+
+Si PowerShell refuse le script : `powershell -ExecutionPolicy Bypass -File .\run-whisper.ps1`. Compter ~30 min de corpus et de téléchargement (~4 Go de modèles Whisper) au premier lancement, puis 1 à 2 h de mesures. Le script se termine par un fichier `resultats-whisper-AAAAMMJJ-HHMM.zip` (rapport et mesures, **sans audio**) à joindre à la tâche YVE-415.
+
+Sous Linux : `docker compose build && docker compose run --rm --entrypoint python3 bench -m gpubench.whisper_run`.
+
+## Enregistrements réels (facultatif)
+
+Pour mesurer aussi une vraie voix et un vrai micro, enregistre tout ou partie des phrases ci-dessous (dictaphone Windows ou téléphone) et range chaque fichier dans `enregistrements/` sous le nom de la phrase : `enregistrements/fr-04.m4a`, `enregistrements/en-02.wav`… (wav, m4a, mp3, ogg ou flac). Ils sont transcrits en plus du corpus de synthèse et comptés à part dans le rapport ; ils restent sur ton PC (ni dans le zip, ni dans le dépôt).
+
+| Nom du fichier | Phrase à lire |
+|---|---|
+| `fr-01` | Je lance une boule de feu sur le gobelin à côté de Kaelthar. |
+| `fr-02` | On part vers Brumécueil avant la nuit, Ysolde garde l'arrière. |
+| `fr-03` | Je demande au tavernier s'il connaît la guilde des Vharnes. |
+| `fr-04` | Thalgrim, tu peux crocheter la serrure du coffre ? |
+| `fr-05` | Je fais un jet de perception pour fouiller la crypte d'Ostrevald. |
+| `fr-06` | J'attaque avec mon épée longue et j'ajoute mon bonus de force. |
+| `fr-07` | Est-ce que la prêtresse Mirwen accepte de nous soigner gratuitement ? |
+| `fr-08` | On négocie avec les marchands de Kel Doran, mais on ne paie pas plus que le prix du marché. |
+| `fr-09` | Je lance un sort de sommeil sur les kobolds près du pont. |
+| `fr-10` | Zéphyrine se cache derrière la colonne et prépare son arc. |
+| `fr-11` | Je bois une potion de soins et je recule derrière la porte. |
+| `fr-12` | Le seigneur Varkhos ment, j'en suis sûr, je fais un jet de perspicacité. |
+| `en-01` | I cast fireball at the goblins next to Kaelthar. |
+| `en-02` | We ride to Brumecueil before nightfall, Ysolde guards the rear. |
+| `en-03` | Thalgrim, can you pick the lock on that chest? |
+| `en-04` | I roll perception to search the crypt of Ostrevald. |
+| `en-05` | I attack with my longsword and add my strength bonus. |
+| `en-06` | Does the priestess Mirwen agree to heal us for free? |
+| `en-07` | Zephyrine hides behind the pillar and readies her bow. |
+| `en-08` | Lord Varkhos is lying, I roll insight. |
+
+## Résultats du banc Whisper
+
+`resultats/rapport-whisper.md` (tableaux et choix proposé), `rapport-whisper.json`, `cases/<cas>.json` (chaque phrase : texte reconnu, durée, erreurs), `logs/<cas>.log` et `console.log`. Le choix automatique retient le modèle GPU dont le p95 à chaud est sous la cible de 2 s (sinon sous le seuil de 4 s) avec le moins d'erreurs, puis la stratégie mémoire : résident, permutation à la demande, ou Whisper chargé pendant la séance.
+
+Tests sans GPU (CI) : `python -m pytest tests/test_whisper_bench.py`, qui fait aussi tourner tout le kit en mode simulé (`python -m gpubench.whisper_run --simulate --out <dossier> --corpus-dir <dossier>`).

@@ -4,3 +4,5 @@ safetensors
 numpy<2.3
 soundfile
 pillow
+# Banc Whisper (CTranslate2 4.x : CUDA 12 et cuDNN 9, fournis par l'image de base).
+faster-whisper==1.2.1
