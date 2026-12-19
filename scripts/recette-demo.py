@@ -1159,6 +1159,7 @@ def check_mud(d):
         d.gm_write('mj', 'POST', '/combat/next', {})
     if combat().get('active_token_id') != hero:
         raise Failed("le tour de la magicienne ne revient pas")
+    home = next(t for t in state_tokens(d, 'mj', gm) if t.get('id') == hero)
     d.gm_write('mj', 'POST', f'/tokens/{uuid}/move', {'x': 2, 'y': 4, 'override_speed': True})
     d.note('boue', role=role)
     d.gm_write('mj', 'PUT', '/terrain', {'difficult_terrain': [{'id': MUD, 'c': [.15, 0, .25, 0, .25, 1, .15, 1]}]})
@@ -1166,7 +1167,8 @@ def check_mud(d):
     terrain = state.get('difficult_terrain') or {}
     if 'zones' in terrain or MUD in json.dumps(state):
         raise Failed('les contours de la boue, réservés au MJ, sont envoyés à la joueuse')
-    if (terrain.get('cells') or '')[4 * 20 + 3:4 * 20 + 5] != '11':
+    width = state['map']['width']
+    if (terrain.get('cells') or '')[4 * width + 3:4 * width + 5] != '11':
         raise Failed(f"la boue n'est pas sur la carte de la joueuse : {terrain or 'aucune case'}")
     planned = d.table('mj', role, 'GET', f'/tokens/{uuid}/path?x=5&y=4', what='trajet proposé à la joueuse')
     if (planned.get('cells'), planned.get('movement_cells')) != (3, 5):
@@ -1189,7 +1191,7 @@ def check_mud(d):
     if (beyond.get('error') or {}).get('code') != 'movement_exceeded':
         raise Failed(f'un pas au-delà du déplacement restant ({left:g} pieds) est accepté')
     d.gm_write('mj', 'PUT', '/terrain', {'difficult_terrain': []})
-    d.gm_write('mj', 'POST', f'/tokens/{uuid}/move', {'x': 1, 'y': 4, 'override_speed': True})
+    d.gm_write('mj', 'POST', f'/tokens/{uuid}/move', {'x': home['x'], 'y': home['y'], 'override_speed': True})
     metres = f'{left * 0.3:g}'.replace('.', ',')
     return ('boue dessinée par le MJ en partie ; la magicienne la traverse : 3 cases à plat, 5 de déplacement (la boue '
             f'compte double) ; reste {metres} m, un pas au-delà est refusé')
