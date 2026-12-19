@@ -4,8 +4,8 @@ CDC « Intégration continue » v1.0 (CI-4, CI-9), lot 3. À chaque envoi sur Gi
 dépôt `rpg-*` lance deux workflows GitHub Actions, avec le faux fournisseur et sans aucun secret :
 
 - `tests` (`.github/workflows/tests.yml`) : la suite pytest du service (lot 0) ;
-- `verifications` (`.github/workflows/verifications.yml`) : son job `rapides` vérifie le style, les types et l'absence
-  de secret (lot 2).
+- `verifications` (`.github/workflows/verifications.yml`) : son job `rapides` vérifie le style, les types, l'absence
+  de secret (lot 2) et les dépendances vulnérables (Trivy : CRITIQUE corrigeable = échec, HAUTE = avertissement).
 
 La **protection de la branche `main`** rend ces vérifications **obligatoires** : une demande de fusion dont un test échoue
 ne peut pas être fusionnée, et personne ne peut contourner la règle, ni Julien ni un agent. Julien l'active lui-même dans
