@@ -49,8 +49,10 @@ def _record_failure(out: Path, case_id: str, kind: str, case: dict, status: str,
                                    indent=2, ensure_ascii=False), encoding="utf-8")
 
 
-def run_case(out: Path, case_id: str, kind: str, case: dict, extra: list[str], timeout: int, env: dict | None = None) -> dict:
+def run_case(out: Path, case_id: str, kind: str, case: dict, extra: list[str], timeout: int,
+             env: dict | None = None) -> dict:
     log_path = out / "logs" / f"{case_id}.log"
+    (out / "cases" / f"{case_id}.json").unlink(missing_ok=True)  # jamais le résultat d'un lancement précédent
     print(f"\n=== {case_id} ===", flush=True)
     start = time.perf_counter()
     with log_path.open("w", encoding="utf-8") as log:
@@ -92,7 +94,15 @@ def main(argv: list[str] | None = None) -> int:
     common += ["--simulate"] if args.simulate else []
 
     start = time.perf_counter()
-    corpus = run_case(args.out, "corpus", "corpus", {}, common, args.timeout)
+    if args.only != "cpu":
+        preflight = run_case(args.out, "preflight", "preflight", {}, common, 900)
+        if preflight["status"] != "ok":
+            print("ERREUR : CTranslate2 ne calcule pas sur la carte, voir logs/preflight.log :",
+                  json.dumps(preflight.get("checks"), ensure_ascii=False), file=sys.stderr)
+            return 4
+        meta["preflight"] = preflight.get("checks")
+    # Corpus : 40 synthèses VoiceDesign fp32 et le téléchargement du modèle au premier lancement.
+    corpus = run_case(args.out, "corpus", "corpus", {}, common, 3 * args.timeout)
     if corpus["status"] != "ok":
         print("ERREUR : le corpus n'a pas pu être préparé, voir logs/corpus.log", file=sys.stderr)
         return 3
@@ -107,7 +117,7 @@ def main(argv: list[str] | None = None) -> int:
                for p in sorted((args.out / "cases").glob("*.json"))
                if p.stem in {c["id"] for c in wc.GPU_CASES}]
         for case in wc.COHAB_CASES:
-            compute_type = whisper_report.fastest_compute_type(stt, case["model"])
+            compute_type = whisper_report.cohab_compute_type(stt, case["model"])
             # Allocateur qui rend la mémoire au pilote : sans lui, Whisper déchargé garde sa VRAM en cache.
             run_case(args.out, case["id"], "cohab", case, [*common, "--compute-type", compute_type], args.timeout,
                      env={"CT2_CUDA_ALLOCATOR": "cuda_malloc_async"})

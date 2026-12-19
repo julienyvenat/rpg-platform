@@ -74,6 +74,11 @@ class RealEngine:
     def vram(self) -> int | None:
         return query_used_mib()
 
+    def silence(self):
+        import numpy as np
+
+        return np.zeros(16000, dtype=np.float32)
+
     def fake_vram(self, case: dict) -> dict | None:
         return None
 
@@ -99,7 +104,8 @@ class RealEngine:
         return text, time.perf_counter() - start
 
     def unload_whisper(self, model) -> None:
-        del model
+        # L'appelant garde une référence : libérer les poids explicitement, sinon la VRAM reste prise.
+        model.model.unload_model()
         gc.collect()
 
     # Modèles voisins du serveur GPU (voix, images).
@@ -145,6 +151,8 @@ class RealEngine:
             handle["model"].generate_voice_clone(text="Pas un pas de plus, ou tu goûteras de mon marteau !",
                                                  language="French", voice_clone_prompt=handle["prompt"])
         torch.cuda.synchronize()
+        # Sinon le cache de PyTorch garde la mémoire des activations et Whisper semble ne pas tenir.
+        torch.cuda.empty_cache()
 
     def unload_other(self, handle: dict) -> None:
         import torch
@@ -160,17 +168,23 @@ class RealEngine:
         import torch
         from qwen_tts import Qwen3TTSModel
 
-        model = Qwen3TTSModel.from_pretrained("Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign", device_map="cuda:0",
-                                              dtype=torch.float32)
+        model = None
         clips = []
         for phrase in phrases:
             for voice in wc.CORPUS_VOICES[phrase["lang"]]:
-                wavs, sr = model.generate_voice_design(text=phrase["text"], language=wc.LANGUAGES[phrase["lang"]],
-                                                       instruct=voice["instruct"])
                 path = corpus_dir / f"{phrase['id']}-{voice['id']}.wav"
-                sf.write(path, wavs[0], sr)
+                if not path.exists():  # un lancement interrompu reprend où il s'était arrêté
+                    if model is None:
+                        model = Qwen3TTSModel.from_pretrained("Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign",
+                                                              device_map="cuda:0", dtype=torch.float32)
+                    wavs, sr = model.generate_voice_design(text=phrase["text"],
+                                                           language=wc.LANGUAGES[phrase["lang"]],
+                                                           instruct=voice["instruct"])
+                    tmp = path.with_suffix(".tmp.wav")
+                    sf.write(tmp, wavs[0], sr)
+                    tmp.rename(path)
                 clips.append({"clip": path.stem, "phrase": phrase["id"], "voice": voice["id"], "source": "synthese",
-                              "file": str(path), "audio_s": len(wavs[0]) / sr})
+                              "file": str(path), "audio_s": sf.info(str(path)).duration})
         return clips
 
     def recording_duration(self, path: str) -> float:
@@ -180,10 +194,10 @@ class RealEngine:
 class SimEngine:
     """Moteur déterministe pour la CI : mêmes appels que RealEngine, durées et transcriptions simulées."""
 
-    WHISPER_VRAM = {"small": 500, "medium": 1100, "large-v3-turbo": 1000}
+    WHISPER_VRAM = {"tiny": 200, "small": 500, "medium": 1100, "large-v3-turbo": 1000}
     OTHER_VRAM = {"voice": (5000, 1300), "image": (4000, 1800)}  # (chargé, pic pendant un calcul)
     CARD_MIB, DESKTOP_MIB = 8192, 1700
-    SPEED = {"small": 0.08, "medium": 0.2, "large-v3-turbo": 0.15}
+    SPEED = {"tiny": 0.03, "small": 0.08, "medium": 0.2, "large-v3-turbo": 0.15}
 
     def __init__(self) -> None:
         self.used = self.DESKTOP_MIB
@@ -202,6 +216,9 @@ class SimEngine:
 
     def vram(self) -> int:
         return self.used
+
+    def silence(self):
+        return None
 
     def fake_vram(self, case: dict) -> dict:
         if case.get("device") != "cuda":
@@ -262,6 +279,8 @@ class SimEngine:
         return clips
 
     def recording_duration(self, path: str) -> float:
+        if not Path(path).stat().st_size:
+            raise ValueError("fichier vide (simulé)")
         return 5.0
 
 
@@ -285,14 +304,22 @@ def build_corpus(engine, corpus_dir: Path, recordings: Path | None) -> dict:
         manifest_path.write_text(json.dumps(synth, indent=2, ensure_ascii=False), encoding="utf-8")
         reused = False
     phrase_ids = {p["id"] for p in wc.PHRASES}
-    real = []
+    real, skipped = [], []
     if recordings and recordings.is_dir():
         for path in sorted(recordings.iterdir()):
-            if path.suffix.lower() in wc.RECORDING_EXTENSIONS and path.stem in phrase_ids:
-                real.append({"clip": f"{path.stem}-enregistrement", "phrase": path.stem, "voice": "julien",
-                             "source": "enregistrement", "file": str(path),
-                             "audio_s": engine.recording_duration(str(path))})
-    return {"status": "ok", "reused": reused, "clips": synth + real}
+            if path.suffix.lower() not in wc.RECORDING_EXTENSIONS or path.stem not in phrase_ids:
+                continue
+            try:
+                duration = engine.recording_duration(str(path))
+            except Exception as exc:  # noqa: BLE001 - un fichier illisible ne doit pas arrêter le banc
+                skipped.append(f"{path.name} : {type(exc).__name__}: {exc}"[:300])
+                continue
+            if duration < 0.5:
+                skipped.append(f"{path.name} : vide ou trop court")
+                continue
+            real.append({"clip": f"{path.stem}-enregistrement", "phrase": path.stem, "voice": "julien",
+                         "source": "enregistrement", "file": str(path), "audio_s": duration})
+    return {"status": "ok", "reused": reused, "clips": synth + real, "skipped_recordings": skipped}
 
 
 # --- Cas de transcription ----------------------------------------------------------------------------------------
@@ -323,8 +350,16 @@ def _transcribe(engine, model, clip: dict, variant: str, audio, setting: str) ->
             "nouns_found": wer.nouns_found(phrase["nouns"], text)}
 
 
+def cpu_subset(clips: list[dict]) -> list[dict]:
+    """Sur CPU : la première voix de synthèse de chaque langue et les enregistrements (≈ 20 phrases au lieu de 40)."""
+    first = {lang: voices[0]["id"] for lang, voices in wc.CORPUS_VOICES.items()}
+    return [c for c in clips if c["source"] != "synthese" or c["voice"] == first[_phrase(c["phrase"])["lang"]]]
+
+
 def run_stt(engine, case: dict, clips: list[dict]) -> dict:
     cpu = case["device"] == "cpu"
+    if cpu:
+        clips = cpu_subset(clips)
     path = engine.download_whisper(case["model"])  # hors mesure : premier lancement seulement
     model, load_s = _timed(engine.load_whisper, path, case["device"], case["compute_type"])
     if isinstance(engine, SimEngine):
@@ -390,18 +425,39 @@ def run_cohab(engine, case: dict, clips: list[dict], compute_type: str) -> dict:
         together = transcribe_step("whisper_run", model, audios)
         step("other_run_after", engine.run_other, other, handle, sim_s=SIM_STEP_S["other_run"][other])
         step("whisper_unload", engine.unload_whisper, model, sim_s=SIM_STEP_S["unload"])
+        model = None
     coexist = all(steps.get(name, {}).get("status") == "ok" for name in ("whisper_load", "whisper_run", "other_run_after"))
 
     # 2. Permutation : décharger le voisin, charger Whisper, transcrire une phrase, puis recharger le voisin.
     step("swap_other_unload", engine.unload_other, handle, sim_s=SIM_STEP_S["unload"])
+    handle = None
     model, loaded = step("swap_whisper_load", engine.load_whisper, path, "cuda", compute_type,
                          sim_s=SIM_STEP_S["whisper_load"][case["model"]])
     if loaded:
         transcribe_step("swap_first", model, audios[:1])
         step("swap_whisper_unload", engine.unload_whisper, model, sim_s=SIM_STEP_S["unload"])
+        model = None
     step("swap_other_reload", engine.load_other, other, ref, sim_s=SIM_STEP_S["other_load"][other])
     return {"status": "ok", "compute_type": compute_type, "coexist": coexist, "together_s": together,
             "allocator": os.environ.get("CT2_CUDA_ALLOCATOR", "cub_caching"), "steps": steps}
+
+
+# --- Contrôle préalable ------------------------------------------------------------------------------------------
+
+
+def run_preflight(engine) -> dict:
+    """Avant les 30 min de corpus : `tiny` sur la carte, en int8 puis float32, sur une seconde de silence."""
+    checks = {}
+    for compute_type in ("int8", "float32"):
+        try:
+            model = engine.load_whisper(engine.download_whisper("tiny"), "cuda", compute_type)
+            engine.transcribe(model, engine.silence(), "fr", "base")
+            engine.unload_whisper(model)
+            checks[compute_type] = "ok"
+        except Exception as exc:  # noqa: BLE001
+            checks[compute_type] = f"{type(exc).__name__}: {exc}"[:500]
+    return {"status": "ok" if "ok" in checks.values() else "error", "checks": checks,
+            "error": None if "ok" in checks.values() else "CTranslate2 ne calcule pas sur cette carte"}
 
 
 # --- Point d'entrée ----------------------------------------------------------------------------------------------
@@ -428,18 +484,22 @@ def main(argv: list[str] | None = None) -> None:
     result_path = args.out / "cases" / f"{args.case}.json"
     result_path.parent.mkdir(parents=True, exist_ok=True)
 
-    if args.case == "corpus":
+    if args.case in ("corpus", "preflight"):
         try:
-            result = build_corpus(engine, args.corpus_dir, args.recordings)
+            if args.case == "corpus":
+                result = build_corpus(engine, args.corpus_dir, args.recordings)
+            else:
+                result = run_preflight(engine)
         except Exception as exc:  # noqa: BLE001
             result = _failure(exc)
-        result["id"] = "corpus"
+        result["id"] = args.case
         result_path.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
         return
 
     kind, case = _find(args.case)
     clips = json.loads((args.out / "cases" / "corpus.json").read_text(encoding="utf-8"))["clips"]
-    sampler = PeakSampler()
+    # Sur CPU, nvidia-smi toutes les 0,5 s volerait du temps de calcul à la mesure.
+    sampler = PeakSampler(interval=3600.0 if case["device"] == "cpu" else 0.5)
     with sampler:
         try:
             if kind == "stt":

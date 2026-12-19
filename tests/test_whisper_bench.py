@@ -66,6 +66,7 @@ def _stt(case_id, p95, wer_rate, vram=1000, device=None):
 
 def _cohab(model, other, coexist, swap_in=3.0):
     return {"id": f"cohab-{other}-{model}", "model": model, "other": other, "status": "ok", "coexist": coexist,
+            "compute_type": "int8",
             "swap_in_s": swap_in, "swap_back_s": 9.0}
 
 
@@ -96,6 +97,15 @@ def test_memory_strategy(voice, image, swap, expected):
     assert report.choose(stt, cohab)["strategy"] == expected
 
 
+def test_cohabitation_is_judged_with_the_chosen_precision():
+    stt = [_stt("medium-gpu-int8", 1.0, 0.08, vram=900), _stt("medium-gpu-float32", 1.5, 0.05, vram=2000)]
+    assert report.cohab_compute_type(stt, "medium") == "float32"  # moins d'erreurs, sous la cible
+    int8 = [{**_cohab("medium", other, True), "compute_type": "int8"} for other in wc.OTHERS]
+    assert report.choose(stt, int8)["strategy"] == "inconnue"  # mesures d'une autre précision : pas de conclusion
+    float32 = [{**_cohab("medium", other, True), "compute_type": "float32"} for other in wc.OTHERS]
+    assert report.choose(stt, float32)["strategy"] == "resident"
+
+
 def test_fastest_compute_type_defaults_to_int8():
     stt = [_stt("medium-gpu-int8", 2.0, 0.05), _stt("medium-gpu-float32", 1.5, 0.05)]
     assert report.fastest_compute_type(stt, "medium") == "float32"
@@ -105,8 +115,11 @@ def test_fastest_compute_type_defaults_to_int8():
 def test_simulated_bench_runs_end_to_end_without_writing_audio(tmp_path):
     out, corpus, recordings = tmp_path / "out", tmp_path / "corpus", tmp_path / "rec"
     recordings.mkdir()
-    (recordings / "fr-04.m4a").write_bytes(b"")  # enregistrement réel facultatif de Julien
-    (recordings / "inconnu.m4a").write_bytes(b"")  # ignoré : pas une phrase du corpus
+    (recordings / "fr-04.m4a").write_bytes(b"audio")  # enregistrement réel facultatif de Julien
+    (recordings / "fr-05.m4a").write_bytes(b"")  # illisible : écarté sans arrêter le banc
+    (recordings / "inconnu.m4a").write_bytes(b"audio")  # ignoré : pas une phrase du corpus
+    (out / "cases").mkdir(parents=True)
+    (out / "cases" / "small-gpu-int8.json").write_text('{"stale": true}', encoding="utf-8")  # lancement précédent
 
     code = whisper_run.main(["--simulate", "--out", str(out), "--corpus-dir", str(corpus),
                              "--recordings", str(recordings)])
@@ -120,6 +133,10 @@ def test_simulated_bench_runs_end_to_end_without_writing_audio(tmp_path):
     assert data["choice"]["strategy"] in report.STRATEGIES
     sources = [c["source"] for c in data["corpus"]["clips"]]
     assert sources.count("enregistrement") == 1 and sources.count("synthese") == 2 * len(wc.PHRASES)
+    assert [s.split(" ")[0] for s in data["corpus"]["skipped_recordings"]] == ["fr-05.m4a"]
+    assert data["meta"]["preflight"] == {"int8": "ok", "float32": "ok"}
+    cpu = next(m for m in data["stt"] if m["id"] == "small-cpu-int8")
+    assert cpu["settings"]["base"]["n"] == len(wc.PHRASES) + 1  # une voix par langue + l'enregistrement
     markdown = (out / "rapport-whisper.md").read_text(encoding="utf-8")
     assert "Choix proposé" in markdown and "simulation" in markdown
     # Seul le corpus du banc est de l'audio : rien d'autre n'est écrit (ici, en simulation, rien du tout).

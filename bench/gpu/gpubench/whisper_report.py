@@ -85,6 +85,12 @@ def fastest_compute_type(metrics: list[dict], model: str) -> str:
     return min(usable, key=lambda m: m["settings"][m["best"]]["p95_s"])["compute_type"]
 
 
+def cohab_compute_type(metrics: list[dict], model: str) -> str:
+    """Précision que `choose` retiendrait pour ce modèle : la cohabitation se mesure avec elle."""
+    picked = _pick([m for m in metrics if m["device"] == "cuda" and m["model"] == model])
+    return picked["compute_type"] if picked else fastest_compute_type(metrics, model)
+
+
 def _pick(candidates: list[dict]) -> dict | None:
     """Sous la cible (2 s) d'abord, sinon sous le seuil (4 s) ; puis le moins d'erreurs, puis le moins de VRAM."""
     def p95(m):
@@ -108,7 +114,8 @@ def choose(stt: list[dict], cohab: list[dict]) -> dict:
     if not gpu:
         return choice
     for other in wc.OTHERS:
-        m = next((c for c in cohab if c["model"] == gpu["model"] and c["other"] == other), None)
+        m = next((c for c in cohab if c["model"] == gpu["model"] and c["other"] == other
+                  and c["compute_type"] == gpu["compute_type"]), None)
         if m:
             choice["others"][other] = {"coexist": m["coexist"], "swap_in_s": m["swap_in_s"],
                                        "swap_back_s": m["swap_back_s"], "case": m["id"]}

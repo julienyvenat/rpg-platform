@@ -1,9 +1,9 @@
 ﻿# Banc Whisper GTX 1080 (lot 0, saisie vocale) : à lancer dans PowerShell depuis ce dossier.
 #   .\run-whisper.ps1               banc complet (corpus, GPU, CPU, cohabitation)
-#   .\run-whisper.ps1 -Only gpu     transcription sur la carte seulement (aussi : cpu, cohab)
+#   .\run-whisper.ps1 -Only gpu     transcription sur la carte seulement (ou -Only cpu)
 # Si PowerShell refuse le script : powershell -ExecutionPolicy Bypass -File .\run-whisper.ps1
 param(
-    [ValidateSet("all", "gpu", "cpu", "cohab")]
+    [ValidateSet("all", "gpu", "cpu")]
     [string]$Only = "all"
 )
 
