@@ -139,6 +139,7 @@ def test_simulated_bench_runs_end_to_end_without_writing_audio(tmp_path):
     assert cpu["settings"]["base"]["n"] == len(wc.PHRASES) + 1  # une voix par langue + l'enregistrement
     markdown = (out / "rapport-whisper.md").read_text(encoding="utf-8")
     assert "Choix proposé" in markdown and "simulation" in markdown
+    assert "Enregistrements écartés : fr-05.m4a" in markdown
     # Seul le corpus du banc est de l'audio : rien d'autre n'est écrit (ici, en simulation, rien du tout).
     written = [p for p in (*out.rglob("*"), *corpus.rglob("*")) if p.suffix.lower() in AUDIO_SUFFIXES]
     assert written == []

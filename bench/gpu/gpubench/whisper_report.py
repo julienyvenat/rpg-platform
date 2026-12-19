@@ -175,6 +175,8 @@ def render_markdown(meta: dict, corpus: dict, stt: list[dict], cohab: list[dict]
         f"- {len(clips) - len(real)} phrases de synthèse (Qwen3-TTS VoiceDesign, deux voix par langue) et "
         f"{len(real)} enregistrements réels ; durées de {_fmt(min(durations) if durations else None, ' s', 1)} à "
         f"{_fmt(max(durations) if durations else None, ' s', 1)}.",
+        *([f"- Enregistrements écartés : {'; '.join(corpus['skipped_recordings'])}."]
+          if corpus.get("skipped_recordings") else []),
         f"- Variante « bruit » : bruit blanc à {wc.NOISE_SNR_DB:.0f} dB sous la voix (synthèse seulement, GPU seulement).",
         "- Réglages : `base` (faisceau 5, sans vocabulaire), `prompt` (`initial_prompt` avec les noms de l'univers), "
         "`hotwords` (mêmes noms en `hotwords`), `beam1` (glouton, sans vocabulaire).",
