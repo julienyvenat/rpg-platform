@@ -1135,6 +1135,66 @@ def check_range(d):
             "accordée, le jet part et l'exception est au journal")
 
 
+MUD = 'boue-du-sentier'
+
+
+def check_mud(d):
+    """Mesure des distances, lot 4 (MD-4, MD-6, MD-15, MD-16) : le MJ dessine en partie une bande de boue sur toute la
+    hauteur de la carte (colonnes 3 et 4, pas de détour possible) ; la joueuse n'en reçoit que les cases, pas les contours.
+    À son tour, la magicienne traverse de (2, 4) à (5, 4) : 3 cases à plat, 5 de déplacement ; le déplacement restant le
+    reprend et un pas au-delà est refusé. La boue est retirée et le pion remis en place pour la suite de la démo."""
+    g = d.games['mj']
+    role, gm = g['players'][0], g['gm']
+    hero = g['tokens'][role]
+    uuid = hero.split('/', 1)[1]
+
+    def combat():
+        return d.table('mj', gm, 'GET', '/state').get('combat') or {}
+    order = [e['token_id'] for e in combat().get('order') or []]
+    if hero not in order:
+        raise Failed('la magicienne ne prend pas part au combat')
+    for _ in order:  # jusqu'à son tour : son déplacement repart de zéro
+        if combat().get('active_token_id') == hero and not combat().get('moved_ft'):
+            break
+        d.gm_write('mj', 'POST', '/combat/next', {})
+    if combat().get('active_token_id') != hero:
+        raise Failed("le tour de la magicienne ne revient pas")
+    d.gm_write('mj', 'POST', f'/tokens/{uuid}/move', {'x': 2, 'y': 4, 'override_speed': True})
+    d.note('boue', role=role)
+    d.gm_write('mj', 'PUT', '/terrain', {'difficult_terrain': [{'id': MUD, 'c': [.15, 0, .25, 0, .25, 1, .15, 1]}]})
+    state = d.table('mj', role, 'GET', '/state')
+    terrain = state.get('difficult_terrain') or {}
+    if 'zones' in terrain or MUD in json.dumps(state):
+        raise Failed('les contours de la boue, réservés au MJ, sont envoyés à la joueuse')
+    if (terrain.get('cells') or '')[4 * 20 + 3:4 * 20 + 5] != '11':
+        raise Failed(f"la boue n'est pas sur la carte de la joueuse : {terrain or 'aucune case'}")
+    planned = d.table('mj', role, 'GET', f'/tokens/{uuid}/path?x=5&y=4', what='trajet proposé à la joueuse')
+    if (planned.get('cells'), planned.get('movement_cells')) != (3, 5):
+        raise Failed(f"la boue ne compte pas double : {planned.get('cells')} cases, {planned.get('movement_cells')} de déplacement")
+
+    def move(x, accepted=(200,)):
+        version = d.table('mj', gm, 'GET', '/state')['version']
+        return d.table('mj', role, 'POST', f'/tokens/{uuid}/move', {
+            'operation_id': str(uuid4()), 'expected_version': version, 'x': x, 'y': 4}, accepted=accepted,
+            what='déplacement de la joueuse')
+    move(5)
+    now = combat()
+    grid = state['map']
+    step = grid['distance_per_cell'] / (0.3 if grid.get('unit') == 'm' else 1)  # pieds par case, comme la table
+    speed = next(e['walk_speed_ft'] for e in now['order'] if e['token_id'] == hero)
+    if now.get('moved_ft') != 5 * step:
+        raise Failed(f"déplacement compté {now.get('moved_ft')} pieds au lieu de {5 * step:g} (5 cases)")
+    left = speed - now['moved_ft']
+    beyond = move(5 + int(left // step) + 1, accepted=(200, 409))
+    if (beyond.get('error') or {}).get('code') != 'movement_exceeded':
+        raise Failed(f'un pas au-delà du déplacement restant ({left:g} pieds) est accepté')
+    d.gm_write('mj', 'PUT', '/terrain', {'difficult_terrain': []})
+    d.gm_write('mj', 'POST', f'/tokens/{uuid}/move', {'x': 1, 'y': 4, 'override_speed': True})
+    metres = f'{left * 0.3:g}'.replace('.', ',')
+    return ('boue dessinée par le MJ en partie ; la magicienne la traverse : 3 cases à plat, 5 de déplacement (la boue '
+            f'compte double) ; reste {metres} m, un pas au-delà est refusé')
+
+
 def check_condition(d):
     g = d.games['mj']
     role = g.get('poisoned') or g['players'][0]  # celui qui a raté la sauvegarde
@@ -1818,6 +1878,7 @@ CHECKS = {
     'combat-zone': ('mj', 'mj', check_zone),
     'combat-mesure': ('mj', 'mj', check_measure),
     'combat-portee': ('mj', 'mj', check_range),
+    'combat-boue': ('mj', 'mj', check_mud),
     'combat-etat': ('mj', 'mj', check_condition),
     'effets-de-combat-carte': ('mj', 'mj', check_combat_effects),
     'combat-ambiance': ('mj', 'mj', check_combat_ambiance),
