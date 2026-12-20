@@ -99,7 +99,7 @@ s'arrêter et le signaler, ne pas contourner.
    (mêmes droits que la production ; référence : `rpg-hub/docs/identity.md`, recette `recette/support/hub.py`) :
    ```bash
    reg() { docker exec $HUB rpg-hub register-service-client "$1" --secret-file /tmp/$1.secret --global-membership --all-campaigns --grants "$2"; }
-   reg table '{"rpg-hub":["hub:read","hub:membership","hub:append"],"rpg-codex":["codex:read","codex:write"],"rpg-media":["media:read","media:generate"],"rpg-characters":["characters:read","characters:state"],"rpg-rules":["rules:read"],"rpg-gm-agents":["gm-agents:run"]}'
+   reg table '{"rpg-hub":["hub:read","hub:membership","hub:append"],"rpg-codex":["codex:read","codex:write","codex:reveal"],"rpg-media":["media:read","media:generate"],"rpg-characters":["characters:read","characters:state"],"rpg-rules":["rules:read"],"rpg-gm-agents":["gm-agents:run"]}'
    reg gm-agents '{"rpg-hub":["hub:read","hub:membership","hub:append"],"rpg-rules":["rules:read","rules:write"],"rpg-characters":["characters:read","characters:state"],"rpg-codex":["codex:read","codex:write","codex:prepare"],"rpg-media":["media:read","media:generate","media:prepare"],"rpg-table":["table:read","table:state","table:write"]}'
    reg media '{"rpg-hub":["hub:membership"]}'
    reg codex '{"rpg-hub":["hub:membership"],"rpg-media":["media:read","media:generate","media:prepare"]}'
@@ -194,6 +194,12 @@ La préprod est prête : passer la [checklist](06-checklist-production.md).
    une ligne `<dépôt> → <sha court>` par dépôt, puis `mise en production terminée`, code 0.
 3. `scripts/platform.sh -p rpgplat-preprod preprod verify`. Attendu : que des `PASS`.
 4. Passer la [checklist](06-checklist-production.md).
+
+**Droits d'un client machine changés par la version** (partie « Changements » du rapport ; ex. la table reçoit
+`codex:reveal` avec la carte du monde, lot 4) : avant l'étape 2, mettre à jour le client avec ses droits de l'étape 8,
+**sans** `--secret-file` (le secret est gardé, rien à recopier) :
+`docker exec rpgplat-preprod-rpg-hub-1 rpg-hub register-service-client table --global-membership --all-campaigns --grants '<droits de table de l'étape 8>'`.
+Attendu : `Service client updated: table (secret unchanged)`.
 
 ## Remise à zéro
 
