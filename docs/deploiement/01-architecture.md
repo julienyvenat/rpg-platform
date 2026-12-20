@@ -49,7 +49,7 @@ le collecteur, les sept services et le hub) et `alertes` (sortie vers `api.pusho
 - **Journal de campagne en PDF** (exports PDF, lot 2) : le hub appelle gm-agents
   (`POST /api/v1/campaigns/{id}/journal-texts`, origine `HUB_GM_AGENTS_ORIGIN`) et media (`GET /api/v1/assets`, fichiers,
   origine `HUB_MEDIA_ORIGIN`) avec un jeton frais du membre qui exporte ; le PDF est rendu en mémoire par le hub et jamais
-  écrit sur disque ([contrat](../../../rpg-hub/docs/journal-pdf.md) dans rpg-hub).
+  écrit sur disque (contrat : `docs/journal-pdf.md` de rpg-hub).
 - **Temps réel** : WebSocket de la table `/api/v1/sessions/{id}/ws`.
 - **Santé** : `rpg-sante` appelle `http://rpg-<service>:<port>/healthz` et `/healthz/journaux` sur le réseau `sante`, avec
   l'en-tête `Host` public du service et le jeton `SANTE_PROBE_TOKEN` ; `GET /healthz` renvoie aussi la version déployée
