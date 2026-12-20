@@ -216,7 +216,7 @@ Grants par service (exacts) :
 
 | Client | Audience -> scopes |
 |---|---|
-| table | `rpg-hub`: hub:read, hub:membership, hub:append ; `rpg-media`: media:read ; `rpg-characters`: characters:read ; `rpg-codex`: codex:read ; `rpg-rules`: rules:read ; `rpg-gm-agents`: gm-agents:run |
+| table | `rpg-hub`: hub:read, hub:membership, hub:append ; `rpg-media`: media:read ; `rpg-characters`: characters:read ; `rpg-codex`: codex:read, codex:write, codex:reveal (lieux entendus ou visités, carte du monde lot 4) ; `rpg-rules`: rules:read ; `rpg-gm-agents`: gm-agents:run |
 | gm-agents | `rpg-hub`: hub:read, hub:membership, hub:append (mémoire de campagne) ; `rpg-rules`: rules:read, rules:write ; `rpg-characters`: characters:read, characters:state ; `rpg-codex`: codex:read, codex:write, codex:prepare ; `rpg-media`: media:read, media:generate, media:prepare ; `rpg-table`: table:read, table:state, table:write |
 | media | `rpg-hub`: hub:membership |
 | codex | `rpg-hub`: hub:membership ; `rpg-media`: media:read, media:generate (cartes du créateur d'univers), media:prepare (imports des identités de PNJ et médias du Studio) |

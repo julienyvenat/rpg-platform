@@ -52,7 +52,7 @@ CLIENTS = {
                   "rpg-codex": ["codex:read", "codex:prepare"], "rpg-media": ["media:read", "media:generate", "media:prepare"],
                   "rpg-table": ["table:read", "table:state", "table:write"],
                   "rpg-hub": ["hub:read", "hub:membership", "hub:append"]},  # hub:append : mémoire de campagne
-    "table": {"rpg-hub": ["hub:read", "hub:membership", "hub:append"], "rpg-codex": ["codex:read", "codex:write"],
+    "table": {"rpg-hub": ["hub:read", "hub:membership", "hub:append"], "rpg-codex": ["codex:read", "codex:write", "codex:reveal"],
               "rpg-media": ["media:read", "media:generate"], "rpg-characters": ["characters:read", "characters:state"],
               "rpg-rules": ["rules:read"], "rpg-gm-agents": ["gm-agents:run"]},
 }

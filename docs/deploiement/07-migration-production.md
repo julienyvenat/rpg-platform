@@ -60,6 +60,14 @@ la taille des médias) plus la construction des images qui changent. Choisir un 
 Nouvelle variable ou nouveau secret dans la version : les ajouter à `.env.production` (ou au dossier de secrets) **avant**
 l'étape 3, d'après la partie « Changements » du rapport et [4. Secrets](04-secrets.md).
 
+Droits d'un client machine changés dans la version (partie « Changements » du rapport) : **avant** l'étape 3, mettre à jour
+le client sans changer son secret, avec les droits de [5. Mise en préprod](05-mise-en-preprod.md) (étape 8) :
+`docker exec rpgplat-rpg-hub-1 rpg-hub register-service-client <service> --global-membership --all-campaigns --grants '<droits>'`
+(sans `--secret-file`). Attendu : `Service client updated: <service> (secret unchanged)`. Carte du monde, lot 4 : `table`
+reçoit `codex:reveal` ; sans lui, le MJ ne peut pas noter un lieu entendu ou visité (503 à la table), le reste fonctionne.
+Une campagne préparée avant cette version n'a pas encore la délégation `reveal` du codex : le hub la pose à la prochaine
+préparation d'une partie (« Prépare-toi »). D'ici là, y compris pour une partie déjà en cours, ce même geste répond 503.
+
 **Première utilisation** : tant que la production tourne sur un `rpg-platform` d'avant `deploy`, faire une fois, sans
 recréer aucun service : `scripts/platform.sh backup`, puis `git checkout <commit de rpg-platform du rapport>` dans le
 dossier de production, puis `scripts/platform.sh deploy` pour les autres dépôts. Pour un retour arrière, utiliser le dossier affiché par ce `deploy` : la sauvegarde manuelle, faite avec l'ancien
