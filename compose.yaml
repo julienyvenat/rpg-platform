@@ -610,6 +610,9 @@ services:
       TABLE_ALLOWED_ORIGINS: https://table.${PLATFORM_DOMAIN}
       TABLE_SERVICE_ORIGIN: https://table.${PLATFORM_DOMAIN}
       TABLE_HUB_SECRET_FILE: /run/hub-identity/hub.secret
+      # Chat vocal (CDC Chat vocal, lot 0) : relais rpg-turn. Vide = pas de relais, connexions directes seulement.
+      TABLE_TURN_URLS: ${TURN_URLS:-}
+      TABLE_TURN_SECRET: ${TURN_SECRET:-}
       WEB_CONCURRENCY: "1"
     depends_on:
       rpg-postgres:
@@ -641,6 +644,52 @@ services:
       - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-table-headers.headers.frameDeny=true"
       - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-table-headers.headers.referrerPolicy=strict-origin-when-cross-origin"
       - "traefik.http.services.${COMPOSE_PROJECT_NAME:?}-rpg-table.loadbalancer.server.port=8000"
+
+  # ---------------------------------------------------------------- relais audio TURN (CDC Chat vocal, lot 0, CV-11)
+  # coturn pour les joueurs dont la connexion directe échoue (réseau d'entreprise, 4G). Le son y passe chiffré
+  # (DTLS-SRTP), rien n'est enregistré. Identifiants éphémères signés par rpg-table avec TURN_SECRET (use-auth-secret) ;
+  # jamais de compte fixe. Profil `turn` : démarré seulement avec COMPOSE_PROFILES=turn (production, ports ouverts sur
+  # la box, docs/deploiement/03-prerequis.md) ; ni Traefik (UDP direct) ni accès au réseau local du NAS (denied-peer-ip).
+  rpg-turn:
+    image: ${TURN_IMAGE:-coturn/coturn:4.6.3}
+    profiles: ["turn"]
+    <<: *hardening
+    tmpfs:
+      - /tmp:mode=1777,size=8m
+      - /var/lib/coturn:mode=1777,size=8m
+    environment:
+      TURN_SECRET: ${TURN_SECRET:-}
+      TURN_REALM: turn.${PLATFORM_DOMAIN}
+      TURN_EXTERNAL_IP: ${TURN_EXTERNAL_IP:-}
+      TURN_MIN_PORT: ${TURN_MIN_PORT:-49160}
+      TURN_MAX_PORT: ${TURN_MAX_PORT:-49259}
+    # Le secret va dans un fichier de configuration en mémoire, jamais dans la ligne de commande.
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        set -eu
+        [ "$${#TURN_SECRET}" -ge 32 ] || { echo "TURN_SECRET absent ou trop court (32 caractères au moins)" >&2; exit 1; }
+        umask 077
+        printf 'static-auth-secret=%s\n' "$$TURN_SECRET" > /tmp/turnserver.conf
+        exec turnserver -c /tmp/turnserver.conf --use-auth-secret --realm="$$TURN_REALM" \
+          --listening-port=3478 --min-port="$$TURN_MIN_PORT" --max-port="$$TURN_MAX_PORT" \
+          $${TURN_EXTERNAL_IP:+--external-ip=$$TURN_EXTERNAL_IP} \
+          --fingerprint --no-cli --no-tls --no-dtls --no-multicast-peers --no-software-attribute --no-rfc5780 \
+          --stale-nonce=600 --user-quota=16 --total-quota=128 --pidfile=/tmp/turnserver.pid \
+          --log-file=stdout --simple-log \
+          --denied-peer-ip=0.0.0.0-0.255.255.255 --denied-peer-ip=10.0.0.0-10.255.255.255 \
+          --denied-peer-ip=100.64.0.0-100.127.255.255 --denied-peer-ip=127.0.0.0-127.255.255.255 \
+          --denied-peer-ip=169.254.0.0-169.254.255.255 --denied-peer-ip=172.16.0.0-172.31.255.255 \
+          --denied-peer-ip=192.0.0.0-192.0.0.255 --denied-peer-ip=192.168.0.0-192.168.255.255 \
+          --denied-peer-ip=198.18.0.0-198.19.255.255 --denied-peer-ip=224.0.0.0-255.255.255.255 \
+          --denied-peer-ip=::1 --denied-peer-ip=fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff \
+          --denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+    ports:
+      - "${TURN_PORT:-3478}:3478/udp"
+      - "${TURN_PORT:-3478}:3478/tcp"
+      - "${TURN_MIN_PORT:-49160}-${TURN_MAX_PORT:-49259}:${TURN_MIN_PORT:-49160}-${TURN_MAX_PORT:-49259}/udp"
+    networks:
+      - turn
 
   # ---------------------------------------------------------------- santé (collecteur, CDC Page santé lot 1)
   # Sonde /healthz de chaque service toutes les 30 s et relève leurs journaux toutes les 10 s (sante/README.md). Aucune route
@@ -700,3 +749,5 @@ networks:
   # Sortie vers api.pushover.net (alertes) et api.github.com (état de la CI, sans jeton), pour le seul collecteur
   # rpg-sante : aucun service n'y est joignable.
   alertes: {}
+  # Relais audio rpg-turn : sortie vers les joueurs, à lui seul (aucun service, aucune base).
+  turn: {}

@@ -36,13 +36,39 @@ La préprod et la production ont **chacune leur dossier** : les dossiers de secr
 
 | Environnement | `PLATFORM_DOMAIN` | Noms à résoudre vers l'adresse publique du NAS |
 |---|---|---|
-| Production | `jdr.yvenat.eu` | `hub`, `rules`, `media`, `characters`, `codex`, `gm-agents`, `table` `.jdr.yvenat.eu` (ou `*.jdr.yvenat.eu`) |
+| Production | `jdr.yvenat.eu` | `hub`, `rules`, `media`, `characters`, `codex`, `gm-agents`, `table` `.jdr.yvenat.eu` (ou `*.jdr.yvenat.eu`) ; `turn.jdr.yvenat.eu` pour le relais audio (sans Traefik) |
 | Préprod | `preprod.jdr.yvenat.eu` | les mêmes sous `.preprod.jdr.yvenat.eu` ; un joker `*.jdr.yvenat.eu` **ne couvre pas** ce second niveau : créer `*.preprod.jdr.yvenat.eu` |
 | Local | `jdr.test` | aucun : `--local` résout les noms par des alias réseau |
 
 **Hairpin** : les services appellent le JWKS du hub par son nom public en HTTPS. Depuis un conteneur, vérifier :
 `docker exec rpgplat-rpg-rules-1 python -c "import urllib.request;print(urllib.request.urlopen('https://hub.jdr.yvenat.eu/.well-known/jwks.json').status)"`
 → `200`. Sinon les services démarrent mais refusent tous les jetons.
+
+## Relais audio du chat vocal
+
+Le chat vocal (CDC Chat vocal, lot 0) passe en direct entre navigateurs. Pour les joueurs dont le réseau bloque les
+connexions directes (entreprise, 4G), le service `rpg-turn` (coturn) relaie le son, chiffré de bout en bout par les
+navigateurs. Il ne passe pas par Traefik : ses ports sont publiés directement sur le NAS. Sans lui, le chat vocal marche
+quand les réseaux des joueurs le permettent, et la partie continue toujours à l'écrit.
+
+**Production seulement.** La préprod n'a pas de relais : la commande des agents refuse tout port publié
+(`scripts/compose-guard.py`) et le profil `turn` y reste éteint ; préprod et production ne peuvent pas partager ces ports.
+
+À faire une fois par Julien pour l'activer en production :
+
+1. Box internet : rediriger vers le NAS `TURN_PORT` (défaut 3478) en **UDP et TCP** et la plage
+   `TURN_MIN_PORT`–`TURN_MAX_PORT` (défaut 49160–49259, 100 ports : 8 participants relayés au plus par partie) en **UDP**.
+   Pare-feu du NAS : mêmes ouvertures.
+2. DNS : `turn.jdr.yvenat.eu` vers l'adresse publique (ou réutiliser un nom existant qui y pointe).
+3. `.env.production` : `COMPOSE_PROFILES=turn`, `TURN_URLS=turn:turn.jdr.yvenat.eu:3478?transport=udp,turn:turn.jdr.yvenat.eu:3478?transport=tcp`,
+   `TURN_EXTERNAL_IP=<adresse IPv4 publique fixe de la box>`, `TURN_SECRET` présent (32 caractères au moins,
+   [4. Secrets](04-secrets.md#table--relais-audio-du-chat-vocal)).
+4. `scripts/platform.sh up` ; contrôle : `docker logs rpgplat-rpg-turn-1 2>&1 | grep -i 'listener opened'` montre le port
+   3478, et `docker logs` ne contient jamais le secret. Depuis un téléphone en 4G (Wi-Fi coupé), rejoindre le chat vocal
+   d'une partie de test : la voix passe.
+
+Sécurité : coturn refuse de relayer vers les adresses privées et locales (`--denied-peer-ip`), n'a ni compte fixe ni
+console (`--no-cli`), n'accepte que des identifiants signés par la table et expirant au bout de 8 h, et ne garde aucun son.
 
 ## Traefik et certificats
 
