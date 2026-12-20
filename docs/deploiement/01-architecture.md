@@ -50,6 +50,10 @@ le collecteur, les sept services et le hub) et `alertes` (sortie vers `api.pusho
   (`POST /api/v1/campaigns/{id}/journal-texts`, origine `HUB_GM_AGENTS_ORIGIN`) et media (`GET /api/v1/assets`, fichiers,
   origine `HUB_MEDIA_ORIGIN`) avec un jeton frais du membre qui exporte ; le PDF est rendu en mémoire par le hub et jamais
   écrit sur disque (contrat : `docs/journal-pdf.md` de rpg-hub).
+- **Journal souvenir de fin de campagne** (exports PDF, lot 3) : quand le MJ termine la campagne, le hub écrit le même
+  journal (versions joueurs et MJ, en français et en anglais) avec un jeton frais du MJ et le **garde dans sa base**
+  (table `campaignsouvenir`, migration Alembic `0017`) : seul PDF conservé, sauvegardé avec la base `hub` (quelques Mo par
+  campagne terminée).
 - **Temps réel** : WebSocket de la table `/api/v1/sessions/{id}/ws`.
 - **Santé** : `rpg-sante` appelle `http://rpg-<service>:<port>/healthz` et `/healthz/journaux` sur le réseau `sante`, avec
   l'en-tête `Host` public du service et le jeton `SANTE_PROBE_TOKEN` ; `GET /healthz` renvoie aussi la version déployée
@@ -68,7 +72,7 @@ celui du conteneur, jamais publié (Traefik seul y accède).
 
 | Service | Base et migrations | Point de santé | Données persistantes | Docs de déploiement du dépôt |
 |---|---|---|---|---|
-| hub | Postgres (`hub`) ; Alembic, dernière révision **0009** ; `rpg-hub db-upgrade` lancé par `rpg-hub-init` (et au démarrage) | `GET /healthz` (HEALTHCHECK Docker), port 8000 | `hub_data` → `/var/hub` : clés privées JWT, clé de chiffrement des secrets | `docker-smoke.md`, `identity.md`, `service-tokens.md` |
+| hub | Postgres (`hub`) ; Alembic, dernière révision **0017** ; `rpg-hub db-upgrade` lancé par `rpg-hub-init` (et au démarrage) | `GET /healthz` (HEALTHCHECK Docker), port 8000 | `hub_data` → `/var/hub` : clés privées JWT, clé de chiffrement des secrets | `docker-smoke.md`, `identity.md`, `service-tokens.md` |
 | rules | Aucune : SQLite en lecture seule reconstruite depuis `data/` au démarrage | `GET /healthz` ; HEALTHCHECK Docker sur `/api/v1/editions`, port 8000 | `rules_data` → `/var/lib/rpg-rules` (`RULES_STATE_DIR` : file de traduction `translations.sqlite`, sessions SSO `sso.sqlite`) ; jetons vérifiés contre `hub.<domaine>` (`RULES_ISSUER`) | `spec-v1.md`, `translations.md` |
 | codex | Postgres (`codex`, extension `vector`) ; schéma maison, version **13** ; `rpg-codex migrate` lancé par `rpg-codex-migrate`, contrôle `rpg-codex db-status` | `GET /healthz` (HEALTHCHECK Docker ; ne teste pas Postgres), port 8000 | `codex_data` → `/var/lib/rpg-codex` : sessions SSO | `docker.md`, `storage.md`, `migration-7-universe-ids.md` |
 | characters | SQLite (`characters.sqlite`, `rules-cache.sqlite`) ; tables créées au démarrage, pas de version | `GET /healthz` (HEALTHCHECK Docker), port **8002** | `characters_data` → `/var/lib/characters` | `docker.md`, `service-tokens.md` |
