@@ -2103,8 +2103,8 @@ class OneClickTable:
     corrections, jets secrets. `leak` : ce qui fuirait vers un joueur (`ac`, `secret`) ; `lax` : la table laisserait un
     joueur corriger après la fin du tour ; `flat` : le critique ne doublerait pas les dés."""
 
-    def __init__(self, leak=None, lax=False, flat=False):
-        self.leak, self.lax, self.flat = leak, lax, flat
+    def __init__(self, leak=None, lax=False, flat=False, armed=True):
+        self.leak, self.lax, self.flat, self.armed = leak, lax, flat, armed
         self.hp, self.conditions, self.attacks, self.calls = 30, [], {}, []
         self.modes, self.hidden, self.rolls, self.turn = {'campaign': 'server'}, {}, {}, 0
 
@@ -2120,7 +2120,7 @@ class OneClickTable:
         if route == '/roll-options':
             return {'available': True, 'checks': [{'check': 'skill/perception', 'bonus': 2 if role == 'joueur2' else 1}],
                     'attacks': [{'kind': 'weapon', 'name': 'Hache', 'attack_bonus': 5,
-                                 'damage': [{'dice': '1d8', 'bonus': 3, 'damage_type': 'slashing'}]}]}
+                                 'damage': [{'dice': '1d8', 'bonus': 3, 'damage_type': 'slashing'}]}] if self.armed else []}
         if route == '/dice-mode':
             if method == 'PUT':
                 self.modes['campaign' if body['scope'] == 'campaign' else role] = body['mode']
@@ -2142,7 +2142,8 @@ class OneClickTable:
             self.rolls[ident] = {'roll_id': ident, 'author': role, 'total': body['entered'][0] + 3, 'turn': self.turn}
             return self.rolls[ident]
         if route == '/rolls':
-            return {'items': list(self.rolls.values())}
+            leaked = [{'roll_id': 'roll/s'}] if self.leak == 'secret' else []
+            return {'items': [{'type': 'roll.result', 'payload': roll} for roll in [*self.rolls.values(), *leaked]]}
         if route.startswith('/rolls/'):
             roll = self.rolls['roll/' + route.split('/')[2]]
             status = 200 if role == 'mj' or (role == roll['author'] and (self.lax or roll['turn'] == self.turn)) else 403
@@ -2217,6 +2218,14 @@ def one_click_demo(table):
     d.table = table
     d.gm_write = lambda game, method, path, body: table(game, 'mj', method, path, body)
     d.events = lambda game, role, after=0: []
+    d.grants = []
+
+    def characters(role, method, service, path, body=None, **kw):
+        if method == 'POST':
+            d.grants.append((role, path, body['ref']))
+            table.armed = True
+        return {'version': 2}
+    d.call = characters
     return d
 
 
@@ -2228,6 +2237,18 @@ def test_l_attaque_de_la_fiche_touche_puis_ses_degats_suivent_l_attaque():
     assert damage and all(body['attack'] == 'resolution/0' for body in damage)
     assert damage[-1]['action'] == {'kind': 'damage', 'user': 'token/j2', 'label': 'Hache',
                                     'damage': [{'dice': '1d8', 'bonus': 3, 'damage_type': 'slashing'}]}
+
+
+def test_un_personnage_pret_sans_arme_recoit_une_epee_longue_du_mj_une_seule_fois():
+    """Les personnages prêts partent avec l'or de leur classe : le MJ remet une épée longue avant la première attaque."""
+    d = one_click_demo(OneClickTable(armed=False))
+    rd.check_attack(d)
+    rd.check_one_click_critical(d)
+    assert d.grants == [('mj', '/api/v1/characters/b/inventory/grants', 'rules:equipment/longsword')]
+    d = one_click_demo(OneClickTable(armed=False))
+    d.call = lambda *a, **kw: {'version': 2}  # le don ne donne pas d'arme : l'étape le dit
+    with pytest.raises(rd.Failed, match='aucune arme'):
+        rd.check_attack(d)
 
 
 def test_avantage_propose_au_vrai_de_le_plus_haut_garde_puis_degats_tapes_et_gwen_liberee():

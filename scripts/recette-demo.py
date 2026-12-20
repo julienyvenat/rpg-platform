@@ -74,6 +74,7 @@ BANDITS = ('npc/naufrageur-du-noroit', 'npc/naufrageur-des-recifs')
 SAFETY_THEME = 'confinement'  # thème sensible déclaré par le scénario de démo (garde-fous de table, GF-5)
 POTION = 'codex:item/potion-de-soins'
 LOOT_LANTERN = 'rules:equipment/lantern-hooded'  # objet du butin partagé (passage inventaire-de-groupe)
+SWORD = 'rules:equipment/longsword'  # arme remise à la guerrière pour ses attaques (passage jets-un-clic)
 LINE = "Des étrangers au Noroît ? Asseyez-vous, la brume ne lève pas."
 # Tables aléatoires (passage tables-aleatoires) : table de base des règles, table de rumeurs du paquet de démo, et la
 # ligne de cette table dont le thème est refusé par joueur1.
@@ -1016,13 +1017,27 @@ def npc_hp(d, npc):
 # tapées ; si elle touche, les dégâts suivent cette attaque (`attack`), leur total tapé. La CA de la cible ne part
 # jamais vers un joueur (JU-9).
 def weapon(d, role):
-    """Première arme de la fiche avec ses dégâts, lue par la table dans rpg-characters (`roll-options`)."""
+    """Première arme de la fiche avec ses dégâts, lue par la table dans rpg-characters (`roll-options`). Un personnage
+    prêt part avec l'or de sa classe, sans arme : le MJ lui remet d'abord une épée longue, comme un butin."""
     g = d.games['mj']
-    options = d.table('mj', role, 'GET', f"/roll-options?token={g['tokens'][role]}&lang=fr", what='jets de la fiche')
-    found = next((a for a in options.get('attacks') or [] if a.get('kind') == 'weapon' and a.get('damage')
-                  and isinstance(a.get('attack_bonus'), int)), None)
+
+    def armed():
+        options = d.table('mj', role, 'GET', f"/roll-options?token={g['tokens'][role]}&lang=fr", what='jets de la fiche')
+        return options, next((a for a in options.get('attacks') or [] if a.get('kind') == 'weapon' and a.get('damage')
+                              and isinstance(a.get('attack_bonus'), int)), None)
+    options, found = armed()
+    if options.get('available') and not found and role not in g.setdefault('armed', []):
+        g['armed'].append(role)
+        ident = d.character_id('mj', role)
+        sheet = d.call(g['gm'], 'GET', 'characters', f'/api/v1/characters/{ident}', what='fiche lue par le MJ')
+        d.note('don', item=SWORD, role=role)
+        d.call(g['gm'], 'POST', 'characters', f'/api/v1/characters/{ident}/inventory/grants', {
+            'operation_id': str(uuid4()), 'expected_version': sheet['version'], 'kind': 'grant_item', 'ref': SWORD,
+            'quantity': 1, 'reason': 'Arme de la guerrière'}, what="don de l'épée longue")
+        options, found = armed()
     if not options.get('available') or not found:
-        raise Failed(f"aucune arme avec ses dégâts sur la fiche de {role} : {json.dumps(options, ensure_ascii=False)[:200]}")
+        raise Failed(f"aucune arme avec ses dégâts sur la fiche de {role} : "
+                     f"{json.dumps(options.get('attacks'), ensure_ascii=False)[:300]}")
     return found
 
 
@@ -1224,6 +1239,12 @@ def check_one_click_request(d):
     return f"Perception demandée à {len(players)} joueurs, bouton allumé sur chaque fiche, bonus de la fiche ; {said} ; le MJ a les deux totaux"
 
 
+def rolls_seen(d, role):
+    """Jets publics relus par un écran (`GET /rolls` rend leurs événements `roll.result`, le jet dans `payload`)."""
+    page = d.table('mj', role, 'GET', '/rolls?limit=200')
+    return [item.get('payload') or {} for item in page.get('items') or []]
+
+
 def check_one_click_typo(d):
     """Faute de frappe (JU-15) : la guerrière tape 2 au lieu de son vrai dé et se corrige tant que le tour n'est pas passé ;
     l'autre joueuse ne le peut pas ; une fois le tour passé, seul le MJ corrige, et la correction est au journal."""
@@ -1246,7 +1267,7 @@ def check_one_click_typo(d):
     d.gm_write('mj', 'POST', '/combat/next', {})
     correct(role, later, accepted=(403,))
     by_gm = correct(gm, later)
-    seen = next((r for r in d.table('mj', other, 'GET', '/rolls?limit=200').get('items') or [] if r.get('roll_id') == roll['roll_id']), {})
+    seen = next((r for r in rolls_seen(d, other) if r.get('roll_id') == roll['roll_id']), {})
     if seen.get('total') != later + 3:
         raise Failed(f"jet corrigé vu de la table : {seen.get('total')} au lieu de {later + 3}")
     path = f"/api/v1/sessions/{g['session']}/journal?limit=200"
@@ -1274,8 +1295,8 @@ def check_one_click_secret(d):
     secret = {asked['hidden_roll_id'], own['hidden_roll_id']}
     rolls = {r for r in ((tapped.get('result') or {}).get('roll_id'), (own.get('result') or {}).get('roll_id')) if r}
 
-    def leaks(value):
-        for item in value.get('items') or []:
+    def leaks(items):
+        for item in items:
             if item.get('hidden_roll_id') in secret and (item.get('result') or item.get('roll_id')):
                 return item
             if rolls & {item.get('roll_id')}:
@@ -1283,11 +1304,12 @@ def check_one_click_secret(d):
         return None
     if tapped.get('result') or tapped.get('roll_id'):
         raise Failed('résultat du jet secret rendu à la joueuse')
-    for who, path in ((role, '/hidden-rolls?recent=true'), (other, '/hidden-rolls?recent=true'), (gm, '/hidden-rolls?view=tv&recent=true'),
-                      (role, '/rolls?limit=200'), (other, '/rolls?limit=200')):
-        found = leaks(d.table('mj', who, 'GET', path))
-        if found:
-            raise Failed(f"jet secret visible ({'télé' if 'view=tv' in path else who}, {path.split('?')[0]})")
+    for who, path in ((role, '/hidden-rolls?recent=true'), (other, '/hidden-rolls?recent=true'), (gm, '/hidden-rolls?view=tv&recent=true')):
+        if leaks(d.table('mj', who, 'GET', path).get('items') or []):
+            raise Failed(f"jet secret visible ({'télé' if 'view=tv' in path else who}, jets cachés)")
+    for who in (role, other):
+        if leaks(rolls_seen(d, who)):
+            raise Failed(f'jet secret visible ({who}, jets publics)')
     events = [e for r in (role, other) for e in d.events('mj', r) if e.get('type') == 'roll.result']
     if any(((e.get('payload') or {}).get('roll_id')) in rolls for e in events):
         raise Failed('roll.result du jet secret envoyé à un joueur')
