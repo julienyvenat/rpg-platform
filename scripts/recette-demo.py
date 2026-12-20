@@ -2564,7 +2564,7 @@ def pair_tv(d):
     g, tv = d.games['mj'], d.tele()
     begin = d.clock()
     code, _ = tv.open()
-    if len(code) != 6 or set(code) - set(TV_ALPHABET):
+    if not code or len(code) != 6 or set(code) - set(TV_ALPHABET):
         raise Failed('code de la télé hors de l’alphabet à six caractères')
     pairing = d.table('mj', g['gm'], 'POST', '/tv-pairings', {'code': code}, accepted=(201,), what='appairage de la télé')
     _, page = tv.open()
@@ -2746,8 +2746,8 @@ def check_tv_secrets(d):
     if not hidden or hidden not in json.dumps(tv_state(d, tv), ensure_ascii=False):
         raise Failed('pion public à côté d’un héros absent de la télé : le contrôle du pion caché ne prouverait rien')
     lift(d, hidden, visibility='gm')
-    gm_state = d.table('mj', g['gm'], 'GET', '/state')
-    if not hidden or TV_NOTE not in json.dumps(gm_state, ensure_ascii=False):
+    gm_state = json.dumps(d.table('mj', g['gm'], 'GET', '/state'), ensure_ascii=False)
+    if hidden not in gm_state or TV_NOTE not in gm_state:
         raise Failed('notes du MJ ou pion caché absents de la vue du MJ : le contrôle ne prouverait rien')
     markers = [TV_NOTE, TV_HIDDEN, hidden, g['tv']['letter'].split('/')[-1], *SECRETS]
     seen = {'état': tv_state(d, tv),
