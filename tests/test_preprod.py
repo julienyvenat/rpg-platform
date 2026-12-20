@@ -37,6 +37,7 @@ class FakeStack:
     def __init__(self):
         self.passwords, self.universes, self.entities, self.campaigns, self.calls = {}, {}, {}, {}, []
         self.tables = {}  # tables aléatoires de l'univers (passage tables-aleatoires)
+        self.maps = {}  # cartes de l'univers (passage carte-du-monde)
         self.package = copy.deepcopy(PACKAGE)
         self.versions = {}  # version de campagne -> univers de base : le hub lie chaque partie avec version_from='base'
         self.leak = False  # vrai : le codex laisse un joueur lire une fiche « MJ seul »
@@ -95,6 +96,21 @@ class FakeStack:
                     return 409, None, None
                 current.update(body, revision=current['revision'] + 1)
                 return 200, current, None
+            if method == 'POST' and path.endswith('/maps/import'):
+                key = (universe, body['id'])
+                if key in self.maps:
+                    return 409, None, None
+                self.maps[key] = {**body, 'places': [{'known': False, **p} for p in body.get('places', [])], 'areas': [],
+                                  'revision': 1}
+                return 201, copy.deepcopy(self.maps[key]), None
+            if '/maps/' in path:
+                current = self.maps[(universe, 'map/' + parts[6])]
+                if method == 'GET':
+                    return 200, copy.deepcopy(current), None
+                if body.pop('expected_revision') != current['revision']:
+                    return 409, None, None
+                current.update(body, revision=current['revision'] + 1)
+                return 200, copy.deepcopy(current), None
             key = (universe, '/'.join(parts[6:8]).split('?')[0])
             if method == 'GET' and '/entities/' in path:
                 return (200, copy.deepcopy(self.entities[key]), None) if key in self.entities else (404, None, None)
@@ -312,6 +328,31 @@ def test_seed_creates_the_random_tables_of_the_demo_once_and_brings_them_up_to_d
         assert table['rows'][0]['label']['fr'] == 'Le phare éteint' and table['revision'] == 2
 
 
+BAY = {'id': 'map/baie', 'level': 'region', 'visibility': 'players', 'name': {'fr': 'La baie', 'en': 'The bay'},
+       'image_base64': 'iVBORw0KGgo=', 'places': [{'location_id': 'location/quai-des-brumes', 'x': 0.3, 'y': 0.8, 'known': True}]}
+WORLD = {'id': 'map/monde', 'level': 'world', 'world': True, 'visibility': 'players', 'name': {'fr': 'Monde', 'en': 'World'},
+         'image_base64': 'iVBORw0KGgo=', 'areas': [{'id': 'cote', 'known': True, 'map_id': 'map/baie', 'c': [0, 0, 1, 0, 1, 1]}]}
+
+
+def test_seed_imports_the_maps_of_the_demo_with_their_areas_once(tmp_path):
+    """Carte du monde, lot 5 : les cartes du paquet sont importées dans chaque univers semé, avec leurs lieux puis leurs
+    zones ; relancé, rien n'est réimporté ni réécrit ; un lieu déplacé dans le paquet est remis à sa place (PRS-14)."""
+    stack = FakeStack()
+    stack.package['maps'] = [copy.deepcopy(BAY), copy.deepcopy(WORLD)]
+    preprod.seed(tmp_path, preprod.Platform(DOMAIN, stack), stack.create, out=lambda line: None)
+    for universe in ('universe/cote-des-brumes', 'universe/cote-des-brumes-ia'):
+        world = stack.maps[(universe, 'map/monde')]
+        assert world['world'] and world['areas'] == WORLD['areas'] and stack.maps[(universe, 'map/baie')]['areas'] == []
+        assert stack.maps[(universe, 'map/baie')]['places'] == BAY['places']
+    stack.calls.clear()
+    preprod.seed(tmp_path, preprod.Platform(DOMAIN, stack), stack.create, out=lambda line: None)
+    assert not [c for c in stack.calls if c[1] == 'PUT' and '/maps/' in c[3]]
+    stack.package['maps'][0]['places'][0]['x'] = 0.4
+    preprod.seed(tmp_path, preprod.Platform(DOMAIN, stack), stack.create, out=lambda line: None)
+    bay = stack.maps[('universe/cote-des-brumes', 'map/baie')]
+    assert bay['places'][0]['x'] == 0.4 and bay['revision'] == 2
+
+
 def test_seed_ignores_the_defaults_the_codex_adds_to_stored_entities(tmp_path):
     stack = seeded(tmp_path)
     for entity in stack.entities.values():
@@ -402,11 +443,11 @@ def test_verify_still_fails_on_a_real_universe_named_like_a_demo(tmp_path):
 
 def test_verify_fails_when_an_enabled_passage_has_no_checklist_step(tmp_path):
     stack = seeded(tmp_path)
-    stack.package['passages'] += [{'id': 'carte-du-monde', 'enabled': True}, {'id': 'pupitre', 'enabled': False}]
+    stack.package['passages'] += [{'id': 'passage-sans-etape', 'enabled': True}, {'id': 'pupitre', 'enabled': False}]
     lines = []
     assert preprod.verify(tmp_path, preprod.Platform(DOMAIN, stack), query_for(stack), out=lines.append) == 1
     assert [line for line in lines if line.startswith('FAIL')] == [
-        'FAIL  liste de contrôle : des étapes pour chaque passage activé de la démo ; sans étape : carte-du-monde']
+        'FAIL  liste de contrôle : des étapes pour chaque passage activé de la démo ; sans étape : passage-sans-etape']
 
 
 def test_verify_fails_when_a_checklist_step_aims_at_a_passage_missing_from_the_demo(tmp_path):

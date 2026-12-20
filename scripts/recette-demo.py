@@ -97,6 +97,21 @@ READ_NOTEBOOK = 'Je relis à voix haute notre carnet de groupe avant de monter a
 PDF_NOTE = ('Clé du phare', 'La clé du phare est sous la troisième marche.')
 PDF_SECRET, PDF_MARK = ('Armateur Noircombe', "Le vrai maître des naufrageurs est l'armateur Noircombe."), 'Noircombe'
 ACCENT, TITLE_FONT, GM_ONLY_MARK = (0.83, 0.69, 0.39), 'Cinzel', 'MJ seul'
+# Carte du monde (passage carte-du-monde) : cartes, lieux et table de rencontres du paquet de démo ; échelle de la baie
+# (largeur de l'image en miles) qui met Port-Granit à 3 jours de marche du quai (68 miles, 24 par jour au rythme normal).
+WORLD_MAP, BAY_MAP = 'map/mappemonde', 'map/baie-des-brumes'
+KNOWN_AREAS = ('cote-des-brumes', 'terres-de-l-est', 'mer-interieure')
+KNOWN_PLACES = ('Quai des Brumes', 'Phare des Brumes', 'Port-Granit')
+QUAY, BAY_MILES, PORT, TRAVEL_DAYS, DAY = {'x': 0.3, 'y': 0.8}, 120, 'location/port-granit', 3, 86400
+ROADS = 'codex:random-table/routes-du-royaume'
+HALT_REASON = 'Des silhouettes barrent la route dans la brume…'
+RUIN, RUIN_NAME = 'location/ruine-du-cairn', 'Ruine du Cairn'
+LAIR = 'location/repaire-des-naufrageurs'
+# Jamais chez un joueur ni à la télé (la table n'envoie pas `location_id` aux joueurs : les noms suffisent).
+SECRET_PLACES = ('Repaire des naufrageurs', "Wreckers' den", '"id": "nord"')
+NORTH, COAST = (0.5, 0.1), (0.2, 0.5)  # un point du nord inconnu et un de la Côte des Brumes, sur la mappemonde
+PIN, PIN_AT = ('Rumeur de dragon', 'Un berger dit avoir vu un dragon au-dessus du Cairn.'), {'x': 0.45, 'y': 0.2}
+REGION_SECONDS = 1.0  # CDC Carte du monde MO-16 : monde → région en moins d'une seconde
 FINAL = ('completed', 'failed', 'cancelled', 'uncertain')
 # Partie au MJ IA : ce que disent les joueurs simulés (le quai, la taverne, le phare), dans l'ordre.
 AI_ACTIONS = {
@@ -2473,6 +2488,288 @@ def check_pdf_souvenir(d):
             f'version MJ au seul MJ, « {GM_ONLY_MARK} » sur chaque page')
 
 
+# ------------------------------------------------------------------------------------------------ carte du monde
+FOG_GAP, SAME_GAP = 24, 6  # écart de couleur d'une terre voilée, et tolérance d'une terre connue réencodée
+
+
+def png_pixels(raw):
+    """PNG 8 bits ou palette (1 à 8 bits), non entrelacé, décodé avec la bibliothèque standard ; rend une fonction
+    (x, y en fractions de l'image) → (r, g, b). Une image illisible fait échouer l'étape, pas la démo."""
+    try:
+        return read_png(raw)
+    except (zlib.error, IndexError, KeyError) as error:
+        raise Failed(f'PNG illisible ({type(error).__name__} : {error})') from None
+
+
+def read_png(raw):
+    chunks, at = {}, 8
+    while at < len(raw):
+        size, kind = int.from_bytes(raw[at:at + 4], 'big'), raw[at + 4:at + 8]
+        chunks[kind] = chunks.get(kind, b'') + raw[at + 8:at + 8 + size]
+        at += 12 + size
+    head = chunks[b'IHDR']
+    width, height = int.from_bytes(head[0:4], 'big'), int.from_bytes(head[4:8], 'big')
+    depth, colour, interlace = head[8], head[9], head[12]
+    channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[colour]
+    if interlace or depth != 8 and colour not in (0, 3):
+        raise Failed(f'PNG non lu (profondeur {depth}, couleur {colour}, entrelacé {interlace})')
+    data, unit = zlib.decompress(chunks[b'IDAT']), max(1, channels * depth // 8)
+    stride, rows, previous = (width * channels * depth + 7) // 8, [], bytearray((width * channels * depth + 7) // 8)
+    for y in range(height):
+        kind, line = data[y * (stride + 1)], bytearray(data[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+        for i in range(stride):
+            left, up, corner = line[i - unit] if i >= unit else 0, previous[i], previous[i - unit] if i >= unit else 0
+            if kind == 4:
+                p = left + up - corner
+                guess = min((abs(p - left), 0, left), (abs(p - up), 1, up), (abs(p - corner), 2, corner))[2]
+            else:
+                guess = (0, left, up, (left + up) // 2, 0)[kind]
+            line[i] = (line[i] + guess) & 0xFF
+        rows.append(line)
+        previous = line
+    palette = chunks.get(b'PLTE', b'')
+
+    def pixel(fx, fy):
+        x, y = min(int(fx * width), width - 1), min(int(fy * height), height - 1)
+        if depth < 8:
+            bit = x * depth
+            value = rows[y][bit // 8] >> (8 - depth - bit % 8) & (1 << depth) - 1
+            return tuple(palette[3 * value:3 * value + 3]) if colour == 3 else (value,) * 3
+        values = rows[y][x * channels:(x + 1) * channels]
+        if colour == 3:
+            return tuple(palette[3 * values[0]:3 * values[0] + 3])
+        return tuple(values[:3]) if channels >= 3 else (values[0],) * 3
+    return pixel
+
+
+def colour_gap(a, b):
+    return max(abs(x - y) for x, y in zip(a, b))
+
+
+def world_view(d, role, **params):
+    """Atlas de la table tel que le reçoit l'écran de `role` (`view='tv'` : celui de la télé, projection des joueurs) ;
+    gardé pour la recherche des secrets de l'étape carte-monde-secrets."""
+    gm = d.games['mj']['gm']
+    atlas = d.table('mj', gm if params.get('view') == 'tv' else role, 'GET', f"/world-map?{urlencode({'lang': 'fr', **params})}",
+                    what=f"carte du monde de {'la télé' if params.get('view') else role}")
+    if role != gm:
+        d.games['mj'].setdefault('world_seen', []).append(atlas)
+    return atlas
+
+
+def world_image(d, role, card, **params):
+    """Octets de l'image d'une carte telle que l'écran de `role` la reçoit (`size` : téléphone)."""
+    query = f'?{urlencode(params)}' if params else ''
+    status, raw = d.team[role].api('GET', 'table', f"/api/v1/sessions/{d.games['mj']['session']}/world-map/"
+                                                   f"{card.removeprefix('map/')}/image{query}")
+    if status != 200 or not isinstance(raw, bytes) or not raw.startswith(b'\x89PNG'):
+        raise Failed(f'image de {card} pour {role} : HTTP {status}')
+    return raw
+
+
+def travel(d, role, body, what):
+    """Commande de voyage (rpg-table, carte du monde lots 2 et 3) ; rend la vue du voyage de `role`."""
+    return d.table('mj', role, 'POST', '/travel', {'operation_id': str(uuid4()), 'lang': 'fr', **body}, what=what) \
+        if body['action'] in ('propose', 'advance') else \
+        d.table('mj', role, 'POST', '/travel', {'operation_id': str(uuid4()), **body}, what=what)
+
+
+def travel_seen(d, role):
+    view = d.table('mj', role, 'GET', '/travel', what=f'voyage vu par {role}')
+    if role != d.games['mj']['gm']:
+        d.games['mj'].setdefault('world_seen', []).append(view)
+    return view
+
+
+def game_clock(d):
+    return (d.table('mj', d.games['mj']['gm'], 'GET', '/state').get('clock') or {}).get('seconds') or 0
+
+
+def by_id(items, key='id'):
+    return {item.get(key): item for item in items or []}
+
+
+def check_world_start(d):
+    """Mappemonde (MO-1, MO-2, MO-12) : le MJ montre la vue « monde » ; joueurs et télé reçoivent la mappemonde avec la
+    Côte des Brumes, les Terres de l'Est et la mer intérieure, le nord absent (sous les nuages : image voilée par le
+    serveur) ; sur la baie, le quai, le phare et Port-Granit, ni la ruine du Cairn ni le repaire des naufrageurs."""
+    g = d.games['mj']
+    state = d.table('mj', g['gm'], 'GET', '/state')
+    d.note('vue monde')
+    d.table('mj', g['gm'], 'PATCH', '/map', {'operation_id': str(uuid4()), 'expected_version': state['version'],
+                                             'map': {**state['map'], 'world_map': 'world'}}, what='vue « monde » montrée')
+    full = world_view(d, g['gm'])
+    if full.get('world') != WORLD_MAP or not {WORLD_MAP, BAY_MAP} <= set(by_id(full.get('items'))):
+        raise Failed(f"cartes de l'univers au MJ : {sorted(by_id(full.get('items')))} (monde {full.get('world')})")
+    for role, params in [(r, {}) for r in g['players']] + [('télé', {'view': 'tv'})]:
+        atlas = world_view(d, role, **params)
+        maps = by_id(atlas.get('items'))
+        world, bay = maps.get(WORLD_MAP) or {}, maps.get(BAY_MAP) or {}
+        areas = {a.get('id'): a for a in world.get('areas') or []}
+        if set(areas) != set(KNOWN_AREAS) or (areas.get('cote-des-brumes') or {}).get('map_id') != BAY_MAP:
+            raise Failed(f'mappemonde de {role} : zones {sorted(areas)} (attendu {sorted(KNOWN_AREAS)}, la côte ouvrant la baie)')
+        names = sorted((p.get('name') or '?') for p in bay.get('places') or [])
+        if names != sorted(KNOWN_PLACES):
+            raise Failed(f'lieux de la baie chez {role} : {names} (attendu {sorted(KNOWN_PLACES)})')
+    seen, full = (png_pixels(world_image(d, role, WORLD_MAP)) for role in (g['players'][0], g['gm']))
+    if colour_gap(seen(*NORTH), full(*NORTH)) < FOG_GAP or colour_gap(seen(*COAST), full(*COAST)) > SAME_GAP:
+        raise Failed(f'mappemonde du joueur : nord {seen(*NORTH)} (MJ {full(*NORTH)}), côte {seen(*COAST)} (MJ {full(*COAST)}) ; '
+                     'attendu le nord voilé, la côte connue intacte')
+    return (f"vue « monde » : {', '.join(sorted(KNOWN_AREAS))} pour joueurs et télé, le nord sous les nuages (image voilée "
+            f"par le serveur) ; sur la baie : {', '.join(sorted(KNOWN_PLACES))}, ni la ruine ni le repaire")
+
+
+def check_world_region(d):
+    """Zoom (MO-3, MO-4, MO-16) : un clic sur la Côte des Brumes ouvre la carte de la baie, fil d'Ariane vers la
+    mappemonde ; la première ouverture de la démo (atlas et image réduite pour le téléphone ; calculée à froid au premier
+    passage sur un codex qui vient de démarrer, ensuite gardée en mémoire par le codex) prend moins d'une seconde."""
+    role = d.games['mj']['players'][0]
+    begin = d.clock()
+    bay = by_id(world_view(d, role).get('items')).get(BAY_MAP) or {}
+    world_image(d, role, BAY_MAP, size=1024)
+    seconds = d.clock() - begin
+    if (bay.get('parent') or {}).get('map_id') != WORLD_MAP or bay.get('level') != 'region':
+        raise Failed(f"carte de la baie sans la mappemonde pour parent : {bay.get('parent')} (niveau {bay.get('level')})")
+    if seconds > REGION_SECONDS:
+        raise Failed(f'monde → baie en {seconds:.2f} s, au-delà de {REGION_SECONDS:g} s')
+    return f"« {bay.get('name')} » ouverte depuis la Côte des Brumes (fil d'Ariane vers la mappemonde) en {seconds:.2f} s"
+
+
+def check_world_travel(d):
+    """Voyage (MO-6 à MO-8) : le MJ pose le groupe au quai et l'échelle de la baie ; joueur1 propose la route de
+    Port-Granit ; rpg-rules l'estime à 3 jours de marche ; le MJ valide ; le premier jour avance l'horloge d'une journée."""
+    g = d.games['mj']
+    gm, role = g['gm'], g['players'][0]
+    travel(d, gm, {'action': 'place', 'map_id': BAY_MAP, **QUAY}, 'groupe posé au quai')
+    travel(d, gm, {'action': 'scale', 'map_id': BAY_MAP, 'miles_across': BAY_MILES}, 'échelle de la baie')
+    d.note('itinéraire', to=PORT)
+    route = travel(d, role, {'action': 'propose', 'map_id': BAY_MAP, 'to_place': PORT, 'pace': 'normal'},
+                   f'itinéraire proposé par {role}').get('route') or {}
+    estimate = route.get('estimate') or {}
+    if not route.get('id') or estimate.get('days') != TRAVEL_DAYS:
+        raise Failed(f"{route.get('distance_miles')} miles estimés à {estimate.get('days')} jour(s) (attendu {TRAVEL_DAYS}) ; "
+                     f"renvoi : {route.get('referral')}")
+    g['route'], g['estimate'] = route['id'], estimate
+    travel(d, gm, {'action': 'validate', 'route_id': route['id']}, 'itinéraire validé par le MJ')
+    g['clock_start'] = start = game_clock(d)
+    first = travel(d, gm, {'action': 'advance', 'route_id': route['id']}, 'premier jour de marche')
+    if game_clock(d) - start != DAY or (first.get('route') or {}).get('day') != 1:
+        raise Failed(f"premier jour : horloge +{game_clock(d) - start} s (attendu {DAY}) ; {json.dumps(first)[:200]}")
+    seen_by = travel_seen(d, g['players'][1])
+    if seen_by.get('position') != first.get('position') or len(seen_by.get('trail') or []) < 2:
+        raise Failed(f"épingle ou trajet passé de {g['players'][1]} : {seen_by.get('position')}, {seen_by.get('trail')}")
+    return (f"{route['distance_miles']:.0f} miles vers Port-Granit au rythme normal : {TRAVEL_DAYS} jours estimés par le "
+            f"moteur de règles ({estimate.get('miles_per_day')} miles par jour) ; validé par le MJ ; premier jour : horloge "
+            f"+24 h, épingle et pointillés chez les joueurs")
+
+
+def check_world_encounter(d):
+    """Rencontre en route (MO-10, MO-11) : le deuxième jour, le MJ tire « Routes du royaume » ; le voyage s'arrête au
+    milieu de la journée, à l'endroit de la rencontre, sans que le tirage parte chez un joueur ; repris, il arrive à
+    Port-Granit et l'horloge a avancé de la durée estimée, ni plus ni moins."""
+    g = d.games['mj']
+    gm, route, start = g['gm'], g.get('route'), g.get('clock_start')
+    if not route or start is None or 'estimate' not in g:
+        raise Failed('aucun voyage en cours (étape carte-monde-voyage)')
+    d.note('table', table=ROADS)
+    draw, referral, _ = random_draw(d, {'table': ROADS})
+    if not draw:
+        raise Failed(f'rien de tiré dans « Routes du royaume » : {referral}')
+    label = (draw.get('result') or {}).get('label') or ''
+    halted = travel(d, gm, {'action': 'halt', 'route_id': route, 'at': 0.5, 'draw_id': draw['id'],
+                            'reason': HALT_REASON}, 'voyage arrêté par la rencontre')
+    stopped = halted.get('route') or {}
+    encounter = stopped.get('encounter') or {}
+    if stopped.get('status') != 'halted' or encounter.get('source') != 'table' or encounter.get('day') != 2:
+        raise Failed(f"arrêt : {stopped.get('status')}, rencontre {json.dumps(encounter, ensure_ascii=False)}")
+    if game_clock(d) - start != DAY + DAY // 2:
+        raise Failed(f'horloge à l’arrêt : +{game_clock(d) - start} s (attendu {DAY + DAY // 2})')
+    for role in g['players']:
+        view = travel_seen(d, role)
+        raw = json.dumps(view, ensure_ascii=False)
+        if (view.get('route') or {}).get('status') != 'halted' or view.get('position') != halted.get('position'):
+            raise Failed(f"{role} ne voit pas le groupe arrêté sur la carte : {raw[:200]}")
+        if 'encounter' in (view.get('route') or {}) or label in raw or draw['id'] in raw:
+            raise Failed(f'le tirage de la rencontre est envoyé à {role}')
+    travel(d, gm, {'action': 'resume', 'route_id': route}, 'voyage repris')
+    while (last := travel(d, gm, {'action': 'advance', 'route_id': route}, 'jour de marche').get('route') or {}).get('status') != 'arrived':
+        if not last or last.get('day', 0) > TRAVEL_DAYS:
+            raise Failed(f"toujours en route : {json.dumps(last)[:200]}")
+    spent = game_clock(d) - start
+    if spent != g['estimate'].get('elapsed_seconds'):
+        raise Failed(f"horloge +{spent} s à l'arrivée, durée estimée {g['estimate'].get('elapsed_seconds')} s")
+    return (f"2e jour : « {label} » tirée par le MJ, voyage arrêté à mi-journée sur la carte, raison montrée aux joueurs "
+            f"sans le tirage ; repris, arrivée à Port-Granit, horloge +{spent / 3600:.0f} h comme estimé")
+
+
+def check_world_ruin(d):
+    """Découverte (MO-9, MO-13) : Maëlle parle de la ruine du Cairn, le MJ la note entendue ; elle apparaît floue et
+    nommée chez les joueurs, à un emplacement approximatif ; le groupe y va, le MJ la note visitée : position exacte."""
+    g = d.games['mj']
+    role, slug = g['players'][0], RUIN.removeprefix('location/')
+
+    def ruin():
+        bay = by_id(world_view(d, role).get('items')).get(BAY_MAP) or {}
+        return next((p for p in bay.get('places') or [] if p.get('name') == RUIN_NAME), None)
+    bay = by_id(world_view(d, g['gm']).get('items')).get(BAY_MAP) or {}
+    exact = next((p for p in bay.get('places') or [] if p.get('location_id') == RUIN), None)
+    if exact is None:
+        raise Failed('ruine du Cairn absente de la vue du MJ sur la baie')
+    d.note('lieu', state='heard')
+    d.table('mj', g['gm'], 'PUT', f'/world-map/places/{slug}', {'state': 'heard'}, what='ruine notée entendue')
+    heard = d.wait('ruine entendue chez le joueur', ruin, timeout=15)
+    if not heard.get('approximate') or heard.get('state') != 'heard' or (heard['x'], heard['y']) == (exact['x'], exact['y']):
+        raise Failed(f'ruine entendue chez {role} : {json.dumps(heard, ensure_ascii=False)}')
+    d.note('lieu', state='visited')
+    d.table('mj', g['gm'], 'PUT', f'/world-map/places/{slug}', {'state': 'visited'}, what='ruine notée visitée')
+    visited = d.wait('ruine découverte chez le joueur', lambda: (lambda p: p if p and p.get('state') == 'visited' else None)(ruin()),
+                     timeout=15)
+    if visited.get('approximate') or (visited['x'], visited['y']) != (exact['x'], exact['y']):
+        raise Failed(f'ruine visitée chez {role} : {json.dumps(visited, ensure_ascii=False)}')
+    return (f"« {RUIN_NAME} » entendue : floue et nommée en ({heard['x']:.2f}, {heard['y']:.2f}) ; découverte : à sa place "
+            f"({exact['x']:.2f}, {exact['y']:.2f})")
+
+
+def check_world_pin(d):
+    """Épingles (MO-14, MO-15) : joueur1 pose « Rumeur de dragon » sur la baie ; elle est dans son carnet, privée : le
+    carnet de groupe que lit joueur2 ne la contient pas."""
+    g = d.games['mj']
+    role, other = g['players']
+    d.note('épingle', role=role)
+    d.table('mj', role, 'POST', '/notebook', {'operation_id': str(uuid4()), 'kind': 'place', 'title': PIN[0],
+                                              'content': PIN[1], 'visibility': 'private',
+                                              'pin': {'map': 'codex:' + BAY_MAP, **PIN_AT}}, what='épingle posée')
+    mine = [e for e in notebook(d, 'mj', role, kind='place', map='codex:' + BAY_MAP) if e.get('title') == PIN[0]]
+    if not mine or (mine[0].get('pin') or {}).get('map') != 'codex:' + BAY_MAP:
+        raise Failed(f'épingle absente du carnet de {role}')
+    if any(e.get('title') == PIN[0] for e in notebook(d, 'mj', other, scope='group')):
+        raise Failed(f'épingle privée de {role} lue par {other}')
+    return f"« {PIN[0]} » posée sur la baie par {role}, dans son carnet ({mine[0]['pin']['x']:.2f}, {mine[0]['pin']['y']:.2f}), privée"
+
+
+def check_world_secrets(d):
+    """Secrets (MO-12) : dans tout ce que joueurs et télé ont reçu pendant le passage (atlas et voyages relus à chaque
+    étape, trames `state.updated` gardées par la table), ni le repaire des naufrageurs ni le nord inconnu (la ruine,
+    absente avant d'être entendue, est vérifiée par carte-monde-depart) ; le MJ, lui, voit tout. `travel.updated` porte
+    la vue joueur de `GET /travel`, `world_map.changed` un signal vide : ni l'un ni l'autre n'est gardé."""
+    g = d.games['mj']
+    for role in g['players']:
+        world_view(d, role)
+        travel_seen(d, role)
+    world_view(d, 'télé', view='tv')
+    received = [json.dumps(view, ensure_ascii=False) for view in g.get('world_seen') or []]
+    for role in g['players']:
+        received += [json.dumps(e, ensure_ascii=False) for e in d.events('mj', role)
+                     if e.get('type') == 'state.updated']
+    leaks = sorted({word for text in received for word in SECRET_PLACES if word in text})
+    if leaks:
+        raise Failed(f"lieu secret envoyé à un joueur ou à la télé : {', '.join(leaks)}")
+    full = json.dumps(world_view(d, g['gm']), ensure_ascii=False)
+    if LAIR not in full:  # le MJ voit tout
+        raise Failed('le MJ ne voit pas le repaire des naufrageurs')
+    return f"{len(received)} vues et trames des joueurs et de la télé sans lieu secret ; le MJ voit le repaire"
+
+
 def check_tavern_ambiance(d):
     """Pupitre d'ambiance, lot 5 (§13, PA-8, PA-9) : le MJ humain choisit « Taverne animée » et la verrouille ; un
     changement de mode ne la change plus ; libérée, l'ambiance suit de nouveau la partie (mode d'origine rendu)."""
@@ -2569,6 +2866,13 @@ CHECKS = {
     'exports-pdf-droits': ('mj', 'mj', check_pdf_rights),
     'exports-pdf-journal': ('ia', 'ia', check_pdf_journal),
     'exports-pdf-souvenir': ('ia', 'ia', check_pdf_souvenir),
+    'carte-monde-depart': ('mj', 'mj', check_world_start),
+    'carte-monde-region': ('mj', 'mj', check_world_region),
+    'carte-monde-voyage': ('mj', 'mj', check_world_travel),
+    'carte-monde-rencontre': ('mj', 'mj', check_world_encounter),
+    'carte-monde-ruine': ('mj', 'mj', check_world_ruin),
+    'carte-monde-epingle': ('mj', 'mj', check_world_pin),
+    'carte-monde-secrets': ('mj', 'mj', check_world_secrets),
 }
 
 

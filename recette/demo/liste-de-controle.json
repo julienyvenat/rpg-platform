@@ -171,6 +171,27 @@
                   "en": "The GM writes a secret in the campaign memory (“l'armateur Noircombe”): the players' campaign journal exported by player1 names Yann and holds neither this secret nor any GM secret, and its light ink has no dark background; the GM version is refused to player1; the GM's one holds the secret and reads “MJ seul” on every page."}},
     {"id": "exports-pdf-souvenir", "passage": "exports-pdf", "service": "hub",
      "expected": {"fr": "L'hôte termine la campagne : le journal souvenir s'écrit (joueurs et MJ, français et anglais) et est proposé à chaque joueur, qui télécharge la version joueurs sans secret et n'a pas la version MJ ; l'hôte télécharge la version MJ, « MJ seul » sur chaque page.",
-                  "en": "The host ends the campaign: the keepsake journal is written (players and GM, French and English) and offered to each player, who downloads the players' version with no secret and does not get the GM one; the host downloads the GM version, “MJ seul” on every page."}}
+                  "en": "The host ends the campaign: the keepsake journal is written (players and GM, French and English) and offered to each player, who downloads the players' version with no secret and does not get the GM one; the host downloads the GM version, “MJ seul” on every page."}},
+    {"id": "carte-monde-depart", "passage": "carte-du-monde", "service": "table",
+     "expected": {"fr": "Le MJ montre la vue « monde » : joueurs et télé voient dès le départ la mappemonde avec la Côte des Brumes, les Terres de l'Est et la mer intérieure, le nord sous les nuages (image voilée par le serveur) ; sur la baie, le quai, le phare et Port-Granit, ni la ruine du Cairn ni le repaire des naufrageurs.",
+                  "en": "The GM shows the “world” view: players and TV see the world map from the start with the Mist Coast, the Eastern Lands and the Inner Sea, the north under clouds (image veiled by the server); on the bay, the quay, the lighthouse and Granite Harbour, neither the Cairn ruin nor the wreckers' den."}},
+    {"id": "carte-monde-region", "passage": "carte-du-monde", "service": "table",
+     "expected": {"fr": "Un clic sur la Côte des Brumes ouvre la carte de la baie, avec le fil d'Ariane vers la mappemonde, en moins d'une seconde.",
+                  "en": "A click on the Mist Coast opens the bay map, with the breadcrumb back to the world map, in under a second."}},
+    {"id": "carte-monde-voyage", "passage": "carte-du-monde", "service": "rules",
+     "expected": {"fr": "Le MJ pose le groupe au quai ; un joueur trace la route de Port-Granit, que le moteur de règles estime à 3 jours de marche ; le MJ la valide ; le premier jour avance l'horloge de 24 h, l'épingle dorée et le trajet en pointillés suivent chez les joueurs.",
+                  "en": "The GM places the party at the quay; a player traces the road to Granite Harbour, which the rules engine estimates at 3 days on foot; the GM validates it; the first day moves the clock 24 h forward, the golden pin and the dotted trail follow on the players' screens."}},
+    {"id": "carte-monde-rencontre", "passage": "carte-du-monde", "service": "table",
+     "expected": {"fr": "Le deuxième jour, une rencontre tirée par le MJ dans « Routes du royaume » arrête le voyage à mi-journée, sur la carte ; les joueurs voient l'arrêt et sa raison, jamais le tirage ; repris, le voyage arrive à Port-Granit et l'horloge a avancé de la durée estimée.",
+                  "en": "On the second day, an encounter the GM draws from “Roads of the kingdom” stops the journey at midday, on the map; players see the stop and its reason, never the draw; resumed, the journey reaches Granite Harbour and the clock has moved by the estimated duration."}},
+    {"id": "carte-monde-ruine", "passage": "carte-du-monde", "service": "codex",
+     "expected": {"fr": "Maëlle parle d'une ruine au nord : notée entendue, la ruine du Cairn apparaît floue et nommée à un emplacement approximatif ; visitée, elle est à sa place exacte.",
+                  "en": "Maëlle speaks of a ruin to the north: marked as heard, the Cairn ruin appears blurred and named at an approximate spot; once visited, it is at its exact place."}},
+    {"id": "carte-monde-epingle", "passage": "carte-du-monde", "service": "characters",
+     "expected": {"fr": "Un joueur pose une épingle « Rumeur de dragon » sur la baie ; elle est dans son carnet, privée : l'autre joueur ne la lit pas.",
+                  "en": "A player drops a “Dragon rumour” pin on the bay; it is in their notebook, private: the other player cannot read it."}},
+    {"id": "carte-monde-secrets", "passage": "carte-du-monde", "service": "table",
+     "expected": {"fr": "Tout au long du passage, aucune vue ni trame reçue par les joueurs ou la télé ne contient le repaire des naufrageurs ni le nord inconnu ; le MJ voit tout.",
+                  "en": "Throughout the passage, no view nor frame received by the players or the TV contains the wreckers' den or the unknown north; the GM sees everything."}}
   ]
 }

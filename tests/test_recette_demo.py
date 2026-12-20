@@ -29,7 +29,7 @@ DEMO = {'scenario': 'scenario/phare-des-brumes',
         'passages': [{'id': p, 'enabled': p != 'pupitre', 'title': {'fr': p.title(), 'en': p}}
                      for p in ('arrivee', 'garde-fous', 'taverne', 'sentier', 'porte', 'combat', 'effets-de-combat', 'butin',
                                'inventaire-de-groupe', 'vision', 'hauteur', 'xp', 'fin', 'tables-aleatoires', 'carnet',
-                               'exports-pdf', 'jets-un-clic', 'pupitre')]}
+                               'exports-pdf', 'jets-un-clic', 'carte-du-monde', 'pupitre')]}
 
 
 def demo(**kw):
@@ -2067,7 +2067,7 @@ def test_en_fin_de_campagne_le_souvenir_est_propose_a_tous_et_la_version_mj_au_s
         rd.check_pdf_souvenir(journal_demo(PdfHub(players_text='Un livre vide')))
 
 
-def test_le_transport_rend_les_octets_d_un_pdf_et_le_json_des_autres_reponses(monkeypatch):
+def test_le_transport_rend_les_octets_d_un_pdf_ou_d_une_image_et_le_json_des_autres_reponses(monkeypatch):
     from email.message import Message
 
     class Response:
@@ -2083,12 +2083,14 @@ def test_le_transport_rend_les_octets_d_un_pdf_et_le_json_des_autres_reponses(mo
 
         def __exit__(self, *exc):
             return False
-    answers = [Response('application/pdf', b'%PDF-1.4 octets'), Response('application/json', b'{"ok": true}')]
+    answers = [Response('application/pdf', b'%PDF-1.4 octets'), Response('application/json', b'{"ok": true}'),
+               Response('image/png', b'\x89PNG carte')]
     opener = type('Opener', (), {'open': lambda self, request, timeout: answers.pop(0)})()
     monkeypatch.setattr(rd.preprod.urllib.request, 'build_opener', lambda *_: opener)
     http = rd.preprod.Http()
     assert http('joueur1', 'GET', 'https://characters.x/pdf', {}, None) == (200, b'%PDF-1.4 octets', None)
     assert http('joueur1', 'GET', 'https://characters.x/fiche', {}, None) == (200, {'ok': True}, None)
+    assert http('joueur1', 'GET', 'https://table.x/world-map/m/image', {}, None) == (200, b'\x89PNG carte', None)
     refused = rd.preprod.urllib.error.HTTPError('https://characters.x/pdf', 403, 'Forbidden', Message(),
                                                 io.BytesIO(b'{"error": {"code": "forbidden"}}'))
     refused.headers['Content-Type'] = 'application/json'
@@ -2357,3 +2359,188 @@ def test_le_mj_ia_demande_la_perception_de_la_fiche_au_joueur_qui_tend_l_oreille
     monkeypatch.setattr(rd, 'ai_action', lambda d, role, text: ('failed', []))
     with pytest.raises(rd.Failed, match='tour du MJ IA failed'):
         rd.check_one_click_ai_request(d)
+
+
+# ------------------------------------------------------------------------------------------------ carte du monde
+NORTH_LAND, LAND, FOG = (104, 112, 92), (122, 138, 92), (182, 190, 194)
+
+
+def png(width, height, colour):
+    """PNG RGB 8 bits, sans filtre (le nord est la première ligne de pixels de la mappemonde)."""
+    def chunk(kind, data):
+        return len(data).to_bytes(4, 'big') + kind + data + zlib.crc32(kind + data).to_bytes(4, 'big')
+    rows = b''.join(b'\0' + bytes(c for x in range(width) for c in colour(x, y)) for y in range(height))
+    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', width.to_bytes(4, 'big') + height.to_bytes(4, 'big') + bytes([8, 2, 0, 0, 0]))
+            + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b''))
+
+
+def test_le_lecteur_png_lit_les_filtres_et_les_palettes():
+    """Images servies par le codex : RGB réencodé (vue joueur voilée) ou palette de 16 couleurs (image importée)."""
+    rgb = png(3, 2, lambda x, y: (10 * x, 20 * y, 7))
+    assert rd.png_pixels(rgb)(0.9, 0.9) == (20, 20, 7) and rd.png_pixels(rgb)(0, 0) == (0, 0, 7)
+    data = bytes([0, 0x12, 2, 0x10])  # 4 bits par pixel : ligne 0 sans filtre, ligne 1 filtre « haut » (0x10 + 0x12)
+    head = (2).to_bytes(4, 'big') + (2).to_bytes(4, 'big') + bytes([4, 3, 0, 0, 0])
+
+    def chunk(kind, body):
+        return len(body).to_bytes(4, 'big') + kind + body + zlib.crc32(kind + body).to_bytes(4, 'big')
+    paletted = (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', head) + chunk(b'PLTE', bytes([0, 0, 0, 255, 0, 0, 0, 255, 0]))
+                + chunk(b'IDAT', zlib.compress(data)) + chunk(b'IEND', b''))
+    pixel = rd.png_pixels(paletted)
+    assert [pixel(0, 0), pixel(0.9, 0), pixel(0, 0.9), pixel(0.9, 0.9)] == [(255, 0, 0), (0, 255, 0), (0, 255, 0), (0, 255, 0)]
+    with pytest.raises(rd.Failed, match='PNG illisible'):
+        rd.png_pixels(rgb[:40])  # coupée : l'étape échoue, la démo continue
+
+
+class WorldTable:
+    """Table de la carte du monde (rpg-table, lots 1 à 4) réduite à ce que joue le passage : atlas filtré par rôle,
+    voyage jour par jour avec horloge, tirage de « Routes du royaume », lieux entendus ou visités, épingles du carnet.
+    `leak` : 'lair' (le repaire part chez les joueurs), 'draw' (la rencontre aussi), 'image' (mappemonde non voilée),
+    'clock' (le dernier jour oublie la fin de la marche)."""
+    ELAPSED = 2 * rd.DAY + 20 * 3600  # 68 miles à 24 par jour
+
+    def __init__(self, leak=None):
+        self.leak, self.clock, self.world_map, self.ruin, self.route, self.pins = leak, 0, None, 'secret', None, []
+
+    def atlas(self, gm):
+        places = [{'location_id': 'location/quai-des-brumes', 'x': 0.3, 'y': 0.8, 'name': 'Quai des Brumes', 'state': 'known'},
+                  {'location_id': 'location/phare-des-brumes', 'x': 0.5, 'y': 0.62, 'name': 'Phare des Brumes', 'state': 'known'},
+                  {'location_id': rd.PORT, 'x': 0.8, 'y': 0.4, 'name': 'Port-Granit', 'state': 'known'},
+                  {'location_id': rd.RUIN, 'x': 0.43, 'y': 0.13, 'name': rd.RUIN_NAME, 'state': self.ruin},
+                  {'location_id': rd.LAIR, 'x': 0.62, 'y': 0.72, 'name': 'Repaire des naufrageurs', 'state': 'secret'}]
+        areas = [{'id': a, 'c': [0, 0, 1, 0, 1, 1], 'state': 'known'} for a in rd.KNOWN_AREAS]
+        areas[0]['map_id'] = rd.BAY_MAP
+        areas.append({'id': 'nord', 'c': [0, 0, 1, 0, 1, 0.2], 'state': 'secret'})
+        if not gm:  # la table n'envoie pas `location_id` aux joueurs
+            places = [{k: v for k, v in (p if p['state'] != 'heard' else dict(p, x=0.45, y=0.15, approximate=True)).items()
+                       if k != 'location_id'} for p in places
+                      if p['state'] != 'secret' or self.leak == 'lair' and p['location_id'] == rd.LAIR]
+            areas = [a for a in areas if a['state'] != 'secret']
+        return {'world': rd.WORLD_MAP, 'items': [
+            {'id': rd.WORLD_MAP, 'level': 'world', 'world': True, 'parent': None, 'places': [], 'areas': areas},
+            {'id': rd.BAY_MAP, 'name': 'La baie des Brumes', 'level': 'region', 'parent': {'map_id': rd.WORLD_MAP,
+             'area_id': 'cote-des-brumes'}, 'places': places, 'areas': []}]}
+
+    def seconds(self, at):
+        return at * rd.DAY if at <= 2 else 2 * rd.DAY + (at - 2) * (self.ELAPSED - 2 * rd.DAY)
+
+    def view(self, gm):
+        route = dict(self.route) if self.route else None
+        if route and not gm and self.leak != 'draw':
+            route.pop('encounter', None)
+        at = self.route['at'] if self.route else 0
+        return {'map_id': rd.BAY_MAP, 'position': [round(0.3 + 0.5 * at / 3, 6), round(0.8 - 0.4 * at / 3, 6)],
+                'trail': [[0.3, 0.8]] + ([[0.4, 0.7]] if at else []), 'route': route}
+
+    def travel(self, role, body):
+        gm, action = role == 'mj', body['action']
+        if action == 'propose':
+            self.route = {'id': 'route/r', 'status': 'proposed', 'distance_miles': 68, 'day': 0, 'at': 0,
+                          'estimate': {'days': 3, 'elapsed_seconds': self.ELAPSED, 'miles_per_day': 24}}
+        elif action == 'validate':
+            self.route['status'] = 'validated'
+        elif action == 'advance':
+            at = min(int(self.route['at']) + 1, 3)
+            self.clock += int(self.seconds(at) - self.seconds(self.route['at'])) - (3600 if at == 3 and self.leak == 'clock' else 0)
+            self.route.update(at=at, day=at, status='arrived' if at == 3 else 'validated')
+        elif action == 'halt':
+            at = self.route['at'] + body['at']
+            self.clock += int(self.seconds(at) - self.seconds(self.route['at']))
+            self.route.update(at=at, status='halted', halt_reason=body['reason'],
+                              encounter={'source': 'table', 'draw_id': body['draw_id'], 'label': self.label, 'day': 2, 'at': 0.5})
+        elif action == 'resume':
+            self.route['status'] = 'validated'
+            self.route.pop('encounter')
+        return self.view(gm)
+
+    def __call__(self, game, role, method, path, body=None, **kw):
+        route, _, query = path.partition('?')
+        params = dict(p.split('=', 1) for p in query.split('&') if p)
+        if route == '/state':
+            return {'version': 3, 'map': {'width': 20, 'height': 10, 'world_map': self.world_map}, 'clock': {'seconds': self.clock}}
+        if route == '/map':
+            self.world_map = body['map']['world_map']
+            return {}
+        if route == '/world-map':
+            return self.atlas(role == 'mj' and params.get('view') != 'tv')
+        if route == '/travel':
+            return self.travel(role, body) if method == 'POST' else self.view(role == 'mj')
+        if route == '/random-tables/draws':
+            assert body['table'] == rd.ROADS
+            self.label = 'Trois naufrageurs en maraude barrent la route.'
+            return {'draw': {'id': 'draw/d', 'result': {'label': self.label}}, 'referral': None}
+        if route.startswith('/world-map/places/'):
+            assert role == 'mj' and route.endswith('ruine-du-cairn')
+            self.ruin = body['state']
+            return {'state': body['state']}
+        if route == '/notebook' and method == 'POST':
+            self.pins.append(dict(body, owner=role))
+            return {}
+        assert route == '/notebook', path
+        return {'items': [p for p in self.pins if (p['owner'] == role if params['scope'] == 'mine' else p['visibility'] == 'group')]}
+
+
+def world_demo(table):
+    ticks = iter(range(10**6))
+    d = demo(clock=lambda: next(ticks) / 4)  # un quart de seconde par lecture de l'horloge : une attente vaine finit vite
+    d.games['mj'] = {'gm': 'mj', 'players': ['joueur1', 'joueur2'], 'session': 's'}
+    d.table = table
+    d.events = lambda game, role, after=0: [{'type': 'state.updated', 'payload': {'map': {'world_map': table.world_map}}}]
+
+    class Screen:
+        def __init__(self, role):
+            self.role = role
+
+        def api(self, method, service, path, body=None):
+            veiled = self.role != 'mj' and table.leak != 'image'
+            return 200, png(4, 4, lambda x, y: LAND if y else FOG if veiled else NORTH_LAND)
+    d.team = {role: Screen(role) for role in ('mj', 'joueur1', 'joueur2')}
+    return d
+
+
+WORLD_STEPS = (rd.check_world_start, rd.check_world_region, rd.check_world_travel, rd.check_world_encounter,
+               rd.check_world_ruin, rd.check_world_pin, rd.check_world_secrets)
+
+
+def play_world(table):
+    d, seen = world_demo(table), {}
+    for check in WORLD_STEPS:
+        try:
+            seen[check.__name__] = check(d)
+        except rd.Failed as error:
+            seen[check.__name__] = 'ÉCHEC ' + str(error)
+    return seen, table
+
+
+def test_le_voyage_de_trois_jours_s_arrete_le_deuxieme_jour_puis_arrive_a_l_heure_estimee():
+    seen, table = play_world(WorldTable())
+    assert not [s for s in seen.values() if s.startswith('ÉCHEC')], seen
+    assert table.world_map == 'world' and table.route['status'] == 'arrived' and table.clock == WorldTable.ELAPSED
+    assert 'Trois naufrageurs' in seen['check_world_encounter'] and '(0.45, 0.15)' in seen['check_world_ruin']
+    assert table.pins[0]['pin'] == {'map': 'codex:' + rd.BAY_MAP, 'x': 0.45, 'y': 0.2}
+
+
+@pytest.mark.parametrize('leak, failed', [
+    ('lair', {'check_world_start', 'check_world_secrets'}),
+    ('draw', {'check_world_encounter'}),
+    ('image', {'check_world_start'}),
+    ('clock', {'check_world_encounter'}),
+])
+def test_un_lieu_secret_une_rencontre_une_image_ou_une_horloge_fausse_font_echouer_leur_etape(leak, failed):
+    seen, _ = play_world(WorldTable(leak))
+    assert {name for name, s in seen.items() if s.startswith('ÉCHEC')} == failed, seen
+
+
+class DeafTable(WorldTable):
+    """La ruine notée entendue par le MJ n'arrive jamais chez les joueurs."""
+
+    def atlas(self, gm):
+        ruin, self.ruin = self.ruin, self.ruin if gm else 'secret'
+        try:
+            return super().atlas(gm)
+        finally:
+            self.ruin = ruin
+
+
+def test_la_ruine_jamais_entendue_par_le_joueur_fait_echouer_l_etape():
+    with pytest.raises(rd.Failed, match='ruine entendue chez le joueur'):
+        rd.check_world_ruin(world_demo(DeafTable()))
