@@ -37,6 +37,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import zlib
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlencode
@@ -89,6 +90,12 @@ NOTE = ('Incendie du phare', "Corentin ment sur l'incendie du phare, à vérifie
 LETTER = ('Lettre scellée', "Rendez-vous au phare avant la marée. Personne ne doit savoir qui a allumé l'incendie. — M.")
 GROUP_NOTE, PRIVATE_NOTE = 'Yann doit nous prêter sa barque grise', "Pièce d'or cachée dans ma botte"
 READ_NOTEBOOK = 'Je relis à voix haute notre carnet de groupe avant de monter au phare.'
+# Exports PDF (passage exports-pdf) : note du carnet exportée ; secret que le MJ écrit dans la mémoire de la campagne au
+# MJ IA, dont le mot marqueur ne doit sortir que dans le journal MJ ; style de la charte (accent #d4af64, titres Cinzel),
+# que le point unique de style des PDF applique tant que l'univers n'a pas le sien (CDC P13.6).
+PDF_NOTE = ('Clé du phare', 'La clé du phare est sous la troisième marche.')
+PDF_SECRET, PDF_MARK = ('Armateur Noircombe', "Le vrai maître des naufrageurs est l'armateur Noircombe."), 'Noircombe'
+ACCENT, TITLE_FONT, GM_ONLY_MARK = (0.83, 0.69, 0.39), 'Cinzel', 'MJ seul'
 FINAL = ('completed', 'failed', 'cancelled', 'uncertain')
 # Partie au MJ IA : ce que disent les joueurs simulés (le quai, la taverne, le phare), dans l'ordre.
 AI_ACTIONS = {
@@ -1816,6 +1823,310 @@ def check_notebook_ai(d):
     return f"narration : « …{cited} » ; la note privée n'y est pas"
 
 
+# ---- exports PDF : lecture en bibliothèque standard (le Python du NAS n'a pas de bibliothèque PDF)
+PDF_TOKEN = re.compile(rb'\((?:\\.|[^\\)])*\)|<[0-9A-Fa-f\s]*>|[\[\]]|/[^\s/\[\]()<>]+|[^\s/\[\]()<>]+', re.S)
+PDF_FILLS = (b'f', b'F', b'f*', b'B', b'B*', b'b', b'b*')
+PDF_ESCAPES = {ord('n'): 10, ord('r'): 13, ord('t'): 9, ord('b'): 8, ord('f'): 12}
+
+
+def pdf_literal(token):
+    """Octets d'une chaîne littérale `( … )` d'un flux de page, échappements résolus."""
+    body, out, i = token[1:-1], bytearray(), 0
+    while i < len(body):
+        if body[i] == 0x5c and i + 1 < len(body):
+            octal = re.match(rb'[0-7]{1,3}', body[i + 1:i + 4])
+            if octal:
+                out.append(int(octal[0], 8) & 0xff)
+                i += 1 + len(octal[0])
+                continue
+            if body[i + 1] not in (10, 13):  # une barre en fin de ligne coupe seulement la chaîne
+                out.append(PDF_ESCAPES.get(body[i + 1], body[i + 1]))
+            i += 2
+            continue
+        out.append(body[i])
+        i += 1
+    return bytes(out)
+
+
+def pdf_cmap(data):
+    """Table ToUnicode d'une police (code → texte), blocs bfchar et bfrange."""
+    table = {}
+    for block in re.findall(rb'beginbfchar(.*?)endbfchar', data, re.S):
+        for code, text in re.findall(rb'<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>', block):
+            table[int(code, 16)] = bytes.fromhex(text.decode()).decode('utf-16-be', 'replace')
+    for block in re.findall(rb'beginbfrange(.*?)endbfrange', data, re.S):
+        for low, high, first in re.findall(rb'<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>', block):
+            for offset in range(int(high, 16) - int(low, 16) + 1):
+                table[int(low, 16) + offset] = chr(int(first, 16) + offset)
+    return table
+
+
+def read_pdf(raw):
+    """Texte, couleurs des zones peintes (jamais du texte), polices et couleurs de chaque page d'un PDF tel que l'écrit
+    fpdf2 (rpg-characters, rpg-hub) : polices TrueType en Identity-H avec leur ToUnicode, flux compressés."""
+    objects = {int(m[1]): m[2] for m in re.finditer(rb'(\d+) 0 obj(.*?)endobj', raw, re.S)}
+
+    def stream(number):
+        body = objects.get(number, b'')
+        head, _, rest = body.partition(b'stream')
+        length = re.search(rb'/Length (\d+)', head)
+        rest = rest[2:] if rest.startswith(b'\r\n') else rest[1:]
+        data = rest[:int(length[1])] if length else b''
+        return zlib.decompress(data) if b'/FlateDecode' in head else data
+
+    def refs(text):
+        return [int(n) for n in re.findall(rb'(\d+) 0 R', text)]
+
+    fonts = {}  # nom de ressource (/F1) -> table ToUnicode
+    for resources in re.findall(rb'/Font\s*<<(.*?)>>', b'\n'.join(objects.values()), re.S):
+        for name, number in re.findall(rb'/([^\s/]+)\s+(\d+) 0 R', resources):
+            unicode = re.search(rb'/ToUnicode (\d+) 0 R', objects.get(int(number), b''))
+            fonts[name] = pdf_cmap(stream(int(unicode[1]))) if unicode else {}
+    root = next((body for body in objects.values() if re.search(rb'/Type\s*/Pages\b', body)), b'')
+    kids = re.search(rb'/Kids\s*\[([^\]]*)\]', root)
+    pages, colours = [], set()
+    for page in refs(kids[1]) if kids else []:
+        contents = re.search(rb'/Contents\s*(\[[^\]]*\]|\d+ 0 R)', objects.get(page, b''))
+        content = b'\n'.join(stream(n) for n in refs(contents[1])) if contents else b''
+        cmap, colour, saved, operands, texts, fills = {}, (0.0, 0.0, 0.0), [], [], [], []
+        for token in PDF_TOKEN.findall(content):
+            if token[:1] in b'([]/<' or re.fullmatch(rb'[-+]?[\d.]+', token):
+                operands.append(token)
+                continue
+            if token == b'Tf' and len(operands) >= 2:
+                cmap = fonts.get(operands[-2][1:], {})
+            elif token in (b'Tj', b'TJ', b"'", b'"'):
+                shown = [pdf_literal(t) if t[:1] == b'(' else bytes.fromhex(t[1:-1].decode()) for t in operands
+                         if t[:1] in b'(<']
+                texts.append(''.join(''.join(cmap.get(int.from_bytes(s[i:i + 2], 'big'), '?')
+                                             for i in range(0, len(s) - 1, 2)) if cmap else s.decode('latin-1')
+                                     for s in shown))
+            elif token == b'q':
+                saved.append(colour)
+            elif token == b'Q' and saved:
+                colour = saved.pop()
+            elif token in (b'rg', b'RG') and len(operands) >= 3:
+                value = tuple(float(v) for v in operands[-3:])
+                colours.add(tuple(round(v, 2) for v in value))
+                colour = value if token == b'rg' else colour
+            elif token == b'g' and operands:
+                colour = (float(operands[-1]),) * 3
+            elif token in PDF_FILLS:
+                fills.append(colour)
+            operands = []
+        pages.append({'text': '\n'.join(texts), 'fills': fills})
+    names = {n.decode() for n in re.findall(rb'/BaseFont\s*/(?:[A-Z]{6}\+)?([^\s/]+)', raw)}
+    return {'pages': pages, 'fonts': names, 'colours': colours}
+
+
+def pdf_text(pdf):
+    return ' '.join(' '.join(page['text'] for page in pdf['pages']).split())
+
+
+def luminance(colour):
+    red, green, blue = colour
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+
+def as_pdf(value, what):
+    if not isinstance(value, bytes) or not value.startswith(b'%PDF'):
+        raise Failed(f'{what} : la réponse n’est pas un PDF ({str(value)[:120]})')
+    try:
+        pdf = read_pdf(value)
+    except (ValueError, zlib.error) as error:
+        raise Failed(f'{what} : PDF illisible ({error})') from None
+    if not pdf['pages']:
+        raise Failed(f'{what} : PDF sans page')
+    return pdf
+
+
+def light_ink(pdf, what):
+    """Encre légère (PDF-7) : des zones peintes, aucune sombre (même seuil que les tests des services)."""
+    fills = [colour for page in pdf['pages'] for colour in page['fills']]
+    if not fills or min(map(luminance, fills)) <= 0.5:
+        raise Failed(f'{what} en encre légère : fond sombre (luminance {min(map(luminance, fills), default=0):.2f})')
+
+
+def charter_style(pdf, what):
+    """Style de l'univers (PDF-6) : police de titres et accent de la charte, valeurs par défaut du point unique."""
+    if TITLE_FONT not in ' '.join(pdf['fonts']) or ACCENT not in pdf['colours']:
+        raise Failed(f"{what} sans la police de titres {TITLE_FONT} ou l'accent #d4af64 : polices {sorted(pdf['fonts'])}")
+
+
+def sheet_pdf(d, role, owner, **params):
+    path = f"/api/v1/characters/{d.character_id('mj', owner)}/pdf?{urlencode(params)}"
+    return d.call(role, 'GET', 'characters', path, what=f'fiche de {owner} exportée par {role}')
+
+
+def notebook_pdf(d, role, owner, **params):
+    path = f"/api/v1/characters/{d.character_id('mj', owner)}/notebook/pdf?{urlencode(params)}"
+    return d.call(role, 'GET', 'characters', path, what=f'carnet de {owner} exporté par {role}')
+
+
+def check_pdf_sheet(d):
+    """Fiche en PDF (PDF-1, PDF-6, PDF-7, PDF-8, PDF-10, §13) : joueur1 exporte sa fiche en moins de 5 s ; elle contient
+    les informations de la fiche (nom, niveau, caractéristiques, sections), dans le style de la charte ; l'encre légère
+    n'a aucun fond sombre ; en anglais, les titres sont anglais."""
+    role = d.games['mj']['players'][0]
+    sheet = d.call(role, 'GET', 'characters', f"/api/v1/characters/{d.character_id('mj', role)}", what='fiche du joueur')
+    data = sheet.get('data') or {}
+    name = sheet.get('name') or data.get('name')
+    abilities = (data.get('progression') or {}).get('abilities') or {}
+    d.note('export', document='fiche', role=role)
+    begin = d.clock()
+    normal = as_pdf(sheet_pdf(d, role, role, lang='fr'), 'fiche')
+    seconds = d.clock() - begin
+    light = as_pdf(sheet_pdf(d, role, role, lang='fr', ink='light'), 'fiche en encre légère')
+    english = as_pdf(sheet_pdf(d, role, role, lang='en', ink='light'), 'fiche en anglais')
+    text = pdf_text(light)
+    wanted = [name, *(str(v) for v in abilities.values()), 'POINTS DE VIE', 'JETS DE SAUVEGARDE', 'COMPÉTENCES',
+              'ATTAQUES', 'ÉQUIPEMENT']
+    missing = [w for w in wanted if not w or w not in text]
+    if not name or len(abilities) != 6 or missing:
+        raise Failed(f'fiche incomplète : {missing or "nom ou caractéristiques absents de la fiche"}')
+    if pdf_text(normal).split() != text.split():
+        raise Failed('la fiche en encre légère ne dit pas la même chose que la fiche normale')
+    if 'SAVING THROWS' not in pdf_text(english) or 'JETS DE SAUVEGARDE' in pdf_text(english):
+        raise Failed('fiche demandée en anglais sans ses titres anglais')
+    charter_style(normal, 'fiche')
+    if min(luminance(c) for page in normal['pages'] for c in page['fills']) >= 0.15:
+        raise Failed('fiche normale sans le fond anthracite de la charte')
+    light_ink(light, 'fiche')
+    if seconds >= 5:
+        raise Failed(f'fiche exportée en {seconds:.1f} s (moins de 5 s attendues)')
+    return (f"fiche de {name} en {seconds:.1f} s : nom, 6 caractéristiques et sections ; charte ({TITLE_FONT}, "
+            f"#d4af64) ; encre légère sans fond sombre ; titres anglais en anglais")
+
+
+def check_pdf_notebook(d):
+    """Carnet en PDF (PDF-3, PDF-7) : joueur1 note un indice dans son carnet, puis l'exporte en encre légère."""
+    role = d.games['mj']['players'][0]
+    title, text = PDF_NOTE
+    d.note('export', document='carnet', role=role)
+    d.table('mj', role, 'POST', '/notebook', {'operation_id': str(uuid4()), 'kind': 'note', 'title': title,
+                                              'content': text}, what='note du carnet')
+    pdf = as_pdf(notebook_pdf(d, role, role, lang='fr', ink='light'), 'carnet')
+    found = pdf_text(pdf)
+    if title not in found or text not in found:
+        raise Failed(f'note « {title} » absente du carnet exporté')
+    charter_style(pdf, 'carnet')
+    light_ink(pdf, 'carnet')
+    return f"carnet de {role} exporté en encre légère ({len(pdf['pages'])} page(s)) avec la note « {title} »"
+
+
+def check_pdf_rights(d):
+    """Droits (PDF-4, §13) : joueur2 n'exporte ni la fiche ni le carnet de joueur1 ; le MJ n'exporte pas un carnet ;
+    joueur1, témoin, exporte les deux (les routes refusées existent)."""
+    g = d.games['mj']
+    owner, other = g['players']
+    base = f"/api/v1/characters/{d.character_id('mj', owner)}"
+    paths = {'la fiche': f'{base}/pdf?lang=fr', 'le carnet': f'{base}/notebook/pdf?lang=fr'}
+    for label, path in paths.items():
+        as_pdf(d.call(owner, 'GET', 'characters', path, what=f'témoin : {label} de {owner}'), f'témoin : {label}')
+    for role, label in ((other, 'la fiche'), (other, 'le carnet'), (g['gm'], 'le carnet')):
+        status, value = d.team[role].api('GET', 'characters', paths[label])
+        if status not in (403, 404) or isinstance(value, bytes):
+            raise Failed(f'{role} exporte {label} de {owner} : HTTP {status}')
+    return f'{other} refusé pour la fiche et le carnet de {owner}, le MJ pour son carnet (403/404) ; {owner} exporte les deux'
+
+
+def journal_pdf(d, role, version):
+    """Journal de la campagne au MJ IA exporté par `role` (rpg-hub docs/journal-pdf.md), lu une fois téléchargé."""
+    campaign = d.games['ia']['campaign'].removeprefix('campaign/')
+    job = d.call(role, 'POST', 'hub', f'/api/v1/campaigns/{campaign}/journal-exports',
+                 {'version': version, 'ink': 'normal', 'lang': 'fr'}, accepted=(202,), what=f'journal {version} demandé')
+    uuid = job['id'].removeprefix('journal-export/')
+    done = d.wait(f'journal {version} de {role}', lambda: (lambda j: j if j.get('status') in ('ready', 'failed') else None)(
+        d.call(role, 'GET', 'hub', f'/api/v1/journal-exports/{uuid}')), timeout=90, every=2)
+    if done['status'] != 'ready':
+        raise Failed(f"journal {version} de {role} en échec : {done.get('error')}")
+    return as_pdf(d.call(role, 'GET', 'hub', f'/api/v1/journal-exports/{uuid}/file', what=f'journal {version}'),
+                  f'journal {version}')
+
+
+def players_book(pdf, what):
+    """Version joueurs : le PNJ rencontré y est, aucun secret du MJ, ni marqueur ni « MJ seul »."""
+    text = pdf_text(pdf)
+    leaked = [s for s in (PDF_MARK, GM_ONLY_MARK, *SECRETS) if s in text]
+    if leaked:
+        raise Failed(f'{what} : secret du MJ dans la version joueurs ({leaked[0][:40]})')
+    if 'Yann' not in text:
+        raise Failed(f'{what} : Yann, rencontré au quai, absent de la version joueurs')
+
+
+def gm_book(pdf, what):
+    """Version MJ : complète (le marqueur y est), « MJ seul » en tête de chaque page."""
+    if PDF_MARK not in pdf_text(pdf):
+        raise Failed(f'{what} : le secret écrit par le MJ manque à la version MJ')
+    unmarked = [n for n, page in enumerate(pdf['pages'], 1) if GM_ONLY_MARK not in page['text']]
+    if unmarked:
+        raise Failed(f'{what} : « {GM_ONLY_MARK} » absent des pages {unmarked[:5]}')
+
+
+def check_pdf_journal(d):
+    """Journal de campagne (PDF-2, PDF-4, PDF-5, §13) : le MJ écrit un secret dans la mémoire de la campagne ; la version
+    joueurs exportée par joueur1 ne le contient pas, la version MJ refusée à joueur1 ; celle du MJ le contient et porte
+    « MJ seul » sur chaque page."""
+    g = d.games['ia']
+    if 'gm_session' not in g:
+        raise Failed('séance non close (étape fin-recapitulatif)')
+    gm, role = g['gm'], g['players'][0]
+    campaign = g['campaign'].removeprefix('campaign/')
+    if not any(PDF_MARK in (e.get('text') or '') for e in campaign_memory(d)):
+        d.call(gm, 'POST', 'hub', f'/api/v1/campaigns/{campaign}/memory', {
+            'kind': 'npc', 'title': PDF_SECRET[0], 'text': PDF_SECRET[1], 'lang': 'fr', 'operation_id': str(uuid4())},
+            what='secret écrit par le MJ dans la mémoire')
+    d.note('export', document='journal', role=role)
+    players = journal_pdf(d, role, 'players')
+    players_book(players, 'journal joueurs')
+    status, _ = d.team[role].api('POST', 'hub', f'/api/v1/campaigns/{campaign}/journal-exports',
+                                 {'version': 'gm', 'ink': 'normal', 'lang': 'fr'})
+    if status != 403:
+        raise Failed(f'version MJ demandée par {role} : HTTP {status} (403 attendu)')
+    full = journal_pdf(d, gm, 'gm')
+    gm_book(full, 'journal MJ')
+    charter_style(full, 'journal MJ')
+    return (f"journal joueurs ({len(players['pages'])} p.) : Yann, sans le secret du MJ ; version MJ refusée à {role} ; "
+            f"journal MJ ({len(full['pages'])} p.) : le secret, « {GM_ONLY_MARK} » sur chaque page")
+
+
+def check_pdf_souvenir(d):
+    """Journal souvenir (PDF-9, PDF-10) : l'hôte termine la campagne ; les souvenirs s'écrivent ; chaque joueur se le voit
+    proposer (avis), télécharge la version joueurs en français, sans secret, et n'a pas la version MJ ; l'hôte, MJ de la
+    campagne, télécharge la version MJ."""
+    g = d.games['ia']
+    if 'gm_session' not in g:
+        raise Failed('séance non close (étape fin-recapitulatif)')
+    gm, players = g['gm'], g['players']
+    campaign = g['campaign'].removeprefix('campaign/')
+    base = f'/api/v1/campaigns/{campaign}/souvenirs'
+    d.note('fin de campagne')
+    d.call(gm, 'POST', 'hub', f'/api/v1/campaigns/{campaign}/end', {}, what='campagne terminée par le MJ')
+
+    def written():
+        items = d.call(gm, 'GET', 'hub', base, what='souvenirs vus par le MJ').get('items') or []
+        if any(i.get('status') == 'failed' for i in items):
+            raise Failed(f'souvenir en échec : {json.dumps(items)[:200]}')
+        return items if len(items) == 4 and all(i.get('status') == 'ready' for i in items) else None
+    d.wait('journal souvenir écrit', written, timeout=240, every=3)
+    for role in players:
+        offered = d.call(role, 'GET', 'hub', '/api/v1/me/souvenirs', what=f'souvenirs proposés à {role}').get('items') or []
+        if g['campaign'] not in {i.get('campaign_ref') for i in offered}:
+            raise Failed(f'journal souvenir non proposé à {role}')
+        versions = {i.get('version') for i in d.call(role, 'GET', 'hub', base).get('items') or []}
+        if versions != {'players'}:
+            raise Failed(f'{role} voit les versions {sorted(versions)} du souvenir')
+    role = players[0]
+    players_book(as_pdf(d.call(role, 'GET', 'hub', f'{base}/players/fr', what='souvenir joueurs'), 'souvenir joueurs'),
+                 'souvenir joueurs')
+    status, _ = d.team[role].api('GET', 'hub', f'{base}/gm/fr')
+    if status != 403:
+        raise Failed(f'souvenir MJ téléchargé par {role} : HTTP {status} (403 attendu)')
+    gm_book(as_pdf(d.call(gm, 'GET', 'hub', f'{base}/gm/fr', what='souvenir MJ'), 'souvenir MJ'), 'souvenir MJ')
+    return (f'campagne terminée : souvenir proposé à {len(players)} joueurs, version joueurs sans secret ; '
+            f'version MJ au seul MJ, « {GM_ONLY_MARK} » sur chaque page')
+
+
 def check_tavern_ambiance(d):
     """Pupitre d'ambiance, lot 5 (§13, PA-8, PA-9) : le MJ humain choisit « Taverne animée » et la verrouille ; un
     changement de mode ne la change plus ; libérée, l'ambiance suit de nouveau la partie (mode d'origine rendu)."""
@@ -1901,6 +2212,11 @@ CHECKS = {
     'carnet-document': ('mj', 'mj', check_notebook_document),
     'carnet-prive': ('mj', 'mj', check_notebook_private),
     'carnet-mj-ia': ('ia', 'ia', check_notebook_ai),
+    'exports-pdf-fiche': ('mj', 'mj', check_pdf_sheet),
+    'exports-pdf-carnet': ('mj', 'mj', check_pdf_notebook),
+    'exports-pdf-droits': ('mj', 'mj', check_pdf_rights),
+    'exports-pdf-journal': ('ia', 'ia', check_pdf_journal),
+    'exports-pdf-souvenir': ('ia', 'ia', check_pdf_souvenir),
 }
 
 

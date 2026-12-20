@@ -11,6 +11,7 @@ import json
 import os
 import re
 import sys
+import zlib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -27,7 +28,8 @@ STEPS = rd.checklist()
 DEMO = {'scenario': 'scenario/phare-des-brumes',
         'passages': [{'id': p, 'enabled': p != 'pupitre', 'title': {'fr': p.title(), 'en': p}}
                      for p in ('arrivee', 'garde-fous', 'taverne', 'sentier', 'porte', 'combat', 'effets-de-combat', 'butin',
-                               'inventaire-de-groupe', 'vision', 'hauteur', 'xp', 'fin', 'tables-aleatoires', 'carnet', 'pupitre')]}
+                               'inventaire-de-groupe', 'vision', 'hauteur', 'xp', 'fin', 'tables-aleatoires', 'carnet',
+                               'exports-pdf', 'pupitre')]}
 
 
 def demo(**kw):
@@ -1867,3 +1869,211 @@ def test_le_mj_ia_cite_le_carnet_de_groupe_jamais_la_note_privee(monkeypatch):
     said[0] = 'Une narration sans le carnet.'
     with pytest.raises(rd.Failed, match='ne cite pas le carnet de groupe'):
         rd.check_notebook_ai(d)
+
+
+# ------------------------------------------------------------------------------------------------ exports PDF
+def fake_pdf(*pages, fills=((0.97, 0.96, 0.93),), font='Cinzel', accent=True):
+    """PDF écrit comme fpdf2 : police TrueType en Identity-H (codes de 2 octets, table ToUnicode), flux compressés,
+    chaînes littérales échappées ; `fills` : couleurs des zones peintes de chaque page."""
+    chars = sorted({c for page in pages for c in page})
+    code = {c: 0x100 + i for i, c in enumerate(chars)} | {'(': 0x28}  # 0x28 s'écrit « ( » : la chaîne l'échappe
+    cmap = 'beginbfchar\n' + ''.join(f'<{n:04X}> <{c.encode("utf-16-be").hex().upper()}>\n' for c, n in code.items()) + 'endbfchar'
+    objects = {1: None, 2: '<</Type /Catalog /Pages 1 0 R>>', 3: f'<</BaseFont /MPDFAA+{font} /Subtype /Type0 '
+               '/Encoding /Identity-H /ToUnicode 4 0 R /Type /Font>>', 4: cmap.encode(), 5: '<</Font <</F1 3 0 R>>>>'}
+    kids = []
+    for page in pages:
+        shown = b''.join(code[c].to_bytes(2, 'big') for c in page).replace(b'\\', b'\\\\').replace(b'(', b'\\(').replace(b')', b'\\)')
+        paint = ''.join(f'{r} {g} {b} rg 10 10 50 50 re f\n' for r, g, b in fills)
+        accent_ops = '0.8314 0.6863 0.3922 RG\n' if accent else ''
+        content = (f'q 0.1 0.1 0.1 rg BT /F1 12 Tf ET Q\n{accent_ops}{paint}q BT 10 10 Td 0.1 0.1 0.1 rg ('.encode()
+                   + shown + b') Tj ET Q\n')
+        number = len(objects) + 1
+        objects[number] = zlib.compress(content)
+        objects[number + 1] = f'<</Type /Page /Parent 1 0 R /Contents {number} 0 R /Resources 5 0 R>>'
+        kids.append(f'{number + 1} 0 R')
+    objects[1] = f'<</Type /Pages /Kids [{" ".join(kids)}] /Count {len(kids)}>>'
+    out = b'%PDF-1.4\n'
+    for number, body in objects.items():
+        if isinstance(body, bytes):
+            flate = '/Filter /FlateDecode ' if body[:1] == b'x' else ''
+            body = f'<</{flate}/Length {len(body)}>>\nstream\n'.encode() + body + b'\nendstream'
+        else:
+            body = body.encode()
+        out += f'{number} 0 obj\n'.encode() + body + b'\nendobj\n'
+    return out + b'%%EOF\n'
+
+
+def test_le_lecteur_pdf_lit_le_texte_les_zones_peintes_et_le_style():
+    pdf = rd.read_pdf(fake_pdf('Clé du phare (sous la marche) \\ « MJ seul »', 'Page deux', fills=((0.1, 0.1, 0.1),)))
+    assert [p['text'] for p in pdf['pages']] == ['Clé du phare (sous la marche) \\ « MJ seul »', 'Page deux']
+    assert pdf['pages'][0]['fills'] == [(0.1, 0.1, 0.1)]  # le texte, peint en sombre, n'est jamais une zone peinte
+    assert 'Cinzel' in pdf['fonts'] and rd.ACCENT in pdf['colours']
+    assert rd.pdf_literal(rb'(a\051\n\\b)') == b'a)\n\\b'
+
+
+class PdfCharacters:
+    """rpg-characters vu par la démo : fiche JSON, fiche et carnet en PDF (propriétaire seul pour le carnet)."""
+
+    def __init__(self, light_fill=(0.97, 0.96, 0.93), english='SAVING THROWS', leak=None):
+        self.light_fill, self.english, self.leak, self.notes = light_fill, english, leak, []
+        self.sheet = ('Elarion · Niveau 1 · POINTS DE VIE 8 / 8 FOR 8 DEX 14 CON 12 INT 17 SAG 13 CHA 10 '
+                      'JETS DE SAUVEGARDE COMPÉTENCES ATTAQUES ÉQUIPEMENT')
+
+    def call(self, role, method, service, path, body=None, accepted=(200, 201), what=None, **kw):
+        status, value = self.api(role, method, service, path, body)
+        if status not in accepted:
+            raise rd.Failed(f'{what} : HTTP {status}')
+        return value
+
+    def api(self, role, method, service, path, body=None):
+        route, _, query = path.partition('?')
+        params = dict(p.split('=', 1) for p in query.split('&') if p)
+        owner = route.split('/')[4]
+        if not route.endswith('pdf'):
+            return 200, {'version': 3, 'data': {'name': 'Elarion', 'progression': {'abilities': dict(zip(
+                ('strength', 'dexterity', 'constitution', 'intelligence', 'wisdom', 'charisma'), (8, 14, 12, 17, 13, 10)))}}}
+        if role != owner and (route.endswith('notebook/pdf') or role != 'mj') and role != self.leak:
+            return 403, {'error': {'code': 'forbidden'}}
+        light = params.get('ink') == 'light'
+        if route.endswith('notebook/pdf'):
+            return 200, fake_pdf(' '.join(self.notes) or 'Carnet vide', fills=(self.light_fill if light else (0.12, 0.12, 0.14),))
+        text = self.sheet.replace('JETS DE SAUVEGARDE', self.english) if params.get('lang') == 'en' else self.sheet
+        return 200, fake_pdf(text, fills=(self.light_fill,) if light else ((0.12, 0.12, 0.14), (0.83, 0.69, 0.39)))
+
+    def table(self, game, role, method, path, body=None, **kw):
+        assert (method, path) == ('POST', '/notebook') and body['kind'] == 'note'
+        self.notes.append(f"{body['title']} {body['content']}")
+        return {'id': 'notebook-entry/n', 'visibility': 'private'}
+
+
+def pdf_demo(characters):
+    d = demo()
+    d.call, d.table = characters.call, characters.table
+    d.team = {role: type('Member', (), {'api': lambda self, *a, role=role: characters.api(role, *a)})()
+              for role in ('mj', 'joueur1', 'joueur2')}
+    d.games['mj'] = {'gm': 'mj', 'players': ['joueur1', 'joueur2'], 'session': 's', 'campaign': 'campaign/c',
+                     'characters': {r: f'characters:character/{r}' for r in ('joueur1', 'joueur2')}}
+    return d
+
+
+def test_la_fiche_exportee_est_complete_dans_la_charte_et_l_encre_legere_sans_fond_sombre():
+    assert 'encre légère sans fond sombre' in rd.check_pdf_sheet(pdf_demo(PdfCharacters()))
+    with pytest.raises(rd.Failed, match='fond sombre'):
+        rd.check_pdf_sheet(pdf_demo(PdfCharacters(light_fill=(0.2, 0.2, 0.2))))
+    with pytest.raises(rd.Failed, match='titres anglais'):
+        rd.check_pdf_sheet(pdf_demo(PdfCharacters(english='JETS DE SAUVEGARDE')))
+    incomplete = PdfCharacters()
+    incomplete.sheet = incomplete.sheet.replace('INT 17', 'INT ?')
+    with pytest.raises(rd.Failed, match=r"fiche incomplète : \['17'\]"):
+        rd.check_pdf_sheet(pdf_demo(incomplete))
+
+
+def test_le_carnet_exporte_contient_la_note_et_un_autre_joueur_n_exporte_rien():
+    characters = PdfCharacters()
+    d = pdf_demo(characters)
+    assert '« Clé du phare »' in rd.check_pdf_notebook(d)
+    assert 'joueur2 refusé pour la fiche et le carnet de joueur1' in rd.check_pdf_rights(d)
+    with pytest.raises(rd.Failed, match='joueur2 exporte la fiche de joueur1 : HTTP 200'):
+        rd.check_pdf_rights(pdf_demo(PdfCharacters(leak='joueur2')))
+
+
+class PdfHub:
+    """Journal de campagne et journal souvenir du hub : versions joueurs et MJ, tâche d'export, fin de campagne."""
+
+    def __init__(self, players_text='Le quai · Yann le passeur', gm_pages=2, mark_every_page=True):
+        self.players_text, self.gm_pages, self.mark_every_page = players_text, gm_pages, mark_every_page
+        self.memory, self.ended, self.polls = [], False, 0
+
+    def book(self, version):
+        if version == 'players':
+            return fake_pdf(self.players_text)
+        secret = ' '.join(f"{e['title']} {e['text']}" for e in self.memory)
+        return fake_pdf(*(('MJ seul · ' if n == 0 or self.mark_every_page else '') + f'Chapitre {n} {secret}'
+                          for n in range(self.gm_pages)))
+
+    def call(self, role, method, service, path, body=None, accepted=(200, 201), what=None, **kw):
+        status, value = self.api(role, method, service, path, body)
+        if status not in accepted:
+            raise rd.Failed(f'{what} : HTTP {status}')
+        return value
+
+    def api(self, role, method, service, path, body=None):
+        route = path.split('?')[0]
+        gm = role == 'hote'
+        if route.endswith('/memory'):
+            if method == 'POST':
+                self.memory.append(body)
+            return 201 if method == 'POST' else 200, {'items': self.memory}
+        if route.endswith('/journal-exports'):
+            return (202, {'id': f"journal-export/{body['version']}"}) if gm or body['version'] == 'players' else (403, {})
+        if route.startswith('/api/v1/journal-exports/'):
+            version = route.split('/')[4]
+            if route.endswith('/file'):
+                return 200, self.book(version)
+            self.polls += 1
+            return 200, {'status': 'ready' if self.polls % 2 == 0 else 'running'}
+        if route.endswith('/end'):
+            self.ended = True
+            return 200, {'ended_at': 'now'}
+        if route == '/api/v1/me/souvenirs':
+            return 200, {'items': [{'campaign_ref': 'campaign/c'}] if self.ended else []}
+        if route.endswith('/souvenirs'):
+            return 200, {'items': [{'version': v, 'lang': lang, 'status': 'ready'} for v in ('players', 'gm')
+                                   for lang in ('fr', 'en') if gm or v == 'players']}
+        version = route.split('/')[-2]
+        return (403, {}) if version == 'gm' and not gm else (200, self.book(version))
+
+
+def journal_demo(hub):
+    d = demo()
+    d.call = hub.call
+    d.team = {role: type('Member', (), {'api': lambda self, *a, role=role: hub.api(role, *a)})()
+              for role in ('hote', 'joueur1', 'joueur2')}
+    d.games['ia'] = {'gm': 'hote', 'players': ['joueur1', 'joueur2'], 'session': 's', 'campaign': 'campaign/c',
+                     'gm_session': 'g'}
+    return d
+
+
+def test_le_journal_joueurs_n_a_pas_le_secret_du_mj_et_le_journal_mj_porte_mj_seul_a_chaque_page():
+    hub = PdfHub()
+    assert '« MJ seul » sur chaque page' in rd.check_pdf_journal(journal_demo(hub))
+    assert [e['title'] for e in hub.memory] == [rd.PDF_SECRET[0]]
+    rd.check_pdf_journal(journal_demo(hub))
+    assert len(hub.memory) == 1  # le secret n'est écrit qu'une fois
+    with pytest.raises(rd.Failed, match='secret du MJ dans la version joueurs'):
+        rd.check_pdf_journal(journal_demo(PdfHub(players_text='Yann et ' + rd.SECRETS[1])))
+    with pytest.raises(rd.Failed, match=r'absent des pages \[2\]'):
+        rd.check_pdf_journal(journal_demo(PdfHub(mark_every_page=False)))
+
+
+def test_en_fin_de_campagne_le_souvenir_est_propose_a_tous_et_la_version_mj_au_seul_mj():
+    hub = PdfHub()
+    d = journal_demo(hub)
+    hub.memory.append({'title': rd.PDF_SECRET[0], 'text': rd.PDF_SECRET[1]})
+    assert 'souvenir proposé à 2 joueurs' in rd.check_pdf_souvenir(d) and hub.ended
+    with pytest.raises(rd.Failed, match='Yann, rencontré au quai, absent'):
+        rd.check_pdf_souvenir(journal_demo(PdfHub(players_text='Un livre vide')))
+
+
+def test_le_transport_rend_les_octets_d_un_pdf_et_le_json_des_autres_reponses(monkeypatch):
+    from email.message import Message
+
+    class Response:
+        def __init__(self, kind, raw):
+            self.status, self.raw, self.headers = 200, raw, Message()
+            self.headers['Content-Type'] = kind
+
+        def read(self):
+            return self.raw
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+    answers = [Response('application/pdf', b'%PDF-1.4 octets'), Response('application/json', b'{"ok": true}')]
+    opener = type('Opener', (), {'open': lambda self, request, timeout: answers.pop(0)})()
+    monkeypatch.setattr(rd.preprod.urllib.request, 'build_opener', lambda *_: opener)
+    http = rd.preprod.Http()
+    assert http('joueur1', 'GET', 'https://characters.x/pdf', {}, None) == (200, b'%PDF-1.4 octets', None)
+    assert http('joueur1', 'GET', 'https://characters.x/fiche', {}, None) == (200, {'ok': True}, None)

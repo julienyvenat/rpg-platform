@@ -144,9 +144,12 @@ class Http:
                                          headers={'Content-Type': 'application/json', **headers})
         try:
             with opener.open(request, timeout=60) as response:
-                status, raw, retry = response.status, response.read(), None
+                status, raw, retry, kind = response.status, response.read(), None, response.headers.get_content_type()
         except urllib.error.HTTPError as error:
             status, raw, retry = error.code, error.read(), error.headers.get('Retry-After')
+            kind = error.headers.get_content_type()
+        if kind == 'application/pdf':  # exports PDF (démo de recette, passage exports-pdf) : les octets tels quels
+            return status, raw, retry
         try:
             value = json.loads(raw) if raw else None
         except ValueError:
