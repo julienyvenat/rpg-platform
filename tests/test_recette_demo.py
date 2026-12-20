@@ -2304,3 +2304,45 @@ def test_un_jet_secret_n_arrive_ni_chez_un_joueur_ni_sur_la_tele():
     assert 'aucun résultat chez les joueurs' in rd.check_one_click_secret(one_click_demo(OneClickTable()))
     with pytest.raises(rd.Failed, match='jet secret'):
         rd.check_one_click_secret(one_click_demo(OneClickTable(leak='secret')))
+
+
+class AiRequestTable:
+    """Table d'une partie au MJ IA : le tour du joueur qui tend l'oreille y crée (ou non) une demande de Perception.
+    `leak` : la difficulté partirait vers le joueur."""
+
+    def __init__(self, asks=True, leak=False):
+        self.asks, self.leak, self.items, self.rolled = asks, leak, [{'hidden_roll_id': 'hidden-roll/old'}], []
+
+    def turn(self):
+        if self.asks:
+            self.items.append({'hidden_roll_id': 'hidden-roll/p', 'kind': 'requested', 'check': 'skill/perception',
+                               'status': 'requested', 'expression': '1d20+3', **({'difficulty': 12} if self.leak else {})})
+
+    def __call__(self, game, role, method, path, body=None, **kw):
+        assert game == 'ia' and role == 'joueur1'
+        if path == '/hidden-rolls?recent=true':
+            return {'items': [dict(i) for i in self.items]}
+        if path == '/hidden-rolls/p/roll':
+            self.rolled.append(body)
+            self.items[-1].update(status='rolled', result={'total': 15})
+            return dict(self.items[-1])
+        raise AssertionError(path)
+
+
+def test_le_mj_ia_demande_la_perception_de_la_fiche_au_joueur_qui_tend_l_oreille(monkeypatch):
+    d = demo()
+    d.games['ia'] = {'characters': {'joueur1': 'characters:character/a'}}
+    d.table = table = AiRequestTable()
+    monkeypatch.setattr(rd, 'ai_action', lambda d, role, text: table.turn() or ('completed', ["C'est au tour d'Elarion."]))
+    said = rd.check_one_click_ai_request(d)
+    assert 'Perception demandée par le MJ IA' in said and '15' in said, said
+    assert [set(b) for b in table.rolled] == [{'operation_id', 'mode'}]
+    with pytest.raises(rd.Failed, match='aucune demande de Perception'):
+        d.table = table = AiRequestTable(asks=False)
+        rd.check_one_click_ai_request(d)
+    with pytest.raises(rd.Failed, match='difficulté'):
+        d.table = table = AiRequestTable(leak=True)
+        rd.check_one_click_ai_request(d)
+    monkeypatch.setattr(rd, 'ai_action', lambda d, role, text: ('failed', []))
+    with pytest.raises(rd.Failed, match='tour du MJ IA failed'):
+        rd.check_one_click_ai_request(d)

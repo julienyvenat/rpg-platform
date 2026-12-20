@@ -1239,6 +1239,36 @@ def check_one_click_request(d):
     return f"Perception demandée à {len(players)} joueurs, bouton allumé sur chaque fiche, bonus de la fiche ; {said} ; le MJ a les deux totaux"
 
 
+LISTEN = "Je tends l'oreille vers la falaise, à l'affût d'un pas dans la brume."  # le MJ IA demande la Perception
+
+
+def check_one_click_ai_request(d):
+    """Le MJ IA demande le jet de la fiche (JU-2) : joueur1 tend l'oreille ; le MJ IA lit l'échelle des DD et lui demande sa
+    Perception ; le bouton s'allume sur sa fiche (la demande nomme le jet de la fiche), sans la difficulté ; joueur1 touche
+    et voit son total, jamais la difficulté ni l'issue."""
+    role = 'joueur1'
+    path = '/hidden-rolls?recent=true'
+    before = {i.get('hidden_roll_id') for i in d.table('ia', role, 'GET', path).get('items') or []}
+    status, _ = ai_action(d, role, LISTEN)
+    if status != 'completed':
+        raise Failed(f'tour du MJ IA {status}')
+    asked = next((i for i in d.table('ia', role, 'GET', path).get('items') or []
+                  if i.get('hidden_roll_id') not in before and i.get('check') == 'skill/perception'), None)
+    if not asked or asked.get('kind') != 'requested' or asked.get('status') != 'requested':
+        raise Failed(f'aucune demande de Perception du MJ IA chez {role} : {json.dumps(asked, ensure_ascii=False)[:200]}')
+    ident = asked['hidden_roll_id'].removeprefix('hidden-roll/')
+    rolled = d.table('ia', role, 'POST', f'/hidden-rolls/{ident}/roll', {'operation_id': str(uuid4()), 'mode': 'normal'},
+                     what=f'jet de {role}')
+    for item in (asked, rolled):
+        if item.get('difficulty') is not None or item.get('dc') is not None or item.get('outcome') is not None:
+            raise Failed(f'difficulté ou issue du jet demandé par le MJ IA visible de {role}')
+    total = (rolled.get('result') or {}).get('total')
+    if total is None:
+        raise Failed(f'total du jet absent chez {role} : {json.dumps(rolled, ensure_ascii=False)[:200]}')
+    return (f"{role} tend l'oreille : Perception demandée par le MJ IA, bouton allumé sur sa fiche ({asked.get('expression')}) "
+            f"sans la difficulté ; {role} touche, total {total}, ni difficulté ni issue")
+
+
 def rolls_seen(d, role):
     """Jets publics relus par un écran (`GET /rolls` rend leurs événements `roll.result`, le jet dans `payload`)."""
     page = d.table('mj', role, 'GET', '/rolls?limit=200')
@@ -2502,6 +2532,7 @@ CHECKS = {
     'jets-attaque-avantage': ('mj', 'mj', check_one_click_advantage),
     'jets-critique': ('mj', 'mj', check_one_click_critical),
     'jets-demande-du-mj': ('mj', 'mj', check_one_click_request),
+    'jets-demande-du-mj-ia': ('ia', 'ia', check_one_click_ai_request),
     'jets-faute-de-frappe': ('mj', 'mj', check_one_click_typo),
     'jets-secrets': ('mj', 'mj', check_one_click_secret),
     'combat-zone': ('mj', 'mj', check_zone),
