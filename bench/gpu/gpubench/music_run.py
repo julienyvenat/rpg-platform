@@ -12,6 +12,8 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import os
+import signal
 import subprocess
 import sys
 import time
@@ -50,12 +52,18 @@ def _cuda_ok(simulate: bool, device: str) -> bool:
 
 
 def _record_failure(out: Path, case_id: str, status: str, detail: str) -> None:
+    """Consigne l'échec ; un résultat partiel (morceaux déjà mesurés) est gardé, seul son statut change."""
     path = out / "cases" / f"{case_id}.json"
-    if not path.exists():
+    if path.exists():
+        result = json.loads(path.read_text(encoding="utf-8"))
+        if result.get("status") != "partial":
+            return
+    else:
         case = next((c for c in [*mc.GEN_CASES, mc.COHAB_CASE] if c["id"] == case_id), {"id": case_id})
         kind = "gen" if case in mc.GEN_CASES else "cohab" if case_id == mc.COHAB_CASE["id"] else case_id
-        path.write_text(json.dumps({"id": case_id, "kind": kind, "case": case, "status": status, "error": detail},
-                                   indent=2, ensure_ascii=False), encoding="utf-8")
+        result = {"id": case_id, "kind": kind, "case": case}
+    result.update({"status": status, "error": detail})
+    path.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
 def run_case(out: Path, case_id: str, extra: list[str], timeout: int) -> dict:
@@ -64,13 +72,16 @@ def run_case(out: Path, case_id: str, extra: list[str], timeout: int) -> dict:
     print(f"\n=== {case_id} ===", flush=True)
     start = time.perf_counter()
     with log_path.open("w", encoding="utf-8") as log:
+        # Groupe de processus à part : au dépassement, les sous-processus (acemusic.generate) meurent aussi.
+        proc = subprocess.Popen([sys.executable, "-m", "gpubench.music_case", "--case", case_id, "--out", str(out),
+                                 *extra], stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+                                cwd=Path(__file__).resolve().parents[1])
         try:
-            proc = subprocess.run([sys.executable, "-m", "gpubench.music_case", "--case", case_id, "--out", str(out),
-                                   *extra], stdout=log, stderr=subprocess.STDOUT, timeout=timeout,
-                                  cwd=Path(__file__).resolve().parents[1])
-            if proc.returncode != 0:
+            if proc.wait(timeout=timeout) != 0:
                 _record_failure(out, case_id, "crash", f"code de sortie {proc.returncode}, voir logs/{case_id}.log")
         except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
             _record_failure(out, case_id, "timeout", f"plus de {timeout} s")
     result = json.loads((out / "cases" / f"{case_id}.json").read_text(encoding="utf-8"))
     print(f"    -> {result.get('status')} en {time.perf_counter() - start:.0f} s", flush=True)

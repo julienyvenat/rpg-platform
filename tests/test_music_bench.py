@@ -10,7 +10,7 @@ import pytest
 BENCH = Path(__file__).resolve().parents[1] / "bench" / "gpu"
 sys.path.insert(0, str(BENCH))
 
-from gpubench import music_config as mc, music_report as report, music_run  # noqa: E402
+from gpubench import music_case, music_config as mc, music_report as report, music_run  # noqa: E402
 
 AUDIO_SUFFIXES = {".wav", ".ogg", ".flac", ".mp3", ".opus"}
 
@@ -83,10 +83,19 @@ def test_choose_prefers_target_then_loops_then_speed():
 
 
 @pytest.mark.parametrize("bad", [
-    {"licence": False}, {"muted": 1}, {"ok": 2}, {"gen_max": mc.MAX_GEN_S + 1},
+    {"licence": False}, {"muted": 1}, {"ok": 2}, {"gen_max": mc.MAX_GEN_S + 1}, {"loops": 0},
 ])
-def test_choose_rejects_licence_mute_missing_or_too_slow(bad):
+def test_choose_rejects_licence_mute_missing_too_slow_or_no_loop(bad):
     assert report.choose([_gen("ace15-turbo", **bad)])["model"] is None
+
+
+@pytest.mark.parametrize("cohab", [{"residual_mib": 900, "voice_back": True}, {"residual_mib": 0, "voice_back": False}])
+def test_choose_rejects_a_model_that_leaks_or_keeps_the_voice_out(cohab):
+    gen = [_gen("ace15-turbo", 300), _gen("ace15-turbo-offload", 400)]
+    choice = report.choose(gen, None, [{"music_case": "ace15-turbo", **cohab}])
+    assert choice["model"] == "ace15-turbo-offload"
+    assert report.choose(gen, None, [{"music_case": "ace15-turbo", "residual_mib": 0, "voice_back": True}])[
+        "model"] == "ace15-turbo"
 
 
 def test_choose_reports_singing_of_the_chosen_case():
@@ -105,6 +114,46 @@ def test_cohab_metrics_detects_unload_leak():
                               "steps": steps})
     assert m["vram_voice_mib"] == 5700 and m["residual_mib"] == 900 > report.UNLOAD_RESIDUAL_MAX_MIB
     assert m["swap_in_s"] == 41.0 and m["swap_back_s"] == 10.0 and m["voice_back"]
+
+
+class _FlakyEngine(music_case.SimEngine):
+    """Le deuxième morceau ne s'écrit pas, le troisième est trop lent."""
+
+    def __init__(self):
+        super().__init__()
+        self.unloaded = False
+
+    def save(self, path, audio, sr):
+        if audio["item"] == mc.PROMPTS[1]["id"]:
+            raise OSError("écriture OGG refusée")
+
+    def gen_seconds(self, handle, duration):
+        return mc.MAX_GEN_S + 1 if self.calls > 2 else 60.0
+
+    def generate(self, handle, item, duration):
+        self.calls = getattr(self, "calls", 0) + 1
+        return super().generate(handle, item, duration)
+
+    def unload(self, handle):
+        self.unloaded = True
+        super().unload(handle)
+
+
+def test_generation_keeps_going_after_a_track_error_and_stops_after_a_slow_track(tmp_path):
+    engine, partial = _FlakyEngine(), []
+    result = music_case.run_generation(engine, mc.GEN_CASES[0], tmp_path, progress=partial.append)
+    status = [t["status"] for t in result["tracks"]]
+    assert status[:3] == ["ok", "error", "ok"] and set(status[3:]) == {"skipped"}
+    assert engine.unloaded and len(partial) == len(result["tracks"])
+
+
+def test_timeout_keeps_the_tracks_already_measured(tmp_path):
+    (tmp_path / "cases").mkdir()
+    (tmp_path / "cases" / "ace15-turbo.json").write_text(json.dumps(
+        {"id": "ace15-turbo", "kind": "gen", "case": mc.GEN_CASES[0], "status": "partial", "tracks": [_track()]}))
+    music_run._record_failure(tmp_path, "ace15-turbo", "timeout", "plus de 10 s")
+    data = json.loads((tmp_path / "cases" / "ace15-turbo.json").read_text())
+    assert data["status"] == "timeout" and data["tracks"] == [_track()]
 
 
 def test_simulated_bench_runs_end_to_end_without_writing_audio(tmp_path):

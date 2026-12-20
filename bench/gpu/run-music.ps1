@@ -42,24 +42,36 @@ function Stage($service, $label, $arguments) {
     }
 }
 
-if ($Only -ne "flash") {
-    Write-Host "== Construction de l'image ACE-Step 1.5 (10 à 20 min au premier lancement)" -ForegroundColor Cyan
-    docker compose --profile musique build music
-    if ($LASTEXITCODE -ne 0) { Fail "la construction de l'image musique a échoué." }
-    Stage "music" "ACE-Step 1.5 : licences, 3 réglages, cohabitation avec la voix (~15 Go au premier lancement, puis 1 à 4 h)" @("--only", "ace")
+# Une image qui ne se construit pas est consignée : le banc continue avec l'autre, et écrit quand même son rapport.
+$musicImage = $false
+$flashImage = $false
+Write-Host "== Construction de l'image ACE-Step 1.5 (10 à 20 min au premier lancement)" -ForegroundColor Cyan
+docker compose --profile musique build music 2>&1 | Tee-Object -FilePath $console -Append
+if ($LASTEXITCODE -eq 0) { $musicImage = $true } else {
+    Write-Host "La construction de l'image ACE-Step 1.5 a échoué : le banc continue sans elle." -ForegroundColor Yellow
+    $failed = $true
 }
 if ($Only -ne "ace") {
     Write-Host "== Construction de l'image ACE Music v1 Flash" -ForegroundColor Cyan
-    docker compose --profile musique build flash
-    if ($LASTEXITCODE -ne 0) {
+    docker compose --profile musique build flash 2>&1 | Tee-Object -FilePath $console -Append
+    if ($LASTEXITCODE -eq 0) { $flashImage = $true } else {
         Write-Host "La construction de l'image Flash a échoué : le banc continue sans Flash." -ForegroundColor Yellow
         $failed = $true
-    } else {
-        Stage "flash" "ACE Music v1 Flash (~11 Go au premier lancement, jusqu'à 3 h)" @()
     }
 }
+if ($musicImage -and $Only -ne "flash") {
+    Stage "music" "ACE-Step 1.5 : licences, 3 réglages, cohabitation avec la voix (~15 Go au premier lancement, puis 1 à 4 h)" @("--only", "ace")
+}
+if ($flashImage) {
+    Stage "flash" "ACE Music v1 Flash (~11 Go au premier lancement, jusqu'à 3 h)" @()
+}
 # Le chant est transcrit par Whisper dans l'image musique, puis le rapport final est écrit.
-Stage "music" "Chant : intelligibilité des paroles et rapport" @("--only", "intelligibilite")
+# Sans image musique, l'image Flash écrit le rapport (le chant y reste non mesuré, faute de Whisper).
+if ($musicImage) {
+    Stage "music" "Chant : intelligibilité des paroles et rapport" @("--only", "intelligibilite")
+} elseif ($flashImage) {
+    Stage "flash" "Rapport (sans mesure du chant)" @("--only", "intelligibilite")
+}
 
 $zip = Join-Path $PSScriptRoot ("resultats-musique-" + (Get-Date -Format "yyyyMMdd-HHmm") + ".zip")
 Compress-Archive -Path (Join-Path $results "*") -DestinationPath $zip -Force

@@ -95,13 +95,21 @@ def sung_verdict(rates: dict | None) -> str | None:
 
 def _usable(m: dict) -> bool:
     return (m["license_ok"] and m["status"] == "ok" and m["instrumental_ok"] == m["instrumental"] > 0
-            and m["muted"] == 0 and m["gen_max_s"] is not None and m["gen_max_s"] <= mc.MAX_GEN_S)
+            and m["muted"] == 0 and m["loops_ok"] > 0
+            and m["gen_max_s"] is not None and m["gen_max_s"] <= mc.MAX_GEN_S)
 
 
-def choose(gen: list[dict], sung: dict | None = None) -> dict:
-    """Licence vérifiée, tous les morceaux produits et audibles, sous le seuil (la cible d'abord) ; puis le plus de
-    boucles sans coupure, puis le plus rapide, puis le moins de VRAM."""
-    usable = [m for m in gen if _usable(m)]
+def cohab_ok(c: dict) -> bool:
+    """La voix revient après la musique, et la musique déchargée rend sa mémoire."""
+    return c["voice_back"] and (c["residual_mib"] is None or c["residual_mib"] <= UNLOAD_RESIDUAL_MAX_MIB)
+
+
+def choose(gen: list[dict], sung: dict | None = None, cohab: list[dict] | None = None) -> dict:
+    """Licence vérifiée, tous les morceaux produits et audibles, au moins une boucle sans coupure, sous le seuil (la
+    cible d'abord), sans fuite ni voix perdue si la cohabitation a été mesurée ; puis le plus de boucles sans coupure,
+    puis le plus rapide, puis le moins de VRAM."""
+    bad_cohab = {c["music_case"] for c in cohab or [] if not cohab_ok(c)}
+    usable = [m for m in gen if _usable(m) and m["id"] not in bad_cohab]
     pool = [m for m in usable if m["gen_max_s"] <= mc.TARGET_GEN_S] or usable
     best = min(pool, key=lambda m: (-m["loops_ok"], m["gen_max_s"], m["vram_delta_mib"] or 0)) if pool else None
     sung = sung or {}
@@ -188,13 +196,15 @@ def render_markdown(meta: dict, licences: dict, gen: list[dict], cohab: list[dic
               "déchargée, la musique chargée et déchargée, et la voix rechargée (« permutation »). Le reste après "
               "déchargement est la VRAM encore prise par la musique une fois déchargée.", "",
               "| Cas | Musique | Tient ensemble | VRAM voix | Vers la musique | Retour à la voix | Reste après "
-              "déchargement | Voix rechargée | Étapes en échec |", "|---|---|---|---|---|---|---|---|---|"]
+              "déchargement | Voix rechargée | Utilisable | Étapes en échec |", "|---|---|---|---|---|---|---|---|---|---|"]
     for c in cohab:
         failed = ", ".join(f"{k} ({v})" for k, v in c["steps_failed"].items()) or "—"
         lines.append(f"| {c['id']} | {c['music_case'] or '—'} | {'oui' if c['coexist'] else 'non'} | "
                      f"{_fmt(c['vram_voice_mib'], ' Mio')} | {_fmt(c['swap_in_s'], ' s')} | "
                      f"{_fmt(c['swap_back_s'], ' s')} | {_fmt(c['residual_mib'], ' Mio')} | "
-                     f"{'oui' if c['voice_back'] else 'non'} | {failed} |")
+                     f"{'oui' if c['voice_back'] else 'non'} | "
+                     f"{'oui' if cohab_ok(c) else f'non (fuite au-delà de {UNLOAD_RESIDUAL_MAX_MIB} Mio ou voix perdue)'} | "
+                     f"{failed} |")
     failures = [m for m in gen + cohab if m["status"] != "ok"]
     if failures:
         lines += ["", "## Échecs", ""]
@@ -208,8 +218,8 @@ def render_markdown(meta: dict, licences: dict, gen: list[dict], cohab: list[dic
                   f"- Chant FR et EN : {choice['singing'] or 'non mesuré'}"]
     else:
         lines.append("- **Aucun modèle utilisable** : la bibliothèque libre reste la seule source de musique.")
-    lines += ["", "Règle : licence vérifiée, tous les morceaux produits et audibles, morceau le plus lent sous le seuil "
-              "(la cible d'abord) ; puis le plus de jointures sans coupure, puis le plus rapide, puis le moins de VRAM. "
+    lines += ["", "Règle : licence vérifiée, tous les morceaux produits et audibles, au moins une boucle sans coupure, "
+              "morceau le plus lent sous le seuil (la cible d'abord), ni fuite ni voix perdue à la cohabitation ; puis le plus de jointures sans coupure, puis le plus rapide, puis le moins de VRAM. "
               "La qualité musicale se juge à l'oreille : remplir `ecoute-musique.md`.", ""]
     return "\n".join(lines)
 
@@ -238,7 +248,7 @@ def build(out: Path, meta: dict) -> dict:
     cohab = [cohab_metrics(r) for r in [load(mc.COHAB_CASE["id"])] if r]
     sung = sung_metrics(load("intelligibilite"))
     licences = load("licences") or {}
-    choice = choose(gen, sung)
+    choice = choose(gen, sung, cohab)
     report = {"meta": meta, "licences": licences, "gen": gen, "cohab": cohab, "sung": sung, "choice": choice}
     (out / "rapport-musique.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
     (out / "rapport-musique.md").write_text(render_markdown(meta, licences, gen, cohab, sung, choice), encoding="utf-8")

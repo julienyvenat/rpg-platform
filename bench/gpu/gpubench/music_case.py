@@ -121,7 +121,7 @@ class RealEngine:
         if not result.success or not result.audios:
             raise RuntimeError(f"génération refusée : {result.error or result.status_message}"[:1500])
         audio = result.audios[0]
-        return audio["tensor"].float().numpy(), int(audio.get("sample_rate") or 48000)
+        return audio["tensor"].float().cpu().numpy(), int(audio.get("sample_rate") or 48000)
 
     def _generate_flash(self, handle: dict, item: dict, duration: float):
         import soundfile as sf
@@ -170,7 +170,8 @@ class RealEngine:
         import torch
         from qwen_tts import Qwen3TTSModel
 
-        model = Qwen3TTSModel.from_pretrained(mc.VOICE["model"], device_map="cuda:0", dtype=torch.float32)
+        model = Qwen3TTSModel.from_pretrained(self._voice_path, device_map="cuda:0" if self.device == "cuda" else "cpu",
+                                              dtype=torch.float32)
         self._sync()
         return {"model": model}
 
@@ -189,7 +190,7 @@ class RealEngine:
     def download_voice(self) -> None:
         from huggingface_hub import snapshot_download
 
-        snapshot_download(mc.VOICE["model"])
+        self._voice_path = snapshot_download(mc.VOICE["model"], revision=mc.VOICE["revision"])
 
     # Intelligibilité du chant : faster-whisper sur la carte (repli sur le processeur).
     def transcribe(self, path: str, lang: str) -> str:
@@ -297,40 +298,47 @@ def _items() -> list[tuple[str, dict, float]]:
             + [("chant", s, mc.SONG_DURATION_S) for s in mc.SONGS])
 
 
-def run_generation(engine, case: dict, out: Path) -> dict:
-    """Charge le modèle, génère les morceaux instrumentaux puis les chansons, décharge ; chaque morceau est consigné."""
+def run_generation(engine, case: dict, out: Path, progress=None) -> dict:
+    """Charge le modèle, génère les morceaux instrumentaux puis les chansons, décharge ; chaque morceau est consigné,
+    et `progress` reçoit le résultat partiel après chacun (un dépassement de délai ne perd pas les mesures faites)."""
     sim = isinstance(engine, SimEngine)
     path = engine.download(case["engine"])
     handle, load_s = _timed(engine.load, case, path)
     if sim:
         load_s = handle["load_s"]
-    dtype = handle.get("dtype")
-    tracks: list[dict] = []
-    for kind, item, duration in _items():
-        if tracks and tracks[0].get("gen_s") and tracks[0]["gen_s"] > mc.MAX_GEN_S:
-            tracks.append({"item": item["id"], "kind": kind, "status": "skipped",
-                           "error": f"premier morceau au-delà de {mc.MAX_GEN_S:.0f} s"})
-            continue
-        try:
-            (audio, sr), gen_s = _timed(engine.generate, handle, item, duration)
-        except Exception as exc:  # noqa: BLE001 - un morceau en échec est un résultat du banc
-            failure = _failure(exc)
-            failure.pop("traceback", None)
-            tracks.append({"item": item["id"], "kind": kind, **failure})
-            if failure["status"] == "oom":
-                break
-            continue
-        if sim:
-            gen_s = engine.gen_seconds(handle, duration)
-        metrics = engine.seam(audio, sr)
-        rel = f"audio/{case['id']}/{item['id']}.ogg"
-        engine.save(out / rel, audio, sr)
-        if kind == "instrumental":
-            engine.save(out / f"audio/{case['id']}/{item['id']}-jointure.ogg", engine.excerpt(audio, sr), sr)
-        tracks.append({"item": item["id"], "kind": kind, "status": "ok", "requested_s": duration, "gen_s": gen_s,
-                       "file": None if sim else rel, **metrics})
-    engine.unload(handle)
-    return {"status": "ok", "load_s": load_s, "dtype": dtype, "tracks": tracks}
+    result = {"status": "ok", "load_s": load_s, "dtype": handle.get("dtype"), "tracks": []}
+    tracks = result["tracks"]
+    try:
+        for kind, item, duration in _items():
+            if any((t.get("gen_s") or 0) > mc.MAX_GEN_S for t in tracks):
+                tracks.append({"item": item["id"], "kind": kind, "status": "skipped",
+                               "error": f"un morceau au-delà de {mc.MAX_GEN_S:.0f} s"})
+                if progress:
+                    progress({**result, "status": "partial"})
+                continue
+            try:
+                (audio, sr), gen_s = _timed(engine.generate, handle, item, duration)
+                if sim:
+                    gen_s = engine.gen_seconds(handle, duration)
+                metrics = engine.seam(audio, sr)
+                rel = f"audio/{case['id']}/{item['id']}.ogg"
+                engine.save(out / rel, audio, sr)
+                if kind == "instrumental":
+                    engine.save(out / f"audio/{case['id']}/{item['id']}-jointure.ogg", engine.excerpt(audio, sr), sr)
+                tracks.append({"item": item["id"], "kind": kind, "status": "ok", "requested_s": duration,
+                               "gen_s": gen_s, "file": None if sim else rel, **metrics})
+            except Exception as exc:  # noqa: BLE001 - un morceau en échec est un résultat du banc
+                failure = _failure(exc)
+                failure.pop("traceback", None)
+                tracks.append({"item": item["id"], "kind": kind, **failure})
+                if failure["status"] == "oom":
+                    break
+            finally:
+                if progress:
+                    progress({**result, "status": "partial"})
+    finally:
+        engine.unload(handle)
+    return result
 
 
 # --- Cohabitation avec la voix --------------------------------------------------------------------------------------
@@ -451,13 +459,18 @@ def main(argv: list[str] | None = None) -> None:
 
     cohab = args.case == mc.COHAB_CASE["id"]
     case = mc.COHAB_CASE if cohab else _find(args.case)
+
+    def progress(partial: dict) -> None:
+        partial.update({"id": case["id"], "kind": "gen", "case": case, "vram": {}})
+        result_path.write_text(json.dumps(partial, indent=2, ensure_ascii=False), encoding="utf-8")
+
     sampler = PeakSampler(interval=0.5)
     with sampler:
         try:
             if cohab:
                 result = run_cohab(engine, case, _find(args.music_case or mc.ACE_CASES[1]["id"]))
             else:
-                result = run_generation(engine, case, args.out)
+                result = run_generation(engine, case, args.out, progress)
         except Exception as exc:  # noqa: BLE001 - tout échec est consigné dans le rapport
             result = _failure(exc)
     vram = sampler.summary()

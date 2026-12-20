@@ -75,7 +75,8 @@ FLASH_CASES = [{"id": "flash-staged", "engine": "flash"}]
 GEN_CASES = ACE_CASES + FLASH_CASES
 
 # Cohabitation avec le serveur GPU local (rpg-media, docker/gpu-worker) : la voix est le modèle le plus souvent chargé.
-VOICE = {"model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign", "label": "voix (Qwen3-TTS 1.7B VoiceDesign fp32)"}
+VOICE = {"model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign", "revision": "5ecdb67327fd37bb2e042aab12ff7391903235d3",
+         "label": "voix (Qwen3-TTS 1.7B VoiceDesign fp32)"}
 COHAB_CASE = {"id": "cohab-voix", "engine": "ace15"}
 COHAB_DURATION_S = 30.0
 
