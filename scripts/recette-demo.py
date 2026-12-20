@@ -74,6 +74,7 @@ BANDITS = ('npc/naufrageur-du-noroit', 'npc/naufrageur-des-recifs')
 SAFETY_THEME = 'confinement'  # thème sensible déclaré par le scénario de démo (garde-fous de table, GF-5)
 POTION = 'codex:item/potion-de-soins'
 LOOT_LANTERN = 'rules:equipment/lantern-hooded'  # objet du butin partagé (passage inventaire-de-groupe)
+SWORD = 'equipment/longsword'  # arme remise à la guerrière (passage jets-un-clic) ; la fiche lit le catalogue sans « rules: »
 LINE = "Des étrangers au Noroît ? Asseyez-vous, la brume ne lève pas."
 # Tables aléatoires (passage tables-aleatoires) : table de base des règles, table de rumeurs du paquet de démo, et la
 # ligne de cette table dont le thème est refusé par joueur1.
@@ -1011,22 +1012,347 @@ def npc_hp(d, npc):
     return hp.get('current') if isinstance(hp, dict) else hp
 
 
+# Jets en un clic (CDC Jets en un clic) : ce que fait le bouton d'une arme de la fiche (rpg-table, OneClick.tsx), au vrai
+# dé : l'attaque est d'abord demandée sans dés (mode proposé par rpg-rules et sa raison), puis jouée avec les faces
+# tapées ; si elle touche, les dégâts suivent cette attaque (`attack`), leur total tapé. La CA de la cible ne part
+# jamais vers un joueur (JU-9).
+def weapon(d, role):
+    """Première arme de la fiche avec ses dégâts, lue par la table dans rpg-characters (`roll-options`). Un personnage
+    prêt part avec l'or de sa classe, sans arme : le MJ lui remet d'abord une épée longue, comme un butin."""
+    g = d.games['mj']
+
+    def armed():
+        options = d.table('mj', role, 'GET', f"/roll-options?token={g['tokens'][role]}&lang=fr", what='jets de la fiche')
+        return options, next((a for a in options.get('attacks') or [] if a.get('kind') == 'weapon' and a.get('damage')
+                              and isinstance(a.get('attack_bonus'), int)), None)
+    options, found = armed()
+    if options.get('available') and not found and role not in g.setdefault('armed', []):
+        g['armed'].append(role)
+        ident = d.character_id('mj', role)
+        sheet = d.call(g['gm'], 'GET', 'characters', f'/api/v1/characters/{ident}', what='fiche lue par le MJ')
+        d.note('don', item=SWORD, role=role)
+        d.call(g['gm'], 'POST', 'characters', f'/api/v1/characters/{ident}/inventory/grants', {
+            'operation_id': str(uuid4()), 'expected_version': sheet['version'], 'kind': 'grant_item', 'ref': SWORD,
+            'quantity': 1, 'reason': 'Arme de la guerrière'}, what="don de l'épée longue")
+        options, found = armed()
+    if not options.get('available') or not found:
+        raise Failed(f"aucune arme avec ses dégâts sur la fiche de {role} : "
+                     f"{json.dumps(options.get('attacks'), ensure_ascii=False)[:300]}")
+    return found
+
+
+def player_resolve(d, role, body, what):
+    version = d.table('mj', d.games['mj']['gm'], 'GET', '/state')['version']
+    return d.table('mj', role, 'POST', '/resolve', {'operation_id': str(uuid4()), 'expected_version': version,
+                                                    'lang': 'fr', **body}, what=what)
+
+
+def defense_seen(value):
+    """CA ou marge de la cible dans ce qu'a reçu un joueur (JU-9) : le chemin trouvé, sinon None."""
+    if isinstance(value, dict):
+        if value.get('kind') == 'ac' and 'value' in value:
+            return 'target.value'
+        for key, item in value.items():
+            if key in ('margin', 'armor_class', 'ac'):
+                return key
+            found = defense_seen(item)
+            if found:
+                return f'{key}.{found}'
+    if isinstance(value, list):
+        return next((found for found in map(defense_seen, value) if found), None)
+    return None
+
+
+def one_click_attack(d, role, target, faces):
+    """Attaque de l'arme de la fiche contre `target`, au vrai dé : `faces(roll)` donne les faces tapées pour le jet
+    demandé. Rend (arme, jet demandé, réponse, test d20 joué)."""
+    g = d.games['mj']
+    arm = weapon(d, role)
+    action = {'kind': 'attack_roll', 'label': arm['name'], 'user': g['tokens'][role], 'target': g['tokens'][target],
+              'rollers': [{'creature': g['tokens'][role], 'modifier': arm['attack_bonus']}]}
+    preview = player_resolve(d, role, {'action': action, 'dice': 'manual', 'apply': False}, "aperçu de l'attaque")
+    asked = (preview.get('rules') or {}).get('rolls') or []
+    if preview.get('outcome') != 'roll_required' or len(asked) != 1:
+        raise Failed(f"attaque : aucun jet demandé ({preview.get('outcome')})")
+    typed = faces(asked[0])
+    d.note('attaque', role=role, target=target, faces=typed)
+    hit = player_resolve(d, role, {'action': action, 'dice': 'manual', 'rolls': [{'id': asked[0]['id'], 'dice': typed}]},
+                         'attaque')
+    test = next((e for e in (hit.get('rules') or {}).get('effects') or [] if e.get('brick') == 'outcome.d20_test'), None)
+    if test is None:
+        raise Failed(f"attaque : pas de jet d20 joué ({hit.get('outcome')})")
+    leak = defense_seen(preview) or defense_seen(hit)
+    if leak:
+        raise Failed(f'défense de la cible reçue par le joueur ({leak})')
+    return arm, asked[0], hit, test
+
+
+def one_click_damage(d, role, arm, hit, low=True):
+    """Dégâts de l'arme après une attaque touchée (bouton allumé, JU-10) : la table demande les dés (« Lance 1d8 »), le
+    joueur tape leur total (bas de la plage avec `low` : la cible survit pour la suite de la démo). Rend (jets demandés,
+    réponse)."""
+    g = d.games['mj']
+    action = {'kind': 'damage', 'user': g['tokens'][role], 'label': arm['name'], 'damage': arm['damage']}
+    preview = player_resolve(d, role, {'action': action, 'attack': hit['resolution_id'], 'dice': 'manual', 'apply': False},
+                             'aperçu des dégâts')
+    asked = [r for r in (preview.get('rules') or {}).get('rolls') or [] if (r.get('dice') or {}).get('faces')]
+    if preview.get('outcome') != 'roll_required' or not asked:
+        raise Failed(f"dégâts : aucun dé demandé ({preview.get('outcome')})")
+    rolls = []
+    for item in asked:
+        count, faces = int(item['dice'].get('count') or 1), int(item['dice']['faces'])
+        rolls.append({'id': item['id'], 'total': d.face(count, min(count * faces, count + 2) if low else count * faces)})
+    done = player_resolve(d, role, {'action': action, 'attack': hit['resolution_id'], 'dice': 'manual', 'rolls': rolls},
+                          'dégâts')
+    if defense_seen(done):
+        raise Failed(f'défense de la cible reçue par le joueur ({defense_seen(done)})')
+    return asked, done
+
+
+def asked_dice(asked):
+    return ' + '.join(f"{a['dice'].get('count') or 1}d{a['dice']['faces']}" for a in asked)
+
+
+def hit_faces(d, roll):
+    """Une face qui touche la CA 12 de Gwen sans critique, pour chaque d20 demandé (avantage : la plus haute gardée)."""
+    return [d.face(14, 19) for _ in range(int((roll.get('dice') or {}).get('count') or 1))]
+
+
+def wounded(d, before, what):
+    after = npc_hp(d, GWEN)
+    if after is None or (before is not None and after >= before):
+        raise Failed(f'{what} : PV de Gwen inchangés ({before} → {after})')
+    return after
+
+
 def check_attack(d):
+    """Une attaque du bouton de la fiche, puis ses dégâts (Jets en un clic, lot 2 : un joueur ne fait des dégâts qu'après
+    une attaque touchée)."""
     g = d.games['mj']
     role = g['players'][1]  # la guerrière
     before = npc_hp(d, GWEN)
-    d.note('attaque', role=role, target=GWEN)
-    # Le dé d'attaque touche la CA 12 de Gwen sans coup critique ; les dégâts suivent la graine.
-    answer = with_dice(d, 'mj', role, '/resolve', {'lang': 'fr', 'action': {
-        'kind': 'damage', 'user': g['tokens'][role], 'targets': [g['tokens'][GWEN]], 'check': {'test': 'attack_roll', 'bonus': 5},
-        'damage': [{'dice': '1d8', 'bonus': 3, 'damage_type': 'slashing'}]}}, 'attaque', {'attack_roll': (14, 19)})
-    after = npc_hp(d, GWEN)
-    if after is None or (before is not None and after >= before):
-        data = answer.get('result') or answer
-        why = ((data.get('rules') or {}).get('referral') or data.get('referral') or {}).get('reason')
-        raise Failed(f"PV de Gwen inchangés ({before} → {after}) ; issue : {data.get('outcome')}"
-                     + (f', renvoi au MJ : {why}' if why else ''))
-    return f'attaque résolue par les règles (jet d’attaque puis dégâts) ; PV de Gwen : {before or "pleins"} → {after}'
+    arm, _, hit, test = one_click_attack(d, role, GWEN, lambda roll: hit_faces(d, roll))
+    if test.get('success') is not True:
+        raise Failed(f"attaque ratée avec {test.get('dice')} : {test.get('success')}")
+    one_click_damage(d, role, arm, hit)
+    after = wounded(d, before, 'attaque')
+    return f'attaque « {arm["name"]} » résolue par les règles, puis ses dégâts ; PV de Gwen : {before or "pleins"} → {after}'
+
+
+def gwen_condition(d, condition):
+    token = next(t for t in state_tokens(d, 'mj', d.games['mj']['gm']) if t.get('source_ref') == 'codex:' + GWEN)
+    return next((c for c in (token.get('rules') or {}).get('conditions') or []
+                 if condition in json.dumps(c) and isinstance(c, dict)), None)
+
+
+def check_one_click_advantage(d):
+    """Jets en un clic (JU-4, JU-5, JU-9 à JU-11, critère 2) : Gwen entravée, le moteur propose l'avantage avec sa raison ;
+    la guerrière tape ses deux d20, le plus haut est gardé ; « Touché » sans la CA ; « Lance 1d8 », total tapé ; les PV
+    baissent. Le mode de dés de la campagne passe au vrai dé ; la magicienne garde le dé de la table pour elle (JU-6)."""
+    g = d.games['mj']
+    role, other, gm = g['players'][1], g['players'][0], g['gm']
+    d.table('mj', gm, 'PUT', '/dice-mode', {'scope': 'campaign', 'mode': 'manual'}, what='mode de dés de la campagne')
+    d.table('mj', other, 'PUT', '/dice-mode', {'scope': 'me', 'mode': 'server'}, what='mode de dés de la magicienne')
+    modes = {r: d.table('mj', r, 'GET', '/dice-mode').get('effective') for r in (role, other)}
+    if modes != {role: 'manual', other: 'server'}:
+        raise Failed(f'modes de dés retenus : {modes}')
+    d.gm_write('mj', 'POST', '/conditions', {'target': g['tokens'][GWEN], 'condition': 'condition/restrained', 'lang': 'fr'})
+    before = npc_hp(d, GWEN)
+    shown = {}
+
+    def two_faces(roll):
+        shown.update(roll)
+        if roll.get('mode') != 'advantage' or (roll.get('dice') or {}).get('count') != 2:
+            raise Failed(f"avantage non proposé contre Gwen entravée : {roll.get('mode')}, {roll.get('dice')}")
+        high, low = d.face(14, 19), d.face(1, 5)
+        shown['typed'] = [high, low]
+        return [high, low]
+    begin = d.clock()
+    arm, roll, hit, test = one_click_attack(d, role, GWEN, two_faces)
+    took = d.clock() - begin
+    reasons = roll.get('advantage_sources') or []
+    if not any('restrained' in str(r) for r in reasons):
+        raise Failed(f"raison de l'avantage absente : {reasons}")
+    if test.get('kept') != max(shown['typed']) or test.get('success') is not True or test.get('critical'):
+        raise Failed(f"faces {shown['typed']} : gardé {test.get('kept')}, touché {test.get('success')}")
+    asked, _ = one_click_damage(d, role, arm, hit)
+    after = wounded(d, before, 'dégâts au vrai dé')
+    condition = gwen_condition(d, 'restrained')  # Gwen libérée : la suite de la démo la retrouve telle quelle
+    if condition:
+        version = d.table('mj', gm, 'GET', '/state')['version']
+        d.table('mj', gm, 'POST', '/conditions/remove', {'operation_id': str(uuid4()), 'expected_version': version,
+                'token_id': g['tokens'][GWEN], 'instance': condition.get('instance') or condition.get('id'), 'lang': 'fr'},
+                what="fin de l'état « entravé »")
+    high, low = shown['typed']
+    return (f"« {arm['name']} » au vrai dé contre Gwen entravée : avantage proposé ({', '.join(map(str, reasons))}), "
+            f"{high} et {low} tapés, {test.get('kept')} gardé, « Touché » sans la CA en {took:.2f} s ; « Lance "
+            f"{asked_dice(asked)} », total tapé ; PV de Gwen {before or 'pleins'} → {after}")
+
+
+def check_one_click_critical(d):
+    """Critique (JU-12, JU-14) : un 20 naturel touche, et la table annonce deux fois plus de dés de dégâts, selon rpg-rules."""
+    g = d.games['mj']
+    role = g['players'][1]
+    before = npc_hp(d, GWEN)
+    arm, _, hit, test = one_click_attack(d, role, GWEN, lambda roll: [20] * int((roll.get('dice') or {}).get('count') or 1))
+    if not test.get('critical') or test.get('success') is not True:
+        raise Failed(f"20 naturel : critique {test.get('critical')}, touché {test.get('success')}")
+    asked, _ = one_click_damage(d, role, arm, hit)
+    normal = sum(int(part['dice'].split('d')[0] or 1) for part in arm['damage'] if part.get('dice'))
+    if sum(int(a['dice'].get('count') or 1) for a in asked) != 2 * normal:
+        raise Failed(f"dés du critique : {asked_dice(asked)} demandés pour {normal} dé(s) d'arme")
+    after = wounded(d, before, 'dégâts du critique')
+    return f"20 naturel : « Critique : lance {asked_dice(asked)} » (dés de l'arme doublés) ; PV de Gwen {before} → {after}"
+
+
+def check_one_click_request(d):
+    """« Perception pour tout le monde » (JU-2) : le MJ demande le jet de la fiche à chaque joueur ; la demande allume le
+    bouton (elle nomme le jet de la fiche) ; le bonus vient de chaque fiche ; la magicienne touche (dé de la table), la
+    guerrière tape son vrai dé ; le MJ reçoit les deux totaux."""
+    g = d.games['mj']
+    gm, players = g['gm'], g['players']
+    d.note('demande de jet', check='skill/perception')
+    group = d.table('mj', gm, 'POST', '/hidden-rolls', {
+        'operation_id': str(uuid4()), 'kind': 'group', 'check': 'skill/perception', 'label': 'Perception', 'lang': 'fr',
+        'members': [{'target': g['characters'][r]} for r in players]}, what='Perception pour tout le monde')
+    totals = {}
+    for role in players:
+        seen = d.table('mj', role, 'GET', '/hidden-rolls?recent=true').get('items') or []
+        asked = next((i for i in seen if i.get('group_id') == group['hidden_roll_id']
+                      and str(i.get('character_ref', '')).endswith(g['characters'][role].rsplit('/', 1)[-1])), None)
+        if not asked or asked.get('check') != 'skill/perception' or asked.get('status') != 'requested':
+            raise Failed(f'bouton du jet demandé éteint chez {role} : {json.dumps(asked, ensure_ascii=False)[:200]}')
+        bonus = next((c.get('bonus') for c in d.table('mj', role, 'GET', f"/roll-options?token={g['tokens'][role]}&lang=fr")
+                      .get('checks') or [] if c.get('check') == 'skill/perception'), None)
+        if isinstance(bonus, int) and bonus and not str(asked.get('expression')).replace(' ', '').endswith(f'{bonus:+d}'):
+            raise Failed(f"bonus de la fiche de {role} ({bonus:+d}) absent de la demande : {asked.get('expression')}")
+        manual = d.table('mj', role, 'GET', '/dice-mode').get('effective') == 'manual'
+        body = {'operation_id': str(uuid4()), 'mode': 'normal'} | ({'entered': [d.face(1, 20)]} if manual else {})
+        ident = asked['hidden_roll_id'].removeprefix('hidden-roll/')
+        rolled = d.table('mj', role, 'POST', f'/hidden-rolls/{ident}/roll', body, what=f'jet de {role}')
+        totals[role] = ((rolled.get('result') or {}).get('total'), 'vrai dé' if manual else 'dé de la table')
+    items = d.table('mj', gm, 'GET', '/hidden-rolls?recent=true').get('items') or []
+    got = {i.get('hidden_roll_id'): (i.get('result') or {}).get('total') for i in items if i.get('group_id') == group['hidden_roll_id']}
+    if len(got) != len(players) or None in got.values():
+        raise Failed(f'totaux reçus par le MJ : {got}')
+    said = ', '.join(f'{r} {t} ({how})' for r, (t, how) in totals.items())
+    return f"Perception demandée à {len(players)} joueurs, bouton allumé sur chaque fiche, bonus de la fiche ; {said} ; le MJ a les deux totaux"
+
+
+LISTEN = "Je tends l'oreille vers la falaise, à l'affût d'un pas dans la brume."  # le MJ IA demande la Perception
+
+
+def check_one_click_ai_request(d):
+    """Le MJ IA demande le jet de la fiche (JU-2) : joueur1 tend l'oreille ; le MJ IA lit l'échelle des DD et lui demande sa
+    Perception ; le bouton s'allume sur sa fiche (la demande nomme le jet de la fiche), sans la difficulté ; joueur1 touche
+    et voit son total, jamais la difficulté ni l'issue."""
+    role = 'joueur1'
+    path = '/hidden-rolls?recent=true'
+    before = {i.get('hidden_roll_id') for i in d.table('ia', role, 'GET', path).get('items') or []}
+    status, _ = ai_action(d, role, LISTEN)
+    if status != 'completed':
+        raise Failed(f'tour du MJ IA {status}')
+    asked = next((i for i in d.table('ia', role, 'GET', path).get('items') or []
+                  if i.get('hidden_roll_id') not in before and i.get('check') == 'skill/perception'), None)
+    if not asked or asked.get('kind') != 'requested' or asked.get('status') != 'requested':
+        raise Failed(f'aucune demande de Perception du MJ IA chez {role} : {json.dumps(asked, ensure_ascii=False)[:200]}')
+    ident = asked['hidden_roll_id'].removeprefix('hidden-roll/')
+    rolled = d.table('ia', role, 'POST', f'/hidden-rolls/{ident}/roll', {'operation_id': str(uuid4()), 'mode': 'normal'},
+                     what=f'jet de {role}')
+    for item in (asked, rolled):
+        if item.get('difficulty') is not None or item.get('dc') is not None or item.get('outcome') is not None:
+            raise Failed(f'difficulté ou issue du jet demandé par le MJ IA visible de {role}')
+    total = (rolled.get('result') or {}).get('total')
+    if total is None:
+        raise Failed(f'total du jet absent chez {role} : {json.dumps(rolled, ensure_ascii=False)[:200]}')
+    return (f"{role} tend l'oreille : Perception demandée par le MJ IA, bouton allumé sur sa fiche ({asked.get('expression')}) "
+            f"sans la difficulté ; {role} touche, total {total}, ni difficulté ni issue")
+
+
+def rolls_seen(d, role):
+    """Jets publics relus par un écran (`GET /rolls` rend leurs événements `roll.result`, le jet dans `payload`)."""
+    page = d.table('mj', role, 'GET', '/rolls?limit=200')
+    return [item.get('payload') or {} for item in page.get('items') or []]
+
+
+def check_one_click_typo(d):
+    """Faute de frappe (JU-15) : la guerrière tape 2 au lieu de son vrai dé et se corrige tant que le tour n'est pas passé ;
+    l'autre joueuse ne le peut pas ; une fois le tour passé, seul le MJ corrige, et la correction est au journal."""
+    g = d.games['mj']
+    role, other, gm = g['players'][1], g['players'][0], g['gm']
+    typo, meant, later = 2, d.face(10, 19), d.face(3, 9)
+    d.note('faute de frappe', typo=typo, meant=meant, later=later)
+    roll = d.table('mj', role, 'POST', '/rolls', {'operation_id': str(uuid4()), 'expression': '1d20+3', 'reason': 'Athlétisme',
+                                                  'entered': [typo], 'lang': 'fr'}, what='jet au vrai dé')
+    ident = roll['roll_id'].removeprefix('roll/')
+
+    def correct(who, face, accepted=(200,)):
+        return d.table('mj', who, 'POST', f'/rolls/{ident}/correction', {'operation_id': str(uuid4()), 'entered': [face],
+                       'lang': 'fr'}, accepted=accepted, what=f'correction par {who}')
+    d.table('mj', other, 'POST', f'/rolls/{ident}/correction', {'operation_id': str(uuid4()), 'entered': [meant], 'lang': 'fr'},
+            accepted=(403,), what="correction par l'autre joueuse")
+    fixed = correct(role, meant)
+    if fixed.get('total') != meant + 3:
+        raise Failed(f"correction du joueur : total {fixed.get('total')} au lieu de {meant + 3}")
+    d.gm_write('mj', 'POST', '/combat/next', {})
+    correct(role, later, accepted=(403,))
+    by_gm = correct(gm, later)
+    seen = next((r for r in rolls_seen(d, other) if r.get('roll_id') == roll['roll_id']), {})
+    if seen.get('total') != later + 3:
+        raise Failed(f"jet corrigé vu de la table : {seen.get('total')} au lieu de {later + 3}")
+    path = f"/api/v1/sessions/{g['session']}/journal?limit=200"
+    d.wait('correction du MJ au journal', lambda: any(
+        (e.get('data') or {}).get('corrects') == roll['roll_id'] and (e.get('data') or {}).get('by') == 'gm'
+        for e in d.call(role, 'GET', 'hub', path).get('items') or []), timeout=30)
+    return (f"{typo} tapé, corrigé par la joueuse en {meant} avant la fin du tour (total {fixed['total']}) ; l'autre joueuse "
+            f"refusée ; tour passé : joueuse refusée, MJ corrige en {later} (total {by_gm.get('total')}), noté au journal")
+
+
+def check_one_click_secret(d):
+    """Jets secrets (JU-3, JU-7) : la magicienne touche une Perception secrète, le MJ tape son vrai dé pour Gwen ; aucun
+    résultat chez un joueur ni sur la télé (vue publique), le MJ a les deux."""
+    g = d.games['mj']
+    role, other, gm = g['players'][0], g['players'][1], g['gm']
+    d.note('jets secrets')
+    asked = d.table('mj', gm, 'POST', '/hidden-rolls', {
+        'operation_id': str(uuid4()), 'kind': 'requested', 'target': g['characters'][role], 'check': 'skill/perception',
+        'label': 'Perception', 'secret': True, 'lang': 'fr'}, what='Perception secrète')
+    ident = asked['hidden_roll_id'].removeprefix('hidden-roll/')
+    tapped = d.table('mj', role, 'POST', f'/hidden-rolls/{ident}/roll', {'operation_id': str(uuid4())}, what='la joueuse touche')
+    face = d.face(1, 20)
+    own = d.table('mj', gm, 'POST', '/hidden-rolls', {'operation_id': str(uuid4()), 'kind': 'secret', 'expression': '1d20+3',
+                  'entered': [face], 'label': 'Discrétion de Gwen', 'lang': 'fr'}, what='jet secret du MJ au vrai dé')
+    secret = {asked['hidden_roll_id'], own['hidden_roll_id']}
+    # Les jets tirés se lisent chez le MJ : la copie de la joueuse n'a ni résultat ni roll_id (JU-3).
+    gm_view = {i.get('hidden_roll_id'): i for i in d.table('mj', gm, 'GET', '/hidden-rolls?recent=true').get('items') or []}
+    rolls = {(gm_view.get(s) or {}).get('roll_id') for s in secret} - {None}
+    if len(rolls) != 2:
+        raise Failed(f'jets tirés des jets secrets absents chez le MJ : {sorted(rolls)}')
+
+    def leaks(items):
+        for item in items:
+            if item.get('hidden_roll_id') in secret and (item.get('result') or item.get('roll_id')):
+                return item
+            if rolls & {item.get('roll_id')}:
+                return item
+        return None
+    if tapped.get('result') or tapped.get('roll_id'):
+        raise Failed('résultat du jet secret rendu à la joueuse')
+    for who, path in ((role, '/hidden-rolls?recent=true'), (other, '/hidden-rolls?recent=true'), (gm, '/hidden-rolls?view=tv&recent=true')):
+        if leaks(d.table('mj', who, 'GET', path).get('items') or []):
+            raise Failed(f"jet secret visible ({'télé' if 'view=tv' in path else who}, jets cachés)")
+    for who in (role, other):
+        if leaks(rolls_seen(d, who)):
+            raise Failed(f'jet secret visible ({who}, jets publics)')
+    events = [e for r in (role, other) for e in d.events('mj', r) if e.get('type') == 'roll.result']
+    if any((e.get('payload') or {}).get('roll_id') in rolls or (e.get('payload') or {}).get('hidden_roll_id') in secret
+           for e in events):
+        raise Failed('roll.result du jet secret envoyé à un joueur')
+    mine = {s: ((gm_view.get(s) or {}).get('result') or {}).get('total') for s in secret}
+    if None in mine.values():
+        raise Failed(f'totaux des jets secrets absents chez le MJ : {mine}')
+    return ("Perception secrète touchée par la joueuse et vrai dé du MJ pour Gwen : aucun résultat chez les joueurs ni sur "
+            "la télé (jets cachés, jets publics, événements), les deux totaux chez le MJ")
 
 
 def check_zone(d):
@@ -2208,6 +2534,12 @@ CHECKS = {
     'porte-jet-cache': ('mj', 'mj', check_hidden_roll),
     'combat-initiative': ('mj', 'mj', check_initiative),
     'combat-attaque': ('mj', 'mj', check_attack),
+    'jets-attaque-avantage': ('mj', 'mj', check_one_click_advantage),
+    'jets-critique': ('mj', 'mj', check_one_click_critical),
+    'jets-demande-du-mj': ('mj', 'mj', check_one_click_request),
+    'jets-demande-du-mj-ia': ('ia', 'ia', check_one_click_ai_request),
+    'jets-faute-de-frappe': ('mj', 'mj', check_one_click_typo),
+    'jets-secrets': ('mj', 'mj', check_one_click_secret),
     'combat-zone': ('mj', 'mj', check_zone),
     'combat-mesure': ('mj', 'mj', check_measure),
     'combat-portee': ('mj', 'mj', check_range),
