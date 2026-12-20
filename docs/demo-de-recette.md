@@ -34,10 +34,11 @@ codex déployé ne sert pas la démo.
 (aucune clé, coût nul), et vérifie chaque étape des passages activés. Deux parties, comme celles de `preprod seed` :
 
 - **MJ IA** (`preprod-hote`) : scène préparée du quai, ambiance, narration, garde-fous de table, fin de séance,
-  mémoire de campagne, entrées automatiques du carnet et carnet de groupe lu par le MJ IA ;
+  mémoire de campagne, entrées automatiques du carnet et carnet de groupe lu par le MJ IA, journal de campagne en PDF
+  (versions joueurs et MJ) et journal souvenir en fin de campagne ;
 - **MJ humain** (`preprod-mj`, ici un MJ simulé) : réplique de Corentin avec sa voix, indice, taverne verrouillée au
   pupitre d'ambiance, tables aléatoires, brouillard, jet caché,
-  combat (initiative, attaque, zone, mesure des distances, portée et « Demander au MJ », état), butin, murs et lumière, carnet du joueur (note dictée, lettre remise par le MJ, carnet privé). Les commandes de règles sont celles d'un MJ humain : le faux
+  combat (initiative, attaque, zone, mesure des distances, portée et « Demander au MJ », état), butin, murs et lumière, carnet du joueur (note dictée, lettre remise par le MJ, carnet privé), fiche et carnet en PDF. Les commandes de règles sont celles d'un MJ humain : le faux
   fournisseur ne fait aucune mécanique.
 
 La mise en place est automatique : préparation du scénario, portrait et voix de Corentin confirmés (réplique fétiche
@@ -145,6 +146,23 @@ palissade, jamais le naufrageur derrière le mur (`hauteur-toit`). Le toit est u
 pas de carte du codex. Toit dessiné dans le Studio et pris tout seul, escalade, flèches d'un joueur, télé et contrôle
 des fuites par rôle sont vérifiés par la recette de la pile réelle ([recette-hauteur-altitude.md](recette-hauteur-altitude.md)).
 Le passage est ajouté au paquet de démo par rpg-codex (YVE-384).
+
+**Exports PDF** (passage `exports-pdf`, YVE-424). Dans la partie au MJ humain, joueur1 exporte sa fiche
+(rpg-characters) en moins de 5 s : nom, six caractéristiques (abréviation, modificateur, valeur), points de vie, sauvegardes,
+compétences, attaques, équipement et sorts, dans la charte (titres Cinzel, accent `#d4af64`, valeurs du point unique de style tant que l'univers n'a pas
+le sien, CDC P13.6) ; l'encre légère dit la même chose sans aucune zone peinte sombre (luminance > 0,5, le seuil des
+tests des services), et la fiche demandée en anglais a ses titres anglais (`exports-pdf-fiche`). Il note « Clé du phare »
+dans son carnet et l'exporte en encre légère (`exports-pdf-carnet`). joueur2 n'exporte ni sa fiche ni son carnet, le MJ
+pas son carnet (`exports-pdf-droits`). Dans la partie au MJ IA, après la séance close, le MJ écrit un secret dans la
+mémoire de la campagne (« l'armateur Noircombe ») : le journal version joueurs (rpg-hub) exporté par joueur1 cite Yann et
+ne contient ni ce mot ni aucun secret du MJ, et son encre légère n'a aucun fond sombre ; la version MJ lui est refusée ; celle du MJ contient le secret et « MJ
+seul » sur chaque page (`exports-pdf-journal`). Enfin l'hôte termine la campagne : les quatre souvenirs (joueurs et MJ,
+français et anglais) s'écrivent, chaque joueur se voit proposer le sien, télécharge la version joueurs sans secret et
+n'a pas la version MJ ; l'hôte télécharge la version MJ (`exports-pdf-souvenir`). Le script lit les PDF avec la
+bibliothèque standard (texte par la table ToUnicode des polices, couleurs des zones peintes), comme ils sortent de fpdf2.
+Les boutons « Exporter en PDF » (téléchargement direct, barre de progression du journal) et l'impression elle-même se
+cochent à la main ; illustrations révélées du journal et performances sont couvertes par les tests de rpg-hub et
+rpg-characters.
 
 ## Nouvel hôte de bout en bout (lot 7)
 
