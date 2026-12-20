@@ -106,3 +106,42 @@ Pour mesurer aussi une vraie voix et un vrai micro, enregistre tout ou partie de
 `resultats/rapport-whisper.md` (tableaux et choix proposé), `rapport-whisper.json`, `cases/<cas>.json` (chaque phrase : texte reconnu, durée, erreurs), `logs/<cas>.log` et `console.log`. Le choix automatique retient le modèle GPU dont le p95 à chaud est sous la cible de 2 s (sinon sous le seuil de 4 s) avec le moins d'erreurs, puis la stratégie mémoire : résident, permutation à la demande, ou Whisper chargé pendant la séance.
 
 Tests sans GPU (CI) : `python -m pytest tests/test_whisper_bench.py`, qui fait aussi tourner tout le kit en mode simulé (`python -m gpubench.whisper_run --simulate --out <dossier> --corpus-dir <dossier>`).
+
+# Banc musique (lot 0, musique générée)
+
+Mesure, sur la même carte, de quoi choisir le modèle de musique générée (CDC « Musique générée en local », MG-8, MG-9, MG-11) :
+
+- **Modèles** : d'abord **ACE-Step 1.5** turbo (licence MIT), en trois réglages : tout sur la carte, encodeur de texte et décodeur audio déchargés sur le processeur entre deux calculs, puis avec le petit modèle de langue 0.6B qui structure le morceau. Ensuite **ACE Music v1 Flash** (licence « ACE Music v1 Flash Community License », permise ici pour un usage privé), dans son mode à étapes pour 8 Go.
+- **Morceaux** : trois ambiances instrumentales de 2 min 30 (taverne, forêt elfique, combat) et deux chansons d'une minute (paroles en français et en anglais), avec des graines fixes.
+- **Vitesse** : temps de calcul par morceau (cible 10 min, seuil 30 min : la génération se fait la nuit, par lot). Un réglage qui dépasse le seuil s'arrête après son premier morceau.
+- **Boucles** : chaque morceau est rejoué de la fin vers le début. Le banc mesure les silences de bord, le saut de niveau et le changement de timbre à la jointure, et écrit un extrait d'écoute de la jointure.
+- **Chant** : Whisper transcrit les deux chansons et le taux d'erreur de mots sur les paroles donne un verdict grossier (compris, en partie, non).
+- **Mémoire** : VRAM de chaque réglage, puis la musique à côté de la voix (Qwen3-TTS 1.7B VoiceDesign fp32) : tiennent-elles ensemble, combien coûte une permutation, et la VRAM est-elle bien rendue quand la musique est déchargée ?
+- **Licences** : vérifiées le 20/12/2026 et rappelées dans le rapport, avec la licence que la fiche Hugging Face déclare le jour du banc.
+
+Sur Pascal, ACE-Step 1.5 calcule en fp16 (pas de bf16, et le DiT de 2,4 milliards de paramètres ne tient pas en fp32) ; Flash tourne sans vLLM ni noyaux Triton, réservés aux cartes plus récentes. Le banc dit si ces deux modèles tournent vraiment sur la GTX 1080, et à quelle vitesse.
+
+## Lancer
+
+Mêmes prérequis que les bancs ci-dessus, avec environ 60 Go libres. Dans PowerShell, depuis ce dossier :
+
+```powershell
+.\run-music.ps1
+```
+
+Si PowerShell refuse le script : `powershell -ExecutionPolicy Bypass -File .\run-music.ps1`. Pour ne mesurer qu'un modèle : `-Only ace` ou `-Only flash`. Compter 20 à 40 min de construction des deux images et ~30 Go de téléchargement au premier lancement, puis 2 à 6 h de mesures selon la vitesse réelle sur la carte. Le script se termine par un fichier `resultats-musique-AAAAMMJJ-HHMM.zip` à joindre à la tâche YVE-441.
+
+Sous Linux : `docker compose --profile musique build`, puis `docker compose --profile musique run --rm music --only ace`, `docker compose --profile musique run --rm flash` et `docker compose --profile musique run --rm music --only intelligibilite`.
+
+## Résultats du banc musique
+
+| Fichier | Contenu |
+|---|---|
+| `rapport-musique.md`, `rapport-musique.json` | Licences, tableaux des mesures, jointures, chant, cohabitation, choix proposé |
+| `ecoute-musique.md` | Grille de notes (1 à 5) pour la musique et la boucle de chaque morceau |
+| `audio/<cas>/<morceau>.ogg` | Morceaux générés ; `<morceau>-jointure.ogg` : 10 s de fin, le raccord, 10 s de début |
+| `cases/<cas>.json`, `logs/<cas>.log`, `console.log` | Mesures brutes et journaux |
+
+Le choix automatique retient un modèle à la licence vérifiée dont tous les morceaux sont produits et audibles, le plus lent sous le seuil (sous la cible d'abord), puis celui qui a le plus de jointures sans coupure. Sans modèle retenu, la bibliothèque libre reste la seule source de musique. La qualité se juge à l'oreille : remplis `ecoute-musique.md` si tu peux.
+
+Tests sans GPU (CI) : `python -m pytest tests/test_music_bench.py`, qui fait aussi tourner tout le kit en mode simulé (`python -m gpubench.music_run --simulate --out <dossier>`).

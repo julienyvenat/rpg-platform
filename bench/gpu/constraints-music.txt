@@ -1,0 +1,10 @@
+# Empêche pip de remplacer le torch cu126 installé avant (compatible Pascal).
+torch==2.7.1
+torchaudio==2.7.1
+torchvision==0.22.1
+# qwen-tts 0.1.1 exige exactement cette version, dans la borne d'ACE-Step 1.5 (<4.58).
+transformers==4.57.3
+# sox 1.5.0 n'existe qu'en source : la 1.4.1 a une roue.
+sox==1.4.1
+# PyAV 18+ retire l'option metadata_errors dont se sert decode_audio de faster-whisper 1.2.1.
+av<18

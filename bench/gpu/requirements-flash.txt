@@ -1,0 +1,12 @@
+# Image Flash (Dockerfile.flash) : dépendances d'acemusic au commit figé, sans torch (cu126, installé avant), ni vLLM,
+# ni flash-linear-attention (Triton) : ils n'ont pas de noyaux pour Pascal.
+numpy>=2.3
+scipy
+pyyaml>=6.0
+soundfile>=0.13
+tinytag>=2.3
+loguru>=0.7
+transformers>=5.20
+safetensors>=0.8
+py3langid>=0.3,<0.4
+huggingface_hub

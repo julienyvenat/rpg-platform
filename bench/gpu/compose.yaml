@@ -19,5 +19,36 @@ services:
       # Modèles Hugging Face (~25 Go) et corpus du banc Whisper conservés entre deux lancements.
       - hf-cache:/cache
 
+  # Banc musique (run-music.ps1) : deux images, ACE-Step 1.5 et ACE Music v1 Flash n'ont pas les mêmes dépendances.
+  # Profil « musique » : un simple `docker compose build` des autres bancs ne les construit pas.
+  music:
+    profiles: [musique]
+    build:
+      context: .
+      dockerfile: Dockerfile.music
+    image: rpg-gpu-bench-music:local
+    deploy: &gpu
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    shm_size: 4gb
+    volumes: &music-volumes
+      - ./resultats-musique:/resultats
+      # Modèles de musique (~20 Go), de voix et Whisper, conservés entre deux lancements.
+      - hf-cache:/cache
+
+  flash:
+    profiles: [musique]
+    build:
+      context: .
+      dockerfile: Dockerfile.flash
+    image: rpg-gpu-bench-flash:local
+    deploy: *gpu
+    shm_size: 4gb
+    volumes: *music-volumes
+
 volumes:
   hf-cache:

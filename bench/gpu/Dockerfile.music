@@ -1,0 +1,30 @@
+# Banc musique, image ACE-Step 1.5 (GTX 1080, Pascal sm_61). ACE-Step 1.5 épingle torch 2.10 cu128, dont les roues
+# n'ont plus Pascal : on garde torch 2.7.1 cu126 (celle des autres bancs, et celle qu'ACE-Step épingle sous Windows)
+# et on installe ACE-Step sans ses dépendances, listées à la main dans requirements-music.txt.
+FROM nvidia/cuda:12.6.3-cudnn-runtime-ubuntu24.04
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    HF_HOME=/cache/huggingface \
+    PATH=/opt/venv/bin:$PATH
+
+# ACE-Step 1.5 demande Python 3.11 ou 3.12 : celui d'Ubuntu 24.04.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3 python3-venv git sox libsox-fmt-all libsndfile1 ffmpeg \
+    && rm -rf /var/lib/apt/lists/* \
+    && python3 -m venv /opt/venv
+
+RUN pip install --index-url https://download.pytorch.org/whl/cu126 torch==2.7.1 torchaudio==2.7.1 torchvision==0.22.1
+COPY requirements-music.txt constraints-music.txt /bench/
+RUN pip install --only-binary=:all: -c /bench/constraints-music.txt -r /bench/requirements-music.txt
+
+# Code d'ACE-Step 1.5 figé (music_config.ACE15["code_commit"]) ; nano-vllm est vendu dans son dépôt.
+ARG ACESTEP_COMMIT=2e59c9d00d62c86ddb3d3b779203a20663f001f7
+RUN git clone -q https://github.com/ace-step/ACE-Step-1.5 /opt/ace-step \
+    && git -C /opt/ace-step checkout -q $ACESTEP_COMMIT \
+    && pip install --no-deps -e /opt/ace-step -e /opt/ace-step/acestep/third_parts/nano-vllm
+
+COPY gpubench /bench/gpubench
+WORKDIR /bench
+ENTRYPOINT ["python", "-m", "gpubench.music_run", "--out", "/resultats"]
