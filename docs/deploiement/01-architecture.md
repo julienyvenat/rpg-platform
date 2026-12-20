@@ -29,10 +29,12 @@ Chaque service vendore la bibliothèque d'identité commune `rpg-kit` (roue dans
 | `rpg-codex` | Codex | `rpg-codex-migrate` terminé, `rpg-hub` sain |
 | `rpg-gm-agents` | MJ IA | `rpg-hub`, `rpg-rules`, `rpg-characters`, `rpg-codex` et `rpg-media` sains |
 | `rpg-table` | Table | `rpg-postgres` et `rpg-hub` sains |
+| `rpg-turn` | `coturn/coturn` (`TURN_IMAGE`) : relais audio TURN du chat vocal (CDC Chat vocal, lot 0, CV-11), profil compose `turn` (production seulement, `COMPOSE_PROFILES=turn`) ; seul service à ports publiés (`TURN_PORT` UDP/TCP, `TURN_MIN_PORT`–`TURN_MAX_PORT` UDP), sans Traefik ni volume, réseau `turn` (sortie), refuse de relayer vers les adresses privées | — |
 | `rpg-sante` | Collecteur de santé (page santé, lots 1, 4 et 5) : sonde `/healthz` des sept services toutes les 30 s, relève leurs journaux toutes les 10 s, calcule le voyant, envoie les alertes Pushover, garde 14 jours de détail puis un historique compressé jusqu'à 60 jours ; réseaux `sante` (interne) et `alertes` (sortie vers Pushover), sans route Traefik | — (tolère les services absents) |
 
 Réseaux : `proxy` (réseau externe `proxy-rpg`, Traefik ↔ services), `db` (interne, Postgres seulement), `sante` (interne :
-le collecteur, les sept services et le hub) et `alertes` (sortie vers `api.pushover.net`, le collecteur seul). Volumes : `postgres_data`, `hub_data`, `rules_data`, `media_data`,
+le collecteur, les sept services et le hub), `alertes` (sortie vers `api.pushover.net`, le collecteur seul) et `turn`
+(sortie du relais audio `rpg-turn` vers les joueurs). Volumes : `postgres_data`, `hub_data`, `rules_data`, `media_data`,
 `characters_data`, `codex_data`, `gm_agents_data`, `table_data`, `sante_data` (mesures et journaux de la page santé).
 
 ## Comment ils se parlent
@@ -55,6 +57,10 @@ le collecteur, les sept services et le hub) et `alertes` (sortie vers `api.pusho
   (table `campaignsouvenir`, migration Alembic `0017`) : seul PDF conservé, sauvegardé avec la base `hub` (quelques Mo par
   campagne terminée).
 - **Temps réel** : WebSocket de la table `/api/v1/sessions/{id}/ws`.
+- **Chat vocal** (CDC Chat vocal, lot 0) : le son passe directement d'un navigateur à l'autre (WebRTC, chiffré
+  DTLS-SRTP) ; la table ne fait que relayer la signalisation par sa WebSocket et n'enregistre rien. Quand la connexion
+  directe échoue, le son passe par `rpg-turn` (`turn:` sur `TURN_PORT`), avec des identifiants éphémères que la table
+  signe avec `TURN_SECRET` (contrat : `docs/voice-chat.md` de rpg-table).
 - **Santé** : `rpg-sante` appelle `http://rpg-<service>:<port>/healthz` et `/healthz/journaux` sur le réseau `sante`, avec
   l'en-tête `Host` public du service et le jeton `SANTE_PROBE_TOKEN` ; `GET /healthz` renvoie aussi la version déployée
   (commit, argument de construction `RPG_VERSION` posé par `scripts/platform.sh`) et l'état de la base
