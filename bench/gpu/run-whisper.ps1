@@ -1,0 +1,55 @@
+﻿# Banc Whisper GTX 1080 (lot 0, saisie vocale) : à lancer dans PowerShell depuis ce dossier.
+#   .\run-whisper.ps1               banc complet (corpus, GPU, CPU, cohabitation)
+#   .\run-whisper.ps1 -Only gpu     transcription sur la carte seulement (ou -Only cpu)
+# Si PowerShell refuse le script : powershell -ExecutionPolicy Bypass -File .\run-whisper.ps1
+param(
+    [ValidateSet("all", "gpu", "cpu")]
+    [string]$Only = "all"
+)
+
+# Continue : les messages de docker sur stderr ne doivent pas arrêter le script (PowerShell 5.1).
+$ErrorActionPreference = "Continue"
+Set-Location -Path $PSScriptRoot
+
+function Fail($message) {
+    Write-Host "ERREUR : $message" -ForegroundColor Red
+    exit 1
+}
+
+Write-Host "== Vérifications" -ForegroundColor Cyan
+if (-not (Get-Command docker -ErrorAction SilentlyContinue)) { Fail "Docker Desktop est introuvable." }
+docker info *> $null
+if ($LASTEXITCODE -ne 0) { Fail "Docker Desktop n'est pas démarré." }
+docker run --rm --gpus all nvidia/cuda:12.4.1-base-ubuntu22.04 nvidia-smi
+if ($LASTEXITCODE -ne 0) { Fail "la carte n'est pas visible depuis Docker (--gpus all)." }
+
+$results = Join-Path $PSScriptRoot "resultats"
+if (Test-Path $results) {
+    $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
+    Rename-Item $results "resultats-ancien-$stamp"
+    Write-Host "Ancien dossier resultats renommé en resultats-ancien-$stamp"
+}
+New-Item -ItemType Directory -Path $results | Out-Null
+# Enregistrements réels facultatifs (voir README) : ils restent sur ce PC, hors du zip.
+$recordings = Join-Path $PSScriptRoot "enregistrements"
+if (-not (Test-Path $recordings)) { New-Item -ItemType Directory -Path $recordings | Out-Null }
+$count = (Get-ChildItem $recordings -File | Measure-Object).Count
+Write-Host "Enregistrements réels trouvés : $count"
+
+Write-Host "== Construction de l'image (quelques minutes si le banc des PNJ a déjà tourné)" -ForegroundColor Cyan
+docker compose build
+if ($LASTEXITCODE -ne 0) { Fail "la construction de l'image a échoué." }
+
+Write-Host "== Banc Whisper ($Only) : corpus et modèles au premier lancement, puis mesures, compter 1 à 2 h" -ForegroundColor Cyan
+docker compose run --rm --entrypoint python3 bench -m gpubench.whisper_run --out /resultats --only $Only 2>&1 | Tee-Object -FilePath (Join-Path $results "console.log")
+$benchExit = $LASTEXITCODE
+
+$zip = Join-Path $PSScriptRoot ("resultats-whisper-" + (Get-Date -Format "yyyyMMdd-HHmm") + ".zip")
+Compress-Archive -Path (Join-Path $results "*") -DestinationPath $zip -Force
+Write-Host ""
+if ($benchExit -ne 0) {
+    Write-Host "Le banc s'est arrêté en erreur (code $benchExit). Joins quand même le zip à la tâche YVE-415 :" -ForegroundColor Yellow
+} else {
+    Write-Host "Terminé. Joins ce fichier à la tâche YVE-415 :" -ForegroundColor Green
+}
+Write-Host "  $zip"
