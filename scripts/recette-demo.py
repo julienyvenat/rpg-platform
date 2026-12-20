@@ -2494,7 +2494,14 @@ FOG_GAP, SAME_GAP = 24, 6  # écart de couleur d'une terre voilée, et toléranc
 
 def png_pixels(raw):
     """PNG 8 bits ou palette (1 à 8 bits), non entrelacé, décodé avec la bibliothèque standard ; rend une fonction
-    (x, y en fractions de l'image) → (r, g, b)."""
+    (x, y en fractions de l'image) → (r, g, b). Une image illisible fait échouer l'étape, pas la démo."""
+    try:
+        return read_png(raw)
+    except (zlib.error, IndexError, KeyError) as error:
+        raise Failed(f'PNG illisible ({type(error).__name__} : {error})') from None
+
+
+def read_png(raw):
     chunks, at = {}, 8
     while at < len(raw):
         size, kind = int.from_bytes(raw[at:at + 4], 'big'), raw[at + 4:at + 8]
@@ -2614,8 +2621,8 @@ def check_world_start(d):
 
 def check_world_region(d):
     """Zoom (MO-3, MO-4, MO-16) : un clic sur la Côte des Brumes ouvre la carte de la baie, fil d'Ariane vers la
-    mappemonde ; la première ouverture (atlas et image réduite pour le téléphone, jamais calculée avant) prend moins
-    d'une seconde."""
+    mappemonde ; la première ouverture de la démo (atlas et image réduite pour le téléphone ; calculée à froid au premier
+    passage sur un codex qui vient de démarrer, ensuite gardée en mémoire par le codex) prend moins d'une seconde."""
     role = d.games['mj']['players'][0]
     begin = d.clock()
     bay = by_id(world_view(d, role).get('items')).get(BAY_MAP) or {}

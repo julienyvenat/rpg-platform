@@ -172,7 +172,8 @@ le MJ montre la vue « monde » : joueurs et télé (vue `view=tv` de l'atlas) r
 nord, dont l'image est voilée par le serveur (un pixel du nord, lu dans le PNG avec la bibliothèque standard, a la couleur
 du voile chez le joueur, un pixel de la côte est celui du MJ), et sur la baie les trois lieux connus seulement
 (`carte-monde-depart`). La carte de la baie a la mappemonde pour parent (fil d'Ariane) ; sa première ouverture (atlas et
-image réduite `size=1024`, jamais calculée avant) prend moins d'une seconde (`carte-monde-region`). Le MJ pose le groupe
+image réduite `size=1024`, calculée à froid au premier passage sur un codex qui vient de démarrer, gardée en mémoire
+ensuite) prend moins d'une seconde (`carte-monde-region`). Le MJ pose le groupe
 au quai et l'échelle de la baie (120 miles de large) ; joueur1 propose la route de Port-Granit (68 miles), que rpg-rules
 estime à 3 jours de marche ; le MJ valide et le premier jour avance l'horloge de 24 h, épingle et pointillés suivant chez
 joueur2 (`carte-monde-voyage`). Le deuxième jour, le MJ tire « Routes du royaume » et arrête le voyage à mi-journée

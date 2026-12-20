@@ -2387,6 +2387,8 @@ def test_le_lecteur_png_lit_les_filtres_et_les_palettes():
                 + chunk(b'IDAT', zlib.compress(data)) + chunk(b'IEND', b''))
     pixel = rd.png_pixels(paletted)
     assert [pixel(0, 0), pixel(0.9, 0), pixel(0, 0.9), pixel(0.9, 0.9)] == [(255, 0, 0), (0, 255, 0), (0, 255, 0), (0, 255, 0)]
+    with pytest.raises(rd.Failed, match='PNG illisible'):
+        rd.png_pixels(rgb[:40])  # coupée : l'étape échoue, la démo continue
 
 
 class WorldTable:
