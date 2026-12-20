@@ -662,7 +662,7 @@ services:
       TURN_REALM: turn.${PLATFORM_DOMAIN}
       TURN_EXTERNAL_IP: ${TURN_EXTERNAL_IP:-}
       TURN_MIN_PORT: ${TURN_MIN_PORT:-49160}
-      TURN_MAX_PORT: ${TURN_MAX_PORT:-49259}
+      TURN_MAX_PORT: ${TURN_MAX_PORT:-49399}
     # Le secret va dans un fichier de configuration en mémoire, jamais dans la ligne de commande.
     entrypoint: ["sh", "-c"]
     command:
@@ -671,12 +671,13 @@ services:
         [ "$${#TURN_SECRET}" -ge 32 ] || { echo "TURN_SECRET absent ou trop court (32 caractères au moins)" >&2; exit 1; }
         umask 077
         printf 'static-auth-secret=%s\n' "$$TURN_SECRET" > /tmp/turnserver.conf
-        exec turnserver -c /tmp/turnserver.conf --use-auth-secret --realm="$$TURN_REALM" \
+        # Le secret quitte l'environnement du relais ; aucune ligne de journal (ni adresse de joueur) n'est gardée.
+        exec env -u TURN_SECRET turnserver -c /tmp/turnserver.conf --use-auth-secret --realm="$$TURN_REALM" \
           --listening-port=3478 --min-port="$$TURN_MIN_PORT" --max-port="$$TURN_MAX_PORT" \
-          $${TURN_EXTERNAL_IP:+--external-ip=$$TURN_EXTERNAL_IP} \
-          --fingerprint --no-cli --no-tls --no-dtls --no-multicast-peers --no-software-attribute --no-rfc5780 \
-          --stale-nonce=600 --user-quota=16 --total-quota=128 --pidfile=/tmp/turnserver.pid \
-          --log-file=stdout --simple-log \
+          $${TURN_EXTERNAL_IP:+--external-ip=$$TURN_EXTERNAL_IP --denied-peer-ip=$$TURN_EXTERNAL_IP} \
+          --fingerprint --no-cli --no-tls --no-dtls --no-tcp-relay --no-multicast-peers --no-software-attribute \
+          --no-rfc5780 --stale-nonce=600 --user-quota=24 --total-quota=240 --pidfile=/tmp/turnserver.pid \
+          --no-stdout-log --log-file=/dev/null \
           --denied-peer-ip=0.0.0.0-0.255.255.255 --denied-peer-ip=10.0.0.0-10.255.255.255 \
           --denied-peer-ip=100.64.0.0-100.127.255.255 --denied-peer-ip=127.0.0.0-127.255.255.255 \
           --denied-peer-ip=169.254.0.0-169.254.255.255 --denied-peer-ip=172.16.0.0-172.31.255.255 \
@@ -687,7 +688,7 @@ services:
     ports:
       - "${TURN_PORT:-3478}:3478/udp"
       - "${TURN_PORT:-3478}:3478/tcp"
-      - "${TURN_MIN_PORT:-49160}-${TURN_MAX_PORT:-49259}:${TURN_MIN_PORT:-49160}-${TURN_MAX_PORT:-49259}/udp"
+      - "${TURN_MIN_PORT:-49160}-${TURN_MAX_PORT:-49399}:${TURN_MIN_PORT:-49160}-${TURN_MAX_PORT:-49399}/udp"
     networks:
       - turn
 

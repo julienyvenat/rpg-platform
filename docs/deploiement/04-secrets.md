@@ -195,7 +195,7 @@ ces variables par `run -e` ni dans `compose.override.yaml`. Vérifier sans touch
 
 | Secret | Emplacement | Fournisseur | Utilisé par |
 |---|---|---|---|
-| `TURN_SECRET` | `.env` (devient `TABLE_TURN_SECRET` dans `rpg-table` et `TURN_SECRET` dans `rpg-turn`) | généré par `env-init` ; à ajouter à la main dans un `.env` plus ancien : `python3 -c 'import secrets; print(secrets.token_hex(24))'` (32 caractères au moins) | `rpg-turn` (coturn `use-auth-secret`, écrit dans un fichier en mémoire du conteneur, jamais dans la ligne de commande) et `rpg-table`, qui en signe des identifiants éphémères (8 h) ; jamais envoyé aux navigateurs. Inutilisé tant que `TURN_URLS` est vide |
+| `TURN_SECRET` | `.env` (devient `TABLE_TURN_SECRET` dans `rpg-table` et `TURN_SECRET` dans `rpg-turn`) | généré par `env-init` ; à ajouter à la main dans un `.env` plus ancien : `python3 -c 'import secrets; print(secrets.token_hex(24))'` (32 caractères au moins) | `rpg-turn` (coturn `use-auth-secret` : variable d'environnement du conteneur, écrite dans un fichier en mémoire puis retirée de l'environnement de coturn, jamais dans sa ligne de commande) et `rpg-table`, qui en signe des identifiants éphémères (8 h) ; jamais envoyé aux navigateurs. Inutilisé tant que `TURN_URLS` est vide |
 
 Rotation : nouvelle valeur dans `.env`, puis `scripts/platform.sh up --no-deps rpg-turn rpg-table` ; les appels en cours
 gardent leur connexion directe, un joueur relayé se reconnecte (les identifiants signés avec l'ancien secret sont refusés).

@@ -57,18 +57,22 @@ quand les réseaux des joueurs le permettent, et la partie continue toujours à 
 À faire une fois par Julien pour l'activer en production :
 
 1. Box internet : rediriger vers le NAS `TURN_PORT` (défaut 3478) en **UDP et TCP** et la plage
-   `TURN_MIN_PORT`–`TURN_MAX_PORT` (défaut 49160–49259, 100 ports : 8 participants relayés au plus par partie) en **UDP**.
+   `TURN_MIN_PORT`–`TURN_MAX_PORT` (défaut 49160–49399, 240 ports : chaque navigateur réserve une adresse de relais
+   par autre participant et par URL, UDP et TCP, soit 8 × 7 × 2 = 112 pour une partie pleine) en **UDP**.
    Pare-feu du NAS : mêmes ouvertures.
 2. DNS : `turn.jdr.yvenat.eu` vers l'adresse publique (ou réutiliser un nom existant qui y pointe).
 3. `.env.production` : `COMPOSE_PROFILES=turn`, `TURN_URLS=turn:turn.jdr.yvenat.eu:3478?transport=udp,turn:turn.jdr.yvenat.eu:3478?transport=tcp`,
    `TURN_EXTERNAL_IP=<adresse IPv4 publique fixe de la box>`, `TURN_SECRET` présent (32 caractères au moins,
    [4. Secrets](04-secrets.md#table--relais-audio-du-chat-vocal)).
-4. `scripts/platform.sh up` ; contrôle : `docker logs rpgplat-rpg-turn-1 2>&1 | grep -i 'listener opened'` montre le port
-   3478, et `docker logs` ne contient jamais le secret. Depuis un téléphone en 4G (Wi-Fi coupé), rejoindre le chat vocal
-   d'une partie de test : la voix passe.
+4. `scripts/platform.sh up` ; contrôle : `docker inspect -f '{{.State.Status}} {{.RestartCount}}' rpgplat-rpg-turn-1`
+   → `running 0` (un secret absent ou trop court arrête le conteneur avec un message dans `docker logs`). Depuis un
+   téléphone en 4G (Wi-Fi coupé), rejoindre le chat vocal d'une partie de test : la voix passe.
 
-Sécurité : coturn refuse de relayer vers les adresses privées et locales (`--denied-peer-ip`), n'a ni compte fixe ni
-console (`--no-cli`), n'accepte que des identifiants signés par la table et expirant au bout de 8 h, et ne garde aucun son.
+Sécurité : coturn refuse de relayer vers les adresses privées et locales et vers la box elle-même (`--denied-peer-ip`),
+ne relaie que de l'UDP (`--no-tcp-relay`), n'a ni compte fixe ni console (`--no-cli`), n'accepte que des identifiants
+signés par la table et expirant au bout de 8 h, ne garde aucun son ni aucun journal (adresses des joueurs comprises), et
+retire le secret de son environnement avant de démarrer (il reste visible par `docker inspect`, comme les mots de passe
+Postgres : ne jamais afficher l'environnement d'un conteneur).
 
 ## Traefik et certificats
 
