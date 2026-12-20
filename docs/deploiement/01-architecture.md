@@ -46,6 +46,10 @@ le collecteur, les sept services et le hub) et `alertes` (sortie vers `api.pusho
   obtenu du hub à partir du secret de client machine du service ([4. Secrets](04-secrets.md)).
 - **MJ IA** : `rpg-gm-agents` appelle les MCP de rules, characters, codex, media et table (`*_MCP_URL`) et le fournisseur
   d'IA (`LLM_PROVIDER`).
+- **Journal de campagne en PDF** (exports PDF, lot 2) : le hub appelle gm-agents
+  (`POST /api/v1/campaigns/{id}/journal-texts`, origine `HUB_GM_AGENTS_ORIGIN`) et media (`GET /api/v1/assets`, fichiers,
+  origine `HUB_MEDIA_ORIGIN`) avec un jeton frais du membre qui exporte ; le PDF est rendu en mémoire par le hub et jamais
+  écrit sur disque ([contrat](../../../rpg-hub/docs/journal-pdf.md) dans rpg-hub).
 - **Temps réel** : WebSocket de la table `/api/v1/sessions/{id}/ws`.
 - **Santé** : `rpg-sante` appelle `http://rpg-<service>:<port>/healthz` et `/healthz/journaux` sur le réseau `sante`, avec
   l'en-tête `Host` public du service et le jeton `SANTE_PROBE_TOKEN` ; `GET /healthz` renvoie aussi la version déployée
