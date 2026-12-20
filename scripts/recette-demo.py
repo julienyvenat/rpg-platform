@@ -2500,8 +2500,9 @@ def png_pixels(raw):
         size, kind = int.from_bytes(raw[at:at + 4], 'big'), raw[at + 4:at + 8]
         chunks[kind] = chunks.get(kind, b'') + raw[at + 8:at + 8 + size]
         at += 12 + size
-    width, height, depth, colour, _, _, interlace = (*(int.from_bytes(chunks[b'IHDR'][i:i + 4], 'big') for i in (0, 4)),
-                                                     *chunks[b'IHDR'][8:13])
+    head = chunks[b'IHDR']
+    width, height = int.from_bytes(head[0:4], 'big'), int.from_bytes(head[4:8], 'big')
+    depth, colour, interlace = head[8], head[9], head[12]
     channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[colour]
     if interlace or depth != 8 and colour not in (0, 3):
         raise Failed(f'PNG non lu (profondeur {depth}, couleur {colour}, entrelacé {interlace})')
