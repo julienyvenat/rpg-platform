@@ -2362,6 +2362,33 @@ def test_le_mj_ia_demande_la_perception_de_la_fiche_au_joueur_qui_tend_l_oreille
 
 
 # ------------------------------------------------------------------------------------------------ carte du monde
+NORTH_LAND, LAND, FOG = (104, 112, 92), (122, 138, 92), (182, 190, 194)
+
+
+def png(width, height, colour):
+    """PNG RGB 8 bits, sans filtre (le nord est la première ligne de pixels de la mappemonde)."""
+    def chunk(kind, data):
+        return len(data).to_bytes(4, 'big') + kind + data + zlib.crc32(kind + data).to_bytes(4, 'big')
+    rows = b''.join(b'\0' + bytes(c for x in range(width) for c in colour(x, y)) for y in range(height))
+    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', width.to_bytes(4, 'big') + height.to_bytes(4, 'big') + bytes([8, 2, 0, 0, 0]))
+            + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b''))
+
+
+def test_le_lecteur_png_lit_les_filtres_et_les_palettes():
+    """Images servies par le codex : RGB réencodé (vue joueur voilée) ou palette de 16 couleurs (image importée)."""
+    rgb = png(3, 2, lambda x, y: (10 * x, 20 * y, 7))
+    assert rd.png_pixels(rgb)(0.9, 0.9) == (20, 20, 7) and rd.png_pixels(rgb)(0, 0) == (0, 0, 7)
+    data = bytes([0, 0x12, 2, 0x10])  # 4 bits par pixel : ligne 0 sans filtre, ligne 1 filtre « haut » (0x10 + 0x12)
+    head = (2).to_bytes(4, 'big') + (2).to_bytes(4, 'big') + bytes([4, 3, 0, 0, 0])
+
+    def chunk(kind, body):
+        return len(body).to_bytes(4, 'big') + kind + body + zlib.crc32(kind + body).to_bytes(4, 'big')
+    paletted = (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', head) + chunk(b'PLTE', bytes([0, 0, 0, 255, 0, 0, 0, 255, 0]))
+                + chunk(b'IDAT', zlib.compress(data)) + chunk(b'IEND', b''))
+    pixel = rd.png_pixels(paletted)
+    assert [pixel(0, 0), pixel(0.9, 0), pixel(0, 0.9), pixel(0.9, 0.9)] == [(255, 0, 0), (0, 255, 0), (0, 255, 0), (0, 255, 0)]
+
+
 class WorldTable:
     """Table de la carte du monde (rpg-table, lots 1 à 4) réduite à ce que joue le passage : atlas filtré par rôle,
     voyage jour par jour avec horloge, tirage de « Routes du royaume », lieux entendus ou visités, épingles du carnet.
@@ -2381,8 +2408,9 @@ class WorldTable:
         areas = [{'id': a, 'c': [0, 0, 1, 0, 1, 1], 'state': 'known'} for a in rd.KNOWN_AREAS]
         areas[0]['map_id'] = rd.BAY_MAP
         areas.append({'id': 'nord', 'c': [0, 0, 1, 0, 1, 0.2], 'state': 'secret'})
-        if not gm:
-            places = [p if p['state'] != 'heard' else dict(p, x=0.45, y=0.15, approximate=True) for p in places
+        if not gm:  # la table n'envoie pas `location_id` aux joueurs
+            places = [{k: v for k, v in (p if p['state'] != 'heard' else dict(p, x=0.45, y=0.15, approximate=True)).items()
+                       if k != 'location_id'} for p in places
                       if p['state'] != 'secret' or self.leak == 'lair' and p['location_id'] == rd.LAIR]
             areas = [a for a in areas if a['state'] != 'secret']
         return {'world': rd.WORLD_MAP, 'items': [
@@ -2454,7 +2482,7 @@ def world_demo(table):
     d = demo(clock=lambda: next(ticks) / 4)  # un quart de seconde par lecture de l'horloge : une attente vaine finit vite
     d.games['mj'] = {'gm': 'mj', 'players': ['joueur1', 'joueur2'], 'session': 's'}
     d.table = table
-    d.events = lambda game, role, after=0: [{'type': 'travel.updated', 'payload': table.view(False)}]
+    d.events = lambda game, role, after=0: [{'type': 'state.updated', 'payload': {'map': {'world_map': table.world_map}}}]
 
     class Screen:
         def __init__(self, role):
@@ -2462,7 +2490,7 @@ def world_demo(table):
 
         def api(self, method, service, path, body=None):
             veiled = self.role != 'mj' and table.leak != 'image'
-            return 200, b'\x89PNG' + (b'voile' if veiled else b'carte')
+            return 200, png(4, 4, lambda x, y: LAND if y else FOG if veiled else NORTH_LAND)
     d.team = {role: Screen(role) for role in ('mj', 'joueur1', 'joueur2')}
     return d
 

@@ -107,7 +107,9 @@ ROADS = 'codex:random-table/routes-du-royaume'
 HALT_REASON = 'Des silhouettes barrent la route dans la brume…'
 RUIN, RUIN_NAME = 'location/ruine-du-cairn', 'Ruine du Cairn'
 LAIR = 'location/repaire-des-naufrageurs'
-SECRET_PLACES = (LAIR, 'Repaire des naufrageurs', "Wreckers' den", '"id": "nord"')  # jamais chez un joueur ni à la télé
+# Jamais chez un joueur ni à la télé (la table n'envoie pas `location_id` aux joueurs : les noms suffisent).
+SECRET_PLACES = ('Repaire des naufrageurs', "Wreckers' den", '"id": "nord"')
+NORTH, COAST = (0.5, 0.1), (0.2, 0.5)  # un point du nord inconnu et un de la Côte des Brumes, sur la mappemonde
 PIN, PIN_AT = ('Rumeur de dragon', 'Un berger dit avoir vu un dragon au-dessus du Cairn.'), {'x': 0.45, 'y': 0.2}
 REGION_SECONDS = 1.0  # CDC Carte du monde MO-16 : monde → région en moins d'une seconde
 FINAL = ('completed', 'failed', 'cancelled', 'uncertain')
@@ -2487,6 +2489,55 @@ def check_pdf_souvenir(d):
 
 
 # ------------------------------------------------------------------------------------------------ carte du monde
+FOG_GAP, SAME_GAP = 24, 6  # écart de couleur d'une terre voilée, et tolérance d'une terre connue réencodée
+
+
+def png_pixels(raw):
+    """PNG 8 bits ou palette (1 à 8 bits), non entrelacé, décodé avec la bibliothèque standard ; rend une fonction
+    (x, y en fractions de l'image) → (r, g, b)."""
+    chunks, at = {}, 8
+    while at < len(raw):
+        size, kind = int.from_bytes(raw[at:at + 4], 'big'), raw[at + 4:at + 8]
+        chunks[kind] = chunks.get(kind, b'') + raw[at + 8:at + 8 + size]
+        at += 12 + size
+    width, height, depth, colour, _, _, interlace = (*(int.from_bytes(chunks[b'IHDR'][i:i + 4], 'big') for i in (0, 4)),
+                                                     *chunks[b'IHDR'][8:13])
+    channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[colour]
+    if interlace or depth != 8 and colour not in (0, 3):
+        raise Failed(f'PNG non lu (profondeur {depth}, couleur {colour}, entrelacé {interlace})')
+    data, unit = zlib.decompress(chunks[b'IDAT']), max(1, channels * depth // 8)
+    stride, rows, previous = (width * channels * depth + 7) // 8, [], bytearray((width * channels * depth + 7) // 8)
+    for y in range(height):
+        kind, line = data[y * (stride + 1)], bytearray(data[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+        for i in range(stride):
+            left, up, corner = line[i - unit] if i >= unit else 0, previous[i], previous[i - unit] if i >= unit else 0
+            if kind == 4:
+                p = left + up - corner
+                guess = min((abs(p - left), 0, left), (abs(p - up), 1, up), (abs(p - corner), 2, corner))[2]
+            else:
+                guess = (0, left, up, (left + up) // 2, 0)[kind]
+            line[i] = (line[i] + guess) & 0xFF
+        rows.append(line)
+        previous = line
+    palette = chunks.get(b'PLTE', b'')
+
+    def pixel(fx, fy):
+        x, y = min(int(fx * width), width - 1), min(int(fy * height), height - 1)
+        if depth < 8:
+            bit = x * depth
+            value = rows[y][bit // 8] >> (8 - depth - bit % 8) & (1 << depth) - 1
+            return tuple(palette[3 * value:3 * value + 3]) if colour == 3 else (value,) * 3
+        values = rows[y][x * channels:(x + 1) * channels]
+        if colour == 3:
+            return tuple(palette[3 * values[0]:3 * values[0] + 3])
+        return tuple(values[:3]) if channels >= 3 else (values[0],) * 3
+    return pixel
+
+
+def colour_gap(a, b):
+    return max(abs(x - y) for x, y in zip(a, b))
+
+
 def world_view(d, role, **params):
     """Atlas de la table tel que le reçoit l'écran de `role` (`view='tv'` : celui de la télé, projection des joueurs) ;
     gardé pour la recherche des secrets de l'étape carte-monde-secrets."""
@@ -2550,31 +2601,30 @@ def check_world_start(d):
         if set(areas) != set(KNOWN_AREAS) or (areas.get('cote-des-brumes') or {}).get('map_id') != BAY_MAP:
             raise Failed(f'mappemonde de {role} : zones {sorted(areas)} (attendu {sorted(KNOWN_AREAS)}, la côte ouvrant la baie)')
         names = sorted((p.get('name') or '?') for p in bay.get('places') or [])
-        if names != sorted(KNOWN_PLACES) or RUIN in json.dumps(atlas):
+        if names != sorted(KNOWN_PLACES):
             raise Failed(f'lieux de la baie chez {role} : {names} (attendu {sorted(KNOWN_PLACES)})')
-    seen_image = world_image(d, g['players'][0], WORLD_MAP)
-    if seen_image == world_image(d, g['gm'], WORLD_MAP):
-        raise Failed('mappemonde du joueur identique à celle du MJ : le nord inconnu n’est pas voilé')
+    seen, full = (png_pixels(world_image(d, role, WORLD_MAP)) for role in (g['players'][0], g['gm']))
+    if colour_gap(seen(*NORTH), full(*NORTH)) < FOG_GAP or colour_gap(seen(*COAST), full(*COAST)) > SAME_GAP:
+        raise Failed(f'mappemonde du joueur : nord {seen(*NORTH)} (MJ {full(*NORTH)}), côte {seen(*COAST)} (MJ {full(*COAST)}) ; '
+                     'attendu le nord voilé, la côte connue intacte')
     return (f"vue « monde » : {', '.join(sorted(KNOWN_AREAS))} pour joueurs et télé, le nord sous les nuages (image voilée "
             f"par le serveur) ; sur la baie : {', '.join(sorted(KNOWN_PLACES))}, ni la ruine ni le repaire")
 
 
 def check_world_region(d):
     """Zoom (MO-3, MO-4, MO-16) : un clic sur la Côte des Brumes ouvre la carte de la baie, fil d'Ariane vers la
-    mappemonde ; son image réduite pour le téléphone arrive en moins d'une seconde (médiane de trois ouvertures)."""
+    mappemonde ; la première ouverture (atlas et image réduite pour le téléphone, jamais calculée avant) prend moins
+    d'une seconde."""
     role = d.games['mj']['players'][0]
+    begin = d.clock()
     bay = by_id(world_view(d, role).get('items')).get(BAY_MAP) or {}
+    world_image(d, role, BAY_MAP, size=1024)
+    seconds = d.clock() - begin
     if (bay.get('parent') or {}).get('map_id') != WORLD_MAP or bay.get('level') != 'region':
         raise Failed(f"carte de la baie sans la mappemonde pour parent : {bay.get('parent')} (niveau {bay.get('level')})")
-    times = []
-    for _ in range(3):
-        begin = d.clock()
-        world_image(d, role, BAY_MAP, size=1024)
-        times.append(d.clock() - begin)
-    median = sorted(times)[1]
-    if median > REGION_SECONDS:
-        raise Failed(f'monde → baie en {median:.2f} s (médiane), au-delà de {REGION_SECONDS:g} s')
-    return f"« {bay.get('name')} » ouverte depuis la Côte des Brumes (fil d'Ariane vers la mappemonde) en {median:.2f} s"
+    if seconds > REGION_SECONDS:
+        raise Failed(f'monde → baie en {seconds:.2f} s, au-delà de {REGION_SECONDS:g} s')
+    return f"« {bay.get('name')} » ouverte depuis la Côte des Brumes (fil d'Ariane vers la mappemonde) en {seconds:.2f} s"
 
 
 def check_world_travel(d):
@@ -2586,17 +2636,17 @@ def check_world_travel(d):
     travel(d, gm, {'action': 'scale', 'map_id': BAY_MAP, 'miles_across': BAY_MILES}, 'échelle de la baie')
     d.note('itinéraire', to=PORT)
     route = travel(d, role, {'action': 'propose', 'map_id': BAY_MAP, 'to_place': PORT, 'pace': 'normal'},
-                   f'itinéraire proposé par {role}')['route']
+                   f'itinéraire proposé par {role}').get('route') or {}
     estimate = route.get('estimate') or {}
-    if estimate.get('days') != TRAVEL_DAYS:
+    if not route.get('id') or estimate.get('days') != TRAVEL_DAYS:
         raise Failed(f"{route.get('distance_miles')} miles estimés à {estimate.get('days')} jour(s) (attendu {TRAVEL_DAYS}) ; "
                      f"renvoi : {route.get('referral')}")
     g['route'], g['estimate'] = route['id'], estimate
     travel(d, gm, {'action': 'validate', 'route_id': route['id']}, 'itinéraire validé par le MJ')
     g['clock_start'] = start = game_clock(d)
     first = travel(d, gm, {'action': 'advance', 'route_id': route['id']}, 'premier jour de marche')
-    if game_clock(d) - start != DAY or first['route'].get('day') != 1:
-        raise Failed(f"premier jour : horloge +{game_clock(d) - start} s (attendu {DAY}), jour {first['route'].get('day')}")
+    if game_clock(d) - start != DAY or (first.get('route') or {}).get('day') != 1:
+        raise Failed(f"premier jour : horloge +{game_clock(d) - start} s (attendu {DAY}) ; {json.dumps(first)[:200]}")
     seen_by = travel_seen(d, g['players'][1])
     if seen_by.get('position') != first.get('position') or len(seen_by.get('trail') or []) < 2:
         raise Failed(f"épingle ou trajet passé de {g['players'][1]} : {seen_by.get('position')}, {seen_by.get('trail')}")
@@ -2620,9 +2670,10 @@ def check_world_encounter(d):
     label = (draw.get('result') or {}).get('label') or ''
     halted = travel(d, gm, {'action': 'halt', 'route_id': route, 'at': 0.5, 'draw_id': draw['id'],
                             'reason': HALT_REASON}, 'voyage arrêté par la rencontre')
-    encounter = halted['route'].get('encounter') or {}
-    if halted['route'].get('status') != 'halted' or encounter.get('source') != 'table' or encounter.get('day') != 2:
-        raise Failed(f"arrêt : {halted['route'].get('status')}, rencontre {json.dumps(encounter, ensure_ascii=False)}")
+    stopped = halted.get('route') or {}
+    encounter = stopped.get('encounter') or {}
+    if stopped.get('status') != 'halted' or encounter.get('source') != 'table' or encounter.get('day') != 2:
+        raise Failed(f"arrêt : {stopped.get('status')}, rencontre {json.dumps(encounter, ensure_ascii=False)}")
     if game_clock(d) - start != DAY + DAY // 2:
         raise Failed(f'horloge à l’arrêt : +{game_clock(d) - start} s (attendu {DAY + DAY // 2})')
     for role in g['players']:
@@ -2633,9 +2684,9 @@ def check_world_encounter(d):
         if 'encounter' in (view.get('route') or {}) or label in raw or draw['id'] in raw:
             raise Failed(f'le tirage de la rencontre est envoyé à {role}')
     travel(d, gm, {'action': 'resume', 'route_id': route}, 'voyage repris')
-    while (last := travel(d, gm, {'action': 'advance', 'route_id': route}, 'jour de marche'))['route'].get('status') != 'arrived':
-        if last['route'].get('day', 0) > TRAVEL_DAYS:
-            raise Failed(f"toujours en route après {last['route'].get('day')} jours")
+    while (last := travel(d, gm, {'action': 'advance', 'route_id': route}, 'jour de marche').get('route') or {}).get('status') != 'arrived':
+        if not last or last.get('day', 0) > TRAVEL_DAYS:
+            raise Failed(f"toujours en route : {json.dumps(last)[:200]}")
     spent = game_clock(d) - start
     if spent != g['estimate'].get('elapsed_seconds'):
         raise Failed(f"horloge +{spent} s à l'arrivée, durée estimée {g['estimate'].get('elapsed_seconds')} s")
@@ -2652,7 +2703,10 @@ def check_world_ruin(d):
     def ruin():
         bay = by_id(world_view(d, role).get('items')).get(BAY_MAP) or {}
         return next((p for p in bay.get('places') or [] if p.get('name') == RUIN_NAME), None)
-    exact = next(p for p in by_id(world_view(d, g['gm']).get('items'))[BAY_MAP]['places'] if p.get('location_id') == RUIN)
+    bay = by_id(world_view(d, g['gm']).get('items')).get(BAY_MAP) or {}
+    exact = next((p for p in bay.get('places') or [] if p.get('location_id') == RUIN), None)
+    if exact is None:
+        raise Failed('ruine du Cairn absente de la vue du MJ sur la baie')
     d.note('lieu', state='heard')
     d.table('mj', g['gm'], 'PUT', f'/world-map/places/{slug}', {'state': 'heard'}, what='ruine notée entendue')
     heard = d.wait('ruine entendue chez le joueur', ruin, timeout=15)
@@ -2686,9 +2740,10 @@ def check_world_pin(d):
 
 
 def check_world_secrets(d):
-    """Secrets (MO-12) : dans tout ce que joueurs et télé ont reçu pendant le passage (atlas, voyages, trames de la
-    table), ni le repaire des naufrageurs ni le nord inconnu (la ruine, absente avant d'être entendue, est vérifiée par
-    carte-monde-depart) ; le MJ, lui, voit tout."""
+    """Secrets (MO-12) : dans tout ce que joueurs et télé ont reçu pendant le passage (atlas et voyages relus à chaque
+    étape, trames `state.updated` gardées par la table), ni le repaire des naufrageurs ni le nord inconnu (la ruine,
+    absente avant d'être entendue, est vérifiée par carte-monde-depart) ; le MJ, lui, voit tout. `travel.updated` porte
+    la vue joueur de `GET /travel`, `world_map.changed` un signal vide : ni l'un ni l'autre n'est gardé."""
     g = d.games['mj']
     for role in g['players']:
         world_view(d, role)
@@ -2697,12 +2752,12 @@ def check_world_secrets(d):
     received = [json.dumps(view, ensure_ascii=False) for view in g.get('world_seen') or []]
     for role in g['players']:
         received += [json.dumps(e, ensure_ascii=False) for e in d.events('mj', role)
-                     if e.get('type') in ('world_map.changed', 'travel.updated', 'state.updated')]
+                     if e.get('type') == 'state.updated']
     leaks = sorted({word for text in received for word in SECRET_PLACES if word in text})
     if leaks:
         raise Failed(f"lieu secret envoyé à un joueur ou à la télé : {', '.join(leaks)}")
     full = json.dumps(world_view(d, g['gm']), ensure_ascii=False)
-    if LAIR not in full:
+    if LAIR not in full:  # le MJ voit tout
         raise Failed('le MJ ne voit pas le repaire des naufrageurs')
     return f"{len(received)} vues et trames des joueurs et de la télé sans lieu secret ; le MJ voit le repaire"
 
