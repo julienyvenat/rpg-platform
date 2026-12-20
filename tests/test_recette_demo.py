@@ -29,7 +29,7 @@ DEMO = {'scenario': 'scenario/phare-des-brumes',
         'passages': [{'id': p, 'enabled': p != 'pupitre', 'title': {'fr': p.title(), 'en': p}}
                      for p in ('arrivee', 'garde-fous', 'taverne', 'sentier', 'porte', 'combat', 'effets-de-combat', 'butin',
                                'inventaire-de-groupe', 'vision', 'hauteur', 'xp', 'fin', 'tables-aleatoires', 'carnet',
-                               'exports-pdf', 'pupitre')]}
+                               'exports-pdf', 'jets-un-clic', 'pupitre')]}
 
 
 def demo(**kw):
@@ -2094,3 +2094,192 @@ def test_le_transport_rend_les_octets_d_un_pdf_et_le_json_des_autres_reponses(mo
     refused.headers['Content-Type'] = 'application/json'
     opener.open = lambda request, timeout: (_ for _ in ()).throw(refused)
     assert http('joueur2', 'GET', 'https://characters.x/pdf', {}, None) == (403, {'error': {'code': 'forbidden'}}, None)
+
+
+# ------------------------------------------------------------------------------------------------ jets en un clic
+class OneClickTable:
+    """Table des jets en un clic, à la façon de rpg-table et rpg-rules : arme de la fiche (1d8 + 3, +5 à l'attaque),
+    avantage proposé contre Gwen entravée, critique sur un 20, dégâts liés à une attaque touchée ; demandes de jet,
+    corrections, jets secrets. `leak` : ce qui fuirait vers un joueur (`ac`, `secret`) ; `lax` : la table laisserait un
+    joueur corriger après la fin du tour ; `flat` : le critique ne doublerait pas les dés."""
+
+    def __init__(self, leak=None, lax=False, flat=False):
+        self.leak, self.lax, self.flat = leak, lax, flat
+        self.hp, self.conditions, self.attacks, self.calls = 30, [], {}, []
+        self.modes, self.hidden, self.rolls, self.turn = {'campaign': 'server'}, {}, {}, 0
+
+    def gwen(self):
+        return {'id': 'token/gwen', 'source_ref': 'codex:npc/gwen-la-naufrageuse',
+                'rules': {'hit_points': {'current': self.hp}, 'conditions': self.conditions}}
+
+    def __call__(self, game, role, method, path, body=None, accepted=(200, 201), **kw):
+        self.calls.append((role, method, path, body))
+        route = path.split('?')[0]
+        if route == '/state':
+            return {'version': 9, 'tokens': [self.gwen()]}
+        if route == '/roll-options':
+            return {'available': True, 'checks': [{'check': 'skill/perception', 'bonus': 2 if role == 'joueur2' else 1}],
+                    'attacks': [{'kind': 'weapon', 'name': 'Hache', 'attack_bonus': 5,
+                                 'damage': [{'dice': '1d8', 'bonus': 3, 'damage_type': 'slashing'}]}]}
+        if route == '/dice-mode':
+            if method == 'PUT':
+                self.modes['campaign' if body['scope'] == 'campaign' else role] = body['mode']
+                return {}
+            return {'effective': self.modes.get(role) or self.modes['campaign']}
+        if route == '/conditions':
+            self.conditions.append({'id': body['condition'], 'instance': 'restrained#1'})
+            return {}
+        if route == '/conditions/remove':
+            self.conditions = [c for c in self.conditions if c['instance'] != body['instance']]
+            return {}
+        if route == '/resolve':
+            return self.resolve(role, body, accepted)
+        if route == '/combat/next':
+            self.turn += 1
+            return {}
+        if route == '/rolls' and method == 'POST':
+            ident = f'roll/{len(self.rolls)}'
+            self.rolls[ident] = {'roll_id': ident, 'author': role, 'total': body['entered'][0] + 3, 'turn': self.turn}
+            return self.rolls[ident]
+        if route == '/rolls':
+            return {'items': list(self.rolls.values())}
+        if route.startswith('/rolls/'):
+            roll = self.rolls['roll/' + route.split('/')[2]]
+            status = 200 if role == 'mj' or (role == roll['author'] and (self.lax or roll['turn'] == self.turn)) else 403
+            if status not in accepted:
+                raise rd.Failed(f'correction : HTTP {status}')
+            roll['total'] = body['entered'][0] + 3
+            return roll
+        if route == '/hidden-rolls' and method == 'POST':
+            return self.ask(body)
+        if route == '/hidden-rolls':
+            return {'items': [self.view(item, role, 'view=tv' in path) for item in self.hidden.values()]}
+        if route.endswith('/roll'):
+            item = self.hidden['hidden-roll/' + route.split('/')[2]]
+            item.update(status='rolled', result={'total': (body.get('entered') or [11])[0] + 2, 'roll_id': 'roll/h'})
+            return self.view(item, role, False)
+        raise AssertionError(path)
+
+    def resolve(self, role, body, accepted):
+        action = body['action']
+        if action['kind'] == 'attack_roll':
+            advantage = any(c['id'] == 'condition/restrained' for c in self.conditions)
+            roll = {'id': 'attack_roll:x', 'mode': 'advantage' if advantage else 'normal',
+                    'advantage_sources': ['condition/restrained'] if advantage else [],
+                    'dice': {'count': 2 if advantage else 1, 'faces': 20}, 'target': {'kind': 'ac'}}
+            if self.leak == 'ac':
+                roll['target']['value'] = 12
+            if not body.get('rolls'):
+                return {'outcome': 'roll_required', 'rules': {'rolls': [roll]}}
+            dice = body['rolls'][0]['dice']
+            kept = max(dice) if advantage else dice[0]
+            ident = f'resolution/{len(self.attacks)}'
+            self.attacks[ident] = kept
+            return {'outcome': 'effects', 'resolution_id': ident, 'rules': {'effects': [
+                {'brick': 'outcome.d20_test', 'dice': dice, 'kept': kept, 'success': kept + 5 >= 12, 'critical': kept == 20}]}}
+        if role != 'mj' and body.get('attack') not in self.attacks:
+            raise rd.Failed('dégâts : HTTP 403')
+        count = 2 if self.attacks[body['attack']] == 20 and not self.flat else 1
+        if not body.get('rolls'):
+            return {'outcome': 'roll_required', 'rules': {'rolls': [{'id': 'damage:x:0', 'dice': {'count': count, 'faces': 8}}]}}
+        if body.get('apply', True):
+            self.hp -= body['rolls'][0]['total'] + 3
+        return {'outcome': 'effects', 'resolution_id': 'resolution/d', 'rules': {'effects': [{'brick': 'outcome.damage'}]}}
+
+    def ask(self, body):
+        ident = f'hidden-roll/{len(self.hidden)}'
+        if body['kind'] == 'group':
+            self.hidden[ident] = {'hidden_roll_id': ident, 'kind': 'group', 'status': 'requested'}
+            for member in body['members']:
+                other = f'hidden-roll/{len(self.hidden)}'
+                self.hidden[other] = {'hidden_roll_id': other, 'kind': 'requested', 'group_id': ident, 'status': 'requested',
+                                      'check': body['check'], 'character_ref': member['target'],
+                                      'expression': '1d20+2' if member['target'].endswith('b') else '1d20+1'}
+            return self.hidden[ident]
+        self.hidden[ident] = item = {'hidden_roll_id': ident, 'kind': body['kind'], 'secret': body.get('secret', False),
+                                     'status': 'requested'}
+        if body['kind'] == 'secret':
+            item.update(status='rolled', result={'total': body['entered'][0] + 3, 'roll_id': 'roll/s'})
+        return dict(item)
+
+    def view(self, item, role, tv):
+        secret = item.get('secret') or item['kind'] == 'secret'
+        if secret and (role != 'mj' or tv) and self.leak != 'secret':
+            return {k: v for k, v in item.items() if k != 'result'}
+        return dict(item)
+
+
+def one_click_demo(table):
+    d = demo()
+    d.games['mj'] = {'gm': 'mj', 'players': ['joueur1', 'joueur2'], 'session': 's',
+                     'tokens': {'joueur1': 'token/j1', 'joueur2': 'token/j2', rd.GWEN: 'token/gwen'},
+                     'characters': {'joueur1': 'characters:character/a', 'joueur2': 'characters:character/b'}}
+    d.table = table
+    d.gm_write = lambda game, method, path, body: table(game, 'mj', method, path, body)
+    d.events = lambda game, role, after=0: []
+    return d
+
+
+def test_l_attaque_de_la_fiche_touche_puis_ses_degats_suivent_l_attaque():
+    """combat-attaque : depuis rpg-table#105, un joueur ne fait des dégâts qu'après une attaque touchée (JU-10)."""
+    d = one_click_demo(table := OneClickTable())
+    assert 'PV de Gwen : 30 →' in rd.check_attack(d)
+    damage = [body for _, _, path, body in table.calls if path == '/resolve' and body['action']['kind'] == 'damage']
+    assert damage and all(body['attack'] == 'resolution/0' for body in damage)
+    assert damage[-1]['action'] == {'kind': 'damage', 'user': 'token/j2', 'label': 'Hache',
+                                    'damage': [{'dice': '1d8', 'bonus': 3, 'damage_type': 'slashing'}]}
+
+
+def test_avantage_propose_au_vrai_de_le_plus_haut_garde_puis_degats_tapes_et_gwen_liberee():
+    d = one_click_demo(table := OneClickTable())
+    said = rd.check_one_click_advantage(d)
+    assert 'avantage proposé (condition/restrained)' in said and '« Lance 1d8 »' in said, said
+    assert table.modes == {'campaign': 'manual', 'joueur1': 'server'} and table.conditions == [] and table.hp < 30
+    typed = next(body['rolls'][0]['dice'] for _, _, path, body in table.calls
+                 if path == '/resolve' and body['action']['kind'] == 'attack_roll' and body.get('rolls'))
+    assert len(typed) == 2 and typed[0] >= 14 and typed[1] <= 5
+    with pytest.raises(rd.Failed, match='défense de la cible'):
+        rd.check_one_click_advantage(one_click_demo(OneClickTable(leak='ac')))
+
+
+def test_sans_etat_l_avantage_n_est_pas_propose_et_l_etape_echoue():
+    table = OneClickTable()
+    d = one_click_demo(table)
+    d.gm_write = lambda *a, **kw: {}  # l'état « entravé » n'est jamais posé
+    with pytest.raises(rd.Failed, match='avantage non proposé'):
+        rd.check_one_click_advantage(d)
+
+
+def test_un_20_naturel_double_les_des_de_degats_annonces():
+    d = one_click_demo(OneClickTable())
+    assert 'Critique : lance 2d8' in rd.check_one_click_critical(d)
+    with pytest.raises(rd.Failed, match='dés du critique'):
+        rd.check_one_click_critical(one_click_demo(OneClickTable(flat=True)))
+
+
+def test_perception_pour_tout_le_monde_au_de_de_la_table_et_au_vrai_de():
+    table = OneClickTable()
+    table.modes.update(campaign='manual', joueur1='server')
+    said = rd.check_one_click_request(one_click_demo(table))
+    assert 'joueur1 13 (dé de la table)' in said and '(vrai dé)' in said, said
+    typed = [body for _, _, path, body in table.calls if path.endswith('/roll') and 'entered' in body]
+    assert len(typed) == 1 and typed[0]['mode'] == 'normal'
+
+
+def test_la_faute_se_corrige_avant_la_fin_du_tour_puis_par_le_mj_seul():
+    d = one_click_demo(table := OneClickTable())
+    journal = [{'data': {'corrects': 'roll/0', 'by': 'gm'}}]
+    d.call = lambda role, method, service, path, body=None, **kw: {'items': journal}
+    d.wait = lambda what, probe, timeout=60.0, every=1.0: probe() or (_ for _ in ()).throw(rd.Failed(what))
+    assert 'MJ corrige' in rd.check_one_click_typo(d)
+    assert table.turn == 1
+    d = one_click_demo(OneClickTable(lax=True))
+    d.call = lambda *a, **kw: {'items': journal}
+    with pytest.raises(rd.Failed, match='HTTP 200'):
+        rd.check_one_click_typo(d)
+
+
+def test_un_jet_secret_n_arrive_ni_chez_un_joueur_ni_sur_la_tele():
+    assert 'aucun résultat chez les joueurs' in rd.check_one_click_secret(one_click_demo(OneClickTable()))
+    with pytest.raises(rd.Failed, match='jet secret'):
+        rd.check_one_click_secret(one_click_demo(OneClickTable(leak='secret')))
