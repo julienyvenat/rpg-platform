@@ -2100,7 +2100,8 @@ def test_le_transport_rend_les_octets_d_un_pdf_et_le_json_des_autres_reponses(mo
 class OneClickTable:
     """Table des jets en un clic, à la façon de rpg-table et rpg-rules : arme de la fiche (1d8 + 3, +5 à l'attaque),
     avantage proposé contre Gwen entravée, critique sur un 20, dégâts liés à une attaque touchée ; demandes de jet,
-    corrections, jets secrets. `leak` : ce qui fuirait vers un joueur (`ac`, `secret`) ; `lax` : la table laisserait un
+    corrections, jets secrets. `leak` : ce qui fuirait vers un joueur (`ac`, `secret`, le jet touché par la joueuse en jet
+    `public` ou en `event`) ; `lax` : la table laisserait un
     joueur corriger après la fin du tour ; `flat` : le critique ne doublerait pas les dés."""
 
     def __init__(self, leak=None, lax=False, flat=False, armed=True):
@@ -2142,7 +2143,7 @@ class OneClickTable:
             self.rolls[ident] = {'roll_id': ident, 'author': role, 'total': body['entered'][0] + 3, 'turn': self.turn}
             return self.rolls[ident]
         if route == '/rolls':
-            leaked = [{'roll_id': 'roll/s'}] if self.leak == 'secret' else []
+            leaked = {'secret': [{'roll_id': 'roll/s'}], 'public': [{'roll_id': 'roll/h'}]}.get(self.leak, [])
             return {'items': [{'type': 'roll.result', 'payload': roll} for roll in [*self.rolls.values(), *leaked]]}
         if route.startswith('/rolls/'):
             roll = self.rolls['roll/' + route.split('/')[2]]
@@ -2157,7 +2158,7 @@ class OneClickTable:
             return {'items': [self.view(item, role, 'view=tv' in path) for item in self.hidden.values()]}
         if route.endswith('/roll'):
             item = self.hidden['hidden-roll/' + route.split('/')[2]]
-            item.update(status='rolled', result={'total': (body.get('entered') or [11])[0] + 2, 'roll_id': 'roll/h'})
+            item.update(status='rolled', roll_id='roll/h', result={'total': (body.get('entered') or [11])[0] + 2})
             return self.view(item, role, False)
         raise AssertionError(path)
 
@@ -2200,13 +2201,13 @@ class OneClickTable:
         self.hidden[ident] = item = {'hidden_roll_id': ident, 'kind': body['kind'], 'secret': body.get('secret', False),
                                      'status': 'requested'}
         if body['kind'] == 'secret':
-            item.update(status='rolled', result={'total': body['entered'][0] + 3, 'roll_id': 'roll/s'})
+            item.update(status='rolled', roll_id='roll/s', result={'total': body['entered'][0] + 3})
         return dict(item)
 
     def view(self, item, role, tv):
         secret = item.get('secret') or item['kind'] == 'secret'
         if secret and (role != 'mj' or tv) and self.leak != 'secret':
-            return {k: v for k, v in item.items() if k != 'result'}
+            return {k: v for k, v in item.items() if k != 'result'} | {'roll_id': None}  # comme rpg-table (JU-3)
         return dict(item)
 
 
@@ -2217,7 +2218,8 @@ def one_click_demo(table):
                      'characters': {'joueur1': 'characters:character/a', 'joueur2': 'characters:character/b'}}
     d.table = table
     d.gm_write = lambda game, method, path, body: table(game, 'mj', method, path, body)
-    d.events = lambda game, role, after=0: []
+    d.events = lambda game, role, after=0: [{'type': 'roll.result', 'payload': {'roll_id': 'roll/h'}}] \
+        if table.leak == 'event' else []
     d.grants = []
 
     def characters(role, method, service, path, body=None, **kw):
@@ -2302,8 +2304,17 @@ def test_la_faute_se_corrige_avant_la_fin_du_tour_puis_par_le_mj_seul():
 
 def test_un_jet_secret_n_arrive_ni_chez_un_joueur_ni_sur_la_tele():
     assert 'aucun résultat chez les joueurs' in rd.check_one_click_secret(one_click_demo(OneClickTable()))
-    with pytest.raises(rd.Failed, match='jet secret'):
-        rd.check_one_click_secret(one_click_demo(OneClickTable(leak='secret')))
+    for leak, match in (('secret', 'jet secret'), ('public', 'jets publics'), ('event', 'roll.result')):
+        with pytest.raises(rd.Failed, match=match):
+            rd.check_one_click_secret(one_click_demo(OneClickTable(leak=leak)))
+
+
+def test_sans_les_jets_tires_chez_le_mj_la_fuite_ne_peut_pas_etre_cherchee():
+    table = OneClickTable()
+    shown = table.view
+    table.view = lambda item, role, tv: {k: v for k, v in shown(item, role, tv).items() if k != 'roll_id'}
+    with pytest.raises(rd.Failed, match='absents chez le MJ'):
+        rd.check_one_click_secret(one_click_demo(table))
 
 
 class AiRequestTable:

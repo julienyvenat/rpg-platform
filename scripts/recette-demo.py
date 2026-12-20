@@ -1323,7 +1323,11 @@ def check_one_click_secret(d):
     own = d.table('mj', gm, 'POST', '/hidden-rolls', {'operation_id': str(uuid4()), 'kind': 'secret', 'expression': '1d20+3',
                   'entered': [face], 'label': 'Discrétion de Gwen', 'lang': 'fr'}, what='jet secret du MJ au vrai dé')
     secret = {asked['hidden_roll_id'], own['hidden_roll_id']}
-    rolls = {r for r in ((tapped.get('result') or {}).get('roll_id'), (own.get('result') or {}).get('roll_id')) if r}
+    # Les jets tirés se lisent chez le MJ : la copie de la joueuse n'a ni résultat ni roll_id (JU-3).
+    gm_view = {i.get('hidden_roll_id'): i for i in d.table('mj', gm, 'GET', '/hidden-rolls?recent=true').get('items') or []}
+    rolls = {(gm_view.get(s) or {}).get('roll_id') for s in secret} - {None}
+    if len(rolls) != 2:
+        raise Failed(f'jets tirés des jets secrets absents chez le MJ : {sorted(rolls)}')
 
     def leaks(items):
         for item in items:
@@ -1341,10 +1345,11 @@ def check_one_click_secret(d):
         if leaks(rolls_seen(d, who)):
             raise Failed(f'jet secret visible ({who}, jets publics)')
     events = [e for r in (role, other) for e in d.events('mj', r) if e.get('type') == 'roll.result']
-    if any(((e.get('payload') or {}).get('roll_id')) in rolls for e in events):
+    if any((e.get('payload') or {}).get('roll_id') in rolls or (e.get('payload') or {}).get('hidden_roll_id') in secret
+           for e in events):
         raise Failed('roll.result du jet secret envoyé à un joueur')
-    mine = {i.get('hidden_roll_id'): (i.get('result') or {}).get('total') for i in d.table('mj', gm, 'GET', '/hidden-rolls?recent=true').get('items') or []}
-    if None in (mine.get(asked['hidden_roll_id']), mine.get(own['hidden_roll_id'])):
+    mine = {s: ((gm_view.get(s) or {}).get('result') or {}).get('total') for s in secret}
+    if None in mine.values():
         raise Failed(f'totaux des jets secrets absents chez le MJ : {mine}')
     return ("Perception secrète touchée par la joueuse et vrai dé du MJ pour Gwen : aucun résultat chez les joueurs ni sur "
             "la télé (jets cachés, jets publics, événements), les deux totaux chez le MJ")
