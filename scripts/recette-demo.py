@@ -1940,11 +1940,18 @@ def as_pdf(value, what):
     return pdf
 
 
-def light_ink(pdf, what):
-    """Encre légère (PDF-7) : des zones peintes, aucune sombre (même seuil que les tests des services)."""
-    fills = [colour for page in pdf['pages'] for colour in page['fills']]
-    if not fills or min(map(luminance, fills)) <= 0.5:
-        raise Failed(f'{what} en encre légère : fond sombre (luminance {min(map(luminance, fills), default=0):.2f})')
+def fills_of(pdf):
+    return [colour for page in pdf['pages'] for colour in page['fills']]
+
+
+def light_ink(normal, light, what):
+    """Encre légère (PDF-7) : la version normale a le fond anthracite de la charte (la lecture voit bien les zones
+    peintes) ; la version légère n'a aucune zone sombre (même seuil que les tests des services), papier blanc compris."""
+    if min(map(luminance, fills_of(normal)), default=1) >= 0.15:
+        raise Failed(f'{what} normal sans le fond anthracite de la charte')
+    dark = [colour for colour in fills_of(light) if luminance(colour) <= 0.5]
+    if dark:
+        raise Failed(f'{what} en encre légère : fond sombre (luminance {min(map(luminance, dark)):.2f})')
 
 
 def charter_style(pdf, what):
@@ -1989,9 +1996,7 @@ def check_pdf_sheet(d):
     if 'SAVING THROWS' not in pdf_text(english) or 'JETS DE SAUVEGARDE' in pdf_text(english):
         raise Failed('fiche demandée en anglais sans ses titres anglais')
     charter_style(normal, 'fiche')
-    if min(luminance(c) for page in normal['pages'] for c in page['fills']) >= 0.15:
-        raise Failed('fiche normale sans le fond anthracite de la charte')
-    light_ink(light, 'fiche')
+    light_ink(normal, light, 'fiche')
     if seconds >= 5:
         raise Failed(f'fiche exportée en {seconds:.1f} s (moins de 5 s attendues)')
     return (f"fiche de {name} en {seconds:.1f} s : nom, 6 caractéristiques et sections ; charte ({TITLE_FONT}, "
@@ -2006,11 +2011,12 @@ def check_pdf_notebook(d):
     d.table('mj', role, 'POST', '/notebook', {'operation_id': str(uuid4()), 'kind': 'note', 'title': title,
                                               'content': text}, what='note du carnet')
     pdf = as_pdf(notebook_pdf(d, role, role, lang='fr', ink='light'), 'carnet')
+    normal = as_pdf(notebook_pdf(d, role, role, lang='fr'), 'carnet')
     found = pdf_text(pdf)
     if title not in found or text not in found:
         raise Failed(f'note « {title} » absente du carnet exporté')
-    charter_style(pdf, 'carnet')
-    light_ink(pdf, 'carnet')
+    charter_style(normal, 'carnet')
+    light_ink(normal, pdf, 'carnet')
     return f"carnet de {role} exporté en encre légère ({len(pdf['pages'])} page(s)) avec la note « {title} »"
 
 
@@ -2047,7 +2053,7 @@ def journal_pdf(d, role, version):
 def players_book(pdf, what):
     """Version joueurs : le PNJ rencontré y est, aucun secret du MJ, ni marqueur ni « MJ seul »."""
     text = pdf_text(pdf)
-    leaked = [s for s in (PDF_MARK, GM_ONLY_MARK, *SECRETS) if s in text]
+    leaked = [s for s in (PDF_MARK, GM_ONLY_MARK, *SECRETS) if s.casefold() in text.casefold()]
     if leaked:
         raise Failed(f'{what} : secret du MJ dans la version joueurs ({leaked[0][:40]})')
     if 'Yann' not in text:
@@ -2055,10 +2061,10 @@ def players_book(pdf, what):
 
 
 def gm_book(pdf, what):
-    """Version MJ : complète (le marqueur y est), « MJ seul » en tête de chaque page."""
+    """Version MJ : complète (le marqueur y est), « MJ seul » en tête de chaque page (en capitales chez le hub)."""
     if PDF_MARK not in pdf_text(pdf):
         raise Failed(f'{what} : le secret écrit par le MJ manque à la version MJ')
-    unmarked = [n for n, page in enumerate(pdf['pages'], 1) if GM_ONLY_MARK not in page['text']]
+    unmarked = [n for n, page in enumerate(pdf['pages'], 1) if GM_ONLY_MARK.casefold() not in page['text'].casefold()]
     if unmarked:
         raise Failed(f'{what} : « {GM_ONLY_MARK} » absent des pages {unmarked[:5]}')
 

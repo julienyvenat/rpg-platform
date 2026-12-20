@@ -1936,7 +1936,8 @@ class PdfCharacters:
             return 403, {'error': {'code': 'forbidden'}}
         light = params.get('ink') == 'light'
         if route.endswith('notebook/pdf'):
-            return 200, fake_pdf(' '.join(self.notes) or 'Carnet vide', fills=(self.light_fill if light else (0.12, 0.12, 0.14),))
+            fills = (() if self.light_fill is None else (self.light_fill,)) if light else ((0.12, 0.12, 0.14),)
+            return 200, fake_pdf(' '.join(self.notes) or 'Carnet vide', fills=fills)
         text = self.sheet.replace('JETS DE SAUVEGARDE', self.english) if params.get('lang') == 'en' else self.sheet
         return 200, fake_pdf(text, fills=(self.light_fill,) if light else ((0.12, 0.12, 0.14), (0.83, 0.69, 0.39)))
 
@@ -1960,6 +1961,8 @@ def test_la_fiche_exportee_est_complete_dans_la_charte_et_l_encre_legere_sans_fo
     assert 'encre légère sans fond sombre' in rd.check_pdf_sheet(pdf_demo(PdfCharacters()))
     with pytest.raises(rd.Failed, match='fond sombre'):
         rd.check_pdf_sheet(pdf_demo(PdfCharacters(light_fill=(0.2, 0.2, 0.2))))
+    with pytest.raises(rd.Failed, match='normal sans le fond anthracite'):
+        rd.light_ink(rd.read_pdf(fake_pdf('Fiche')), rd.read_pdf(fake_pdf('Fiche', fills=())), 'fiche')
     with pytest.raises(rd.Failed, match='titres anglais'):
         rd.check_pdf_sheet(pdf_demo(PdfCharacters(english='JETS DE SAUVEGARDE')))
     incomplete = PdfCharacters()
@@ -1971,6 +1974,8 @@ def test_la_fiche_exportee_est_complete_dans_la_charte_et_l_encre_legere_sans_fo
 def test_le_carnet_exporte_contient_la_note_et_un_autre_joueur_n_exporte_rien():
     characters = PdfCharacters()
     d = pdf_demo(characters)
+    assert '« Clé du phare »' in rd.check_pdf_notebook(d)
+    characters.light_fill = None  # encre légère sur papier blanc : aucune zone peinte, rien de sombre
     assert '« Clé du phare »' in rd.check_pdf_notebook(d)
     assert 'joueur2 refusé pour la fiche et le carnet de joueur1' in rd.check_pdf_rights(d)
     with pytest.raises(rd.Failed, match='joueur2 exporte la fiche de joueur1 : HTTP 200'):
@@ -1988,7 +1993,7 @@ class PdfHub:
         if version == 'players':
             return fake_pdf(self.players_text)
         secret = ' '.join(f"{e['title']} {e['text']}" for e in self.memory)
-        return fake_pdf(*(('MJ seul · ' if n == 0 or self.mark_every_page else '') + f'Chapitre {n} {secret}'
+        return fake_pdf(*(('MJ SEUL · ' if n == 0 or self.mark_every_page else '') + f'Chapitre {n} {secret}'
                           for n in range(self.gm_pages)))
 
     def call(self, role, method, service, path, body=None, accepted=(200, 201), what=None, **kw):
