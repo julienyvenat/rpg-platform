@@ -1,0 +1,21 @@
+# Image musique (Dockerfile.music) : dépendances d'ACE-Step 1.5 au commit figé, sans torch (cu126, installé avant),
+# ni interface web, ni entraînement, ni MLX.
+transformers==4.57.3
+diffusers>=0.37,<0.44
+accelerate==1.12.0
+scipy
+soundfile
+loguru
+einops
+diskcache
+numba
+vector-quantize-pytorch
+toml
+modelscope
+xxhash
+huggingface_hub
+# Cohabitation avec la voix du serveur GPU local (même modèle que le banc des PNJ).
+qwen-tts==0.1.1
+# Intelligibilité du chant (mêmes versions que le banc Whisper).
+faster-whisper==1.2.1
+ctranslate2==4.9.4

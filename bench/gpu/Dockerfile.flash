@@ -1,0 +1,30 @@
+# Banc musique, image ACE Music v1 Flash (GTX 1080, Pascal sm_61). Flash demande torch 2.14 ou plus récent : les roues
+# cu126 sont les dernières à couvrir Pascal (elles s'arrêtent à torch 2.15). Ni vLLM (capacité 7.5 et plus) ni noyaux
+# Triton (flash-linear-attention) : modèle de langue en Transformers et DiT en PyTorch simple.
+FROM nvidia/cuda:12.6.3-cudnn-runtime-ubuntu24.04
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    HF_HOME=/cache/huggingface \
+    ACEMUSIC_HOME=/opt/acemusic \
+    PATH=/opt/venv/bin:$PATH
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3 python3-venv git libsndfile1 \
+    && rm -rf /var/lib/apt/lists/* \
+    && python3 -m venv /opt/venv
+
+RUN pip install --index-url https://download.pytorch.org/whl/cu126 torch==2.14.1
+COPY requirements-flash.txt /bench/
+RUN pip install --only-binary=:all: -r /bench/requirements-flash.txt
+
+# Code de Flash figé (music_config.FLASH["code_commit"]), sans ses extras vLLM et Triton.
+ARG ACEMUSIC_COMMIT=122a39098aa0854cdb6e2b439d959b79a4b018d7
+RUN git clone -q https://github.com/ACE-Music/ACE-Music-V1-Flash /opt/acemusic \
+    && git -C /opt/acemusic checkout -q $ACEMUSIC_COMMIT \
+    && pip install --no-deps -e /opt/acemusic
+
+COPY gpubench /bench/gpubench
+WORKDIR /bench
+ENTRYPOINT ["python", "-m", "gpubench.music_run", "--out", "/resultats", "--only", "flash"]
