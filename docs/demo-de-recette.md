@@ -164,6 +164,27 @@ Les boutons « Exporter en PDF » (téléchargement direct, barre de progression
 cochent à la main ; illustrations révélées du journal et performances sont couvertes par les tests de rpg-hub et
 rpg-characters.
 
+**Carte du monde et voyages** (passage `carte-du-monde`, YVE-430). Le paquet de démo apporte deux cartes, semées avec
+l'univers par `preprod.seed_map` : la mappemonde (carte du monde ; Côte des Brumes, Terres de l'Est et mer intérieure
+connues de tous, nord inconnu) et la carte de la baie (région ; quai, phare et Port-Granit connus, ruine du Cairn
+inconnue, repaire des naufrageurs « MJ seul »), ainsi que la table « Routes du royaume ». Dans la partie au MJ humain,
+le MJ montre la vue « monde » : joueurs et télé (vue `view=tv` de l'atlas) reçoivent les trois terres connues, pas le
+nord, dont l'image est voilée par le serveur (octets différents de ceux du MJ), et sur la baie les trois lieux connus
+seulement (`carte-monde-depart`). La carte de la baie a la mappemonde pour parent (fil d'Ariane) et son image réduite
+(`size=1024`) arrive en moins d'une seconde, médiane de trois ouvertures (`carte-monde-region`). Le MJ pose le groupe
+au quai et l'échelle de la baie (120 miles de large) ; joueur1 propose la route de Port-Granit (68 miles), que rpg-rules
+estime à 3 jours de marche ; le MJ valide et le premier jour avance l'horloge de 24 h, épingle et pointillés suivant chez
+joueur2 (`carte-monde-voyage`). Le deuxième jour, le MJ tire « Routes du royaume » et arrête le voyage à mi-journée
+avec ce tirage : les joueurs voient l'arrêt, la position et la raison, jamais la rencontre ; repris, le voyage arrive et
+l'horloge a avancé exactement de la durée estimée (`carte-monde-rencontre`). Le MJ note la ruine du Cairn entendue :
+elle arrive nommée, floue (`approximate`) au centre de sa case de 1/10 ; notée visitée, à sa place exacte
+(`carte-monde-ruine`). joueur1 pose l'épingle « Rumeur de dragon » sur la baie : elle est dans son carnet, privée
+(`carte-monde-epingle`). Enfin, toutes les vues reçues par les joueurs et la télé pendant le passage, et les trames
+`world_map.changed`, `travel.updated` et `state.updated` des joueurs, sont relues : ni le repaire ni le nord n'y sont,
+alors que le MJ voit le repaire (`carte-monde-secrets`). Le rendu (nuages, zoom, épingle dorée, liste des lieux connus
+d'un univers sans carte) se coche à la main ; la télé appairée par son cookie et le MJ IA qui tire la rencontre
+(`roll_travel_encounter`) sont couverts par les tests de rpg-table et rpg-gm-agents.
+
 ## Nouvel hôte de bout en bout (lot 7)
 
 L'étape `arrivee-nouvel-hote` joue le parcours de l'hôte du hub (`docs/onboarding.md` du hub, lots 3 et 6) avant la

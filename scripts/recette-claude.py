@@ -408,7 +408,7 @@ class LocalMember:
         payload = {'content': body} if isinstance(body, bytes) else {'json': body}
         r = self.stack.api(service, method, path, self.stack.user_token(self.name, service), expect=None,
                            headers=headers or {}, **payload)
-        if r.headers.get('content-type', '').startswith('application/pdf'):  # exports PDF : les octets tels quels
+        if r.headers.get('content-type', '').startswith(('application/pdf', 'image/')):  # PDF, images : les octets tels quels
             return r.status_code, r.content
         try:
             return r.status_code, r.json()

@@ -148,7 +148,7 @@ class Http:
         except urllib.error.HTTPError as error:
             status, raw, retry = error.code, error.read(), error.headers.get('Retry-After')
             kind = error.headers.get_content_type()
-        if kind == 'application/pdf':  # exports PDF (démo de recette, passage exports-pdf) : les octets tels quels
+        if kind == 'application/pdf' or kind.startswith('image/'):  # exports PDF, images de cartes : les octets tels quels
             return status, raw, retry
         try:
             value = json.loads(raw) if raw else None
@@ -278,8 +278,28 @@ def seed_random_table(member, slug, table, update):
         expect(status, (200,), f"mise à jour de la table {table['id']}")
 
 
+def seed_map(member, slug, card):
+    """Carte de la démo (passage carte-du-monde) : importée une fois avec ses lieux, puis ses zones ; lieux et zones sont
+    remis au contenu du paquet s'ils en diffèrent (carte déjà là, ou zones manquantes après une mise en place coupée)."""
+    base = f'/api/v1/universes/{slug}/maps'
+    status, current = member.api('POST', 'codex', base + '/import', {k: v for k, v in card.items() if k != 'areas'})
+    expect(status, (201, 409), f"carte {card['id']} de universe/{slug}")
+    path = f"{base}/{card['id'].removeprefix('map/')}"
+    if status == 409:
+        status, current = member.api('GET', 'codex', path)
+        expect(status, (200,), f"lecture de la carte {card['id']}")
+    placed = {p.get('location_id'): p for p in current.get('places') or []}
+    if any(not contains(placed.get(p['location_id']), {'known': False, **p}) for p in card.get('places') or []):
+        status, current = member.api('PUT', 'codex', path + '/places', {
+            'expected_revision': current['revision'], 'places': [{'known': False, **p} for p in card['places']]})
+        expect(status, (200,), f"lieux de la carte {card['id']}")
+    if card.get('areas') and not contains(current.get('areas'), card['areas']):
+        status, _ = member.api('PUT', 'codex', path + '/areas', {'expected_revision': current['revision'], 'areas': card['areas']})
+        expect(status, (200,), f"zones de la carte {card['id']}")
+
+
 def seed_universe(member, slug, demo, update=False):
-    """Univers, fiches et tables aléatoires de la démo ; `update` remet à jour les fiches déjà présentes (sinon elles restent telles quelles)."""
+    """Univers, fiches, tables aléatoires et cartes de la démo ; `update` remet à jour les fiches déjà présentes (sinon elles restent telles quelles)."""
     universe = 'universe/' + slug
     status, _ = member.api('GET', 'codex', f'/api/v1/universes/{slug}')
     if status == 404:
@@ -298,6 +318,8 @@ def seed_universe(member, slug, demo, update=False):
             update_entity(member, slug, entity)
     for table in demo.get('random_tables') or []:
         seed_random_table(member, slug, table, update)
+    for card in demo.get('maps') or []:
+        seed_map(member, slug, card)
     return universe
 
 
