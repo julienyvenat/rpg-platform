@@ -37,6 +37,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.request
 import zlib
 from datetime import datetime, timezone
 from pathlib import Path
@@ -112,6 +114,12 @@ SECRET_PLACES = ('Repaire des naufrageurs', "Wreckers' den", '"id": "nord"')
 NORTH, COAST = (0.5, 0.1), (0.2, 0.5)  # un point du nord inconnu et un de la Côte des Brumes, sur la mappemonde
 PIN, PIN_AT = ('Rumeur de dragon', 'Un berger dit avoir vu un dragon au-dessus du Cairn.'), {'x': 0.45, 'y': 0.2}
 REGION_SECONDS = 1.0  # CDC Carte du monde MO-16 : monde → région en moins d'une seconde
+# Écran salle (passage ecran-salle) : alphabet du code de la télé, délai d'appairage et de bascule (CDC § 2 et § 7),
+# lettre trouvée montrée en plein écran puis image d'ambiance de la pause (importées à la table, publiées au MJ seul),
+# et marqueurs des secrets du MJ que l'écran ne doit jamais recevoir.
+TV_ALPHABET, TV_PAIRING_S, TV_SWITCH_S = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', 60, 1.0
+TV_LETTER, TV_PAUSE = 'Lettre du phare', 'Brume sur le quai'
+TV_NOTE, TV_HIDDEN = 'Noircombe paie le guetteur', 'Guetteur de Noircombe'
 FINAL = ('completed', 'failed', 'cancelled', 'uncertain')
 # Partie au MJ IA : ce que disent les joueurs simulés (le quai, la taverne, le phare), dans l'ordre.
 AI_ACTIONS = {
@@ -128,6 +136,57 @@ class Failed(Exception):
 
 class Refused(Exception):
     """Lancement refusé avant toute action (code 2)."""
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+class Tele:
+    """Écran salle sans compte (CDC Écran salle, ES-6) : son cookie opaque de télé, rien d'autre, ni jeton ni session
+    du hub. `open()` ouvre l'adresse `/tv` comme le navigateur de la télé ; une redirection dit qu'elle est rattachée."""
+
+    def __init__(self, origin):
+        self.origin, self.cookie = origin, None
+
+    def call(self, method, path, body=None, headers=None):
+        """(statut, corps lu en JSON si possible, sinon en texte, en-têtes) ; les redirections ne sont pas suivies."""
+        sent = {'Origin': self.origin, **({'Cookie': self.cookie} if self.cookie else {}), **(headers or {})}
+        data = None
+        if body is not None:
+            data, sent['Content-Type'] = json.dumps(body).encode(), 'application/json'
+        request = urllib.request.Request(self.origin + path, data=data, method=method, headers=sent)
+        try:
+            with urllib.request.build_opener(NoRedirect).open(request, timeout=30) as response:
+                status, raw, got = response.status, response.read(), response.headers
+        except urllib.error.HTTPError as error:
+            status, raw, got = error.code, error.read(), error.headers
+        for value in got.get_all('Set-Cookie') or []:
+            pair = value.split(';', 1)[0].strip()
+            if pair.split('=', 1)[0].endswith('rpg-tv') and pair.split('=', 1)[1]:
+                self.cookie = pair
+        text = raw.decode('utf-8', 'replace')
+        try:
+            return status, json.loads(text), got
+        except ValueError:
+            return status, text, got
+
+    def reconnect(self):
+        """Nouvelle connexion après une coupure : rien de la précédente que le cookie gardé par le navigateur."""
+        again = Tele(self.origin)
+        again.cookie = self.cookie
+        return again
+
+    def open(self):
+        """Adresse de la télé : (code affiché, None) en attente, ou (None, page de la partie) une fois rattachée."""
+        status, page, headers = self.call('GET', '/tv')
+        if status == 303:
+            return None, headers.get('Location')
+        found = re.search(r'class="tv-code"[^>]*>([A-Z0-9]{6})<', page if isinstance(page, str) else '')
+        if status != 200 or not found:
+            raise Failed(f'adresse /tv de la télé : HTTP {status}, aucun code à six caractères')
+        return found[1], None
 
 
 def expect(status, accepted, what):
@@ -167,8 +226,8 @@ class Demo:
     """Une exécution : équipe (hôte, MJ, deux joueurs), paquet de démo, dés de la graine, déroulé et résultats."""
 
     def __init__(self, team, demo, seed, *, slugs, prepare, broken=None, capture=None, sleep=time.sleep,
-                 clock=time.monotonic):
-        self.team, self.demo, self.seed, self.slugs = team, demo, seed, slugs
+                 clock=time.monotonic, tele=None):
+        self.team, self.demo, self.seed, self.slugs, self.tele = team, demo, seed, slugs, tele
         self.rng, self.prepare, self.broken, self.capture = random.Random(seed), prepare, broken, capture
         self.sleep, self.clock = sleep, clock
         self.games, self.log, self.results, self.step = {}, [], [], None
@@ -2487,6 +2546,217 @@ def check_pdf_souvenir(d):
     return (f'campagne terminée : souvenir proposé à {len(players)} joueurs, version joueurs sans secret ; '
             f'version MJ au seul MJ, « {GM_ONLY_MARK} » sur chaque page')
 
+# ---- écran salle (CDC Écran salle, lot 4) ----
+def tv_get(tv, path, what, accepted=(200,)):
+    status, value, _ = tv.call('GET', path)
+    if status not in accepted:
+        raise Failed(f'{what} : HTTP {status}{reason(value)}')
+    return value
+
+
+def tv_state(d, tv):
+    return tv_get(tv, f"/api/v1/sessions/{d.games['mj']['session']}/state", 'état lu par la télé')
+
+
+def pair_tv(d):
+    """Une télé ouvre `/tv` et affiche son code ; le MJ, hôte de la partie, le tape sur son téléphone (ES-4, ES-5)."""
+    g, tv = d.games['mj'], d.tele()
+    begin = d.clock()
+    code, _ = tv.open()
+    if len(code) != 6 or set(code) - set(TV_ALPHABET):
+        raise Failed(f'code de la télé hors de l’alphabet à six caractères : {code}')
+    pairing = d.table('mj', g['gm'], 'POST', '/tv-pairings', {'code': code}, accepted=(201,), what='appairage de la télé')
+    _, page = tv.open()
+    if page != f"/sessions/{g['session']}/tv":
+        raise Failed(f'télé appairée non redirigée vers la partie : {page}')
+    return tv, code, pairing['id'], d.clock() - begin
+
+
+def screen_set(d, **screen):
+    return d.gm_write('mj', 'PUT', '/screen', screen)
+
+
+def tv_sees(d, tvs, what, probe):
+    """Chaque télé voit `probe(état)` en moins d'une seconde (CDC § 7) ; rend les états lus."""
+    return [d.wait(f'{what} sur la télé', lambda tv=tv: (lambda s: s if probe(s) else None)(tv_state(d, tv)),
+                   timeout=TV_SWITCH_S, every=0.1) for tv in tvs]
+
+
+def tv_file(d, who, asset):
+    """Fichier d'une image de la séance demandé en vue télé : par une télé (`Tele`) ou par un membre (rôle)."""
+    path = f"/api/v1/sessions/{d.games['mj']['session']}/media/{asset.split('/')[-1]}/file?view=tv"
+    if isinstance(who, str):
+        return d.team[who].api('GET', 'table', path)[0]
+    return who.call('GET', path)[0]
+
+
+def check_tv_rally(d):
+    """ES-3 à ES-6 : appairage par code en moins d'une minute, code déjà utilisé refusé, point de ralliement."""
+    g = d.games['mj']
+    tv, code, pairing, seconds = pair_tv(d)
+    if seconds > TV_PAIRING_S:
+        raise Failed(f'appairage en {seconds:.0f} s, plus d’une minute')
+    status, value = d.team[g['gm']].api('POST', 'table', f"/api/v1/sessions/{g['session']}/tv-pairings", {'code': code})
+    if status != 404:
+        raise Failed(f'code déjà utilisé accepté une seconde fois : HTTP {status}{reason(value)}')
+    lobby = tv_get(tv, f"/api/v1/sessions/{g['session']}/tv-lobby", 'point de ralliement')
+    if lobby.get('join_url', '').split('//', 1)[-1].split('/', 1)[-1] != f"games/{g['session']}/seat":
+        raise Failed(f"le QR du ralliement ne mène pas au siège de la partie : {lobby.get('join_url')}")
+    players = [p for p in lobby.get('players') or [] if p.get('role') == 'player']
+    if len(players) != len(g['players']) or not all(p.get('name') for p in players):
+        raise Failed(f"joueurs connectés au ralliement : {json.dumps(lobby.get('players'), ensure_ascii=False)[:200]}")
+    if any(set(p) - {'name', 'role'} for p in lobby['players']):
+        raise Failed('le ralliement dit plus que le nom et le rôle des joueurs')
+    svg = tv_get(tv, f"/api/v1/sessions/{g['session']}/tv-lobby/qr.svg", 'QR du ralliement')
+    if '<svg' not in str(svg):
+        raise Failed('QR du ralliement absent')
+    g['tv'] = {'screens': [tv], 'pairings': [pairing]}
+    return (f'code à six caractères appairé par le MJ en {seconds:.1f} s, code réutilisé refusé (404) ; ralliement : '
+            f'QR vers le siège, {len(players)} joueurs connectés ({", ".join(p["name"] for p in players)})')
+
+
+def import_image(d, title):
+    """Image importée à la table par le MJ puis publiée au MJ seul : la télé ne l'a que si le MJ la montre."""
+    query = urlencode({'operation_id': str(uuid4()), 'kind': 'scene', 'title': title})
+    imported = d.table('mj', 'mj', 'POST', f'/presentation/import?{query}', PNG, headers={'Content-Type': 'image/png'},
+                       what=f'import de « {title} »')
+    d.table('mj', 'mj', 'POST', '/media', {'operation_id': str(uuid4()), 'asset_ref': imported['asset_ref'],
+                                           'kind': 'scene', 'visibility': 'gm'}, what=f'publication de « {title} »')
+    return imported['asset_ref']
+
+
+def check_tv_pilot(d):
+    """ES-7 et ES-8 : l'écran suit le mode de la table, puis le MJ y montre la lettre, zoome, met en pause sur une image
+    d'ambiance et rend le suivi ; chaque geste est vu en moins d'une seconde ; un joueur ne pilote pas l'écran."""
+    g = d.games['mj']
+    tv = g['tv']['screens'][0]
+    letter, still = import_image(d, TV_LETTER), import_image(d, TV_PAUSE)
+    g['tv'].update(letter=letter, still=still)
+    mode = tv_state(d, tv).get('mode')
+    for target in [m for m in ('exploration', 'narration') if m != mode] + [mode or 'exploration']:
+        d.gm_write('mj', 'POST', '/mode', {'mode': target})
+        tv_sees(d, [tv], f'mode {target}', lambda s, t=target: s.get('mode') == t)
+    if tv_file(d, tv, letter) != 404:
+        raise Failed('la lettre privée atteint la télé avant que le MJ la montre')
+    shown = {'kind': 'document', 'asset_ref': letter, 'title': TV_LETTER}
+    screen_set(d, mode='show', content=shown)
+    tv_sees(d, [tv], 'lettre en plein écran', lambda s: (s.get('screen') or {}).get('content') == shown)
+    if tv_file(d, tv, letter) != 200:
+        raise Failed('lettre montrée par le MJ illisible par la télé')
+    if tv_file(d, 'joueur1', letter) != 404:
+        raise Failed('lettre privée lue par joueur1 pendant que la télé la montre')
+    zoom = {'x': 0.3, 'y': 0.6, 'scale': 2}
+    screen_set(d, mode='show', content=shown, zoom=zoom)
+    tv_sees(d, [tv], 'zoom', lambda s: (s.get('screen') or {}).get('zoom') == zoom)
+    paused = {'kind': 'image', 'asset_ref': still, 'title': TV_PAUSE}
+    screen_set(d, mode='pause', content=paused)
+    tv_sees(d, [tv], 'pause', lambda s: (s.get('screen') or {}).get('mode') == 'pause')
+    session = g['session']
+    status, _ = d.team['joueur1'].api('PUT', 'table', f'/api/v1/sessions/{session}/screen', {
+        'operation_id': str(uuid4()), 'expected_version': tv_state(d, tv)['version'], 'mode': 'follow'})
+    if status != 403:
+        raise Failed(f'joueur1 pilote l’écran : HTTP {status} (403 attendu)')
+    screen_set(d, mode='follow')
+    tv_sees(d, [tv], 'retour au suivi', lambda s: (s.get('screen') or {}).get('mode') == 'follow')
+    if tv_file(d, tv, letter) != 404:
+        raise Failed('la lettre reste lisible par la télé après le retour au suivi')
+    return ('la télé suit narration et exploration ; lettre en plein écran, zoom ×2, pause sur « Brume sur le quai », '
+            'retour au suivi, chacun vu en moins d’une seconde ; lettre lue par la télé seule, joueur1 ne pilote pas (403)')
+
+
+def check_tv_two_screens(d):
+    """ES-10 : un vidéoprojecteur appairé en plus reçoit le même état que la télé et bascule avec elle."""
+    g = d.games['mj']
+    projector, _, pairing, _ = pair_tv(d)
+    g['tv']['screens'].append(projector)
+    g['tv']['pairings'].append(pairing)
+    listed = {i['id'] for i in d.table('mj', g['gm'], 'GET', '/tv-pairings')['items']}
+    if not set(g['tv']['pairings']) <= listed:
+        raise Failed(f'{len(listed)} écran(s) rattaché(s), les deux attendus')
+    shown = {'kind': 'image', 'asset_ref': g['tv']['still'], 'title': TV_PAUSE}
+    screen_set(d, mode='show', content=shown)
+    states = tv_sees(d, g['tv']['screens'], 'image montrée', lambda s: (s.get('screen') or {}).get('content') == shown)
+    if any(s['version'] != states[0]['version'] or s['screen'] != states[0]['screen'] for s in states):
+        raise Failed('la télé et le vidéoprojecteur n’affichent pas la même chose')
+    for screen in g['tv']['screens']:
+        if tv_file(d, screen, g['tv']['still']) != 200:
+            raise Failed('image montrée illisible par un des deux écrans')
+    screen_set(d, mode='follow')
+    tv_sees(d, g['tv']['screens'], 'retour au suivi', lambda s: (s.get('screen') or {}).get('mode') == 'follow')
+    return 'télé et vidéoprojecteur rattachés à la partie : même image montrée, même version, retour au suivi ensemble'
+
+
+def check_tv_network_cut(d):
+    """ES-11 : pendant une coupure de la télé, le MJ continue ; au retour, elle reprend sur la partie avec son seul
+    cookie, sans nouveau code, et lit l'état courant. Détacher le vidéoprojecteur ne touche pas la télé."""
+    g = d.games['mj']
+    tv, projector = g['tv']['screens']
+    before = tv_state(d, tv)
+    d.note('coupure', écran='télé')
+    back = g['tv']['screens'][0] = tv.reconnect()
+    paused = {'kind': 'image', 'asset_ref': g['tv']['still'], 'title': TV_PAUSE}
+    screen_set(d, mode='pause', content=paused)
+    code, page = back.open()
+    if code or page != f"/sessions/{g['session']}/tv":
+        raise Failed(f'au retour du réseau, la télé redemande un appairage (code {code})')
+    after = tv_state(d, back)
+    if after['version'] <= before['version'] or (after.get('screen') or {}).get('mode') != 'pause':
+        raise Failed('au retour du réseau, la télé ne lit pas l’état courant (pause posée pendant la coupure)')
+    if {i['id'] for i in d.table('mj', g['gm'], 'GET', '/tv-pairings')['items']} != set(g['tv']['pairings']):
+        raise Failed('le retour de la télé a changé les rattachements de la partie')
+    d.table('mj', g['gm'], 'DELETE', f"/tv-pairings/{g['tv']['pairings'][1].split('/')[-1]}", accepted=(204,),
+            what='détachement du vidéoprojecteur')
+    status, _, _ = projector.call('GET', f"/api/v1/sessions/{g['session']}/state")
+    if status != 401:
+        raise Failed(f'vidéoprojecteur détaché, la partie lui répond encore : HTTP {status} (401 attendu)')
+    if projector.open()[0] is None:
+        raise Failed('vidéoprojecteur détaché sans nouveau code')
+    tv_state(d, back)
+    screen_set(d, mode='follow')
+    return ('pause posée pendant la coupure ; la télé revient sur la partie avec son cookie, sans nouveau code, et lit '
+            'la pause ; le vidéoprojecteur détaché reçoit 401 et un nouveau code, la télé continue')
+
+
+def check_tv_secrets(d):
+    """ES-9 et ES-6 (tests par rôle) : notes du MJ, pion caché et lettre non montrée existent chez le MJ, jamais sur
+    l'écran (état, médias, groupe) ; aucun secret du paquet ni clé du MJ ; la télé ne pilote rien."""
+    g = d.games['mj']
+    tv, session = g['tv']['screens'][0], g['session']
+    d.gm_write('mj', 'PATCH', '/notes', {'notes': {'scenario': TV_NOTE}})
+    # Pion caché du MJ près des héros, donc dans la vision du groupe : seule sa visibilité le cache.
+    d.gm_write('mj', 'POST', '/tokens', {'source_ref': 'codex:' + BANDITS[0], 'name': {'fr': TV_HIDDEN},
+                                         'x': 2, 'y': 4, 'visibility': 'gm'})
+    gm_state = d.table('mj', g['gm'], 'GET', '/state')
+    tokens = gm_state.get('tokens') or {}
+    hidden = next((t['id'] for t in (tokens.values() if isinstance(tokens, dict) else tokens)
+                   if TV_HIDDEN in json.dumps(t, ensure_ascii=False)), None)
+    if not hidden or TV_NOTE not in json.dumps(gm_state, ensure_ascii=False):
+        raise Failed('notes du MJ ou pion caché absents de la vue du MJ : le contrôle ne prouverait rien')
+    markers = [TV_NOTE, TV_HIDDEN, hidden, g['tv']['letter'].split('/')[-1], *SECRETS]
+    seen = {'état': tv_state(d, tv),
+            'médias': tv_get(tv, f'/api/v1/sessions/{session}/media?view=tv', 'médias de la télé'),
+            'groupe': tv_get(tv, f'/api/v1/sessions/{session}/party?view=tv', 'groupe vu par la télé')}
+    for what, value in seen.items():
+        raw = json.dumps(value, ensure_ascii=False)
+        leaked = [m for m in markers if m in raw]
+        if leaked or GM_ONLY & all_keys(value):
+            raise Failed(f'secret du MJ dans {what} de la télé : {len(leaked)} marqueur(s), clés {sorted(GM_ONLY & all_keys(value))}')
+    if tv_file(d, tv, g['tv']['letter']) != 404:
+        raise Failed('lettre non montrée lisible par la télé')
+    me = tv_get(tv, '/auth/me', 'identité de la télé')
+    status, _, _ = tv.call('PUT', f'/api/v1/sessions/{session}/screen', {
+        'operation_id': str(uuid4()), 'expected_version': seen['état']['version'], 'mode': 'pause'},
+        headers={'X-CSRF-Token': me.get('csrf_token', '')})
+    if status != 403:
+        raise Failed(f'la télé pilote l’écran : HTTP {status} (403 attendu)')
+    status, _, _ = tv.call('GET', f'/api/v1/sessions/{session}/tv-pairings')
+    if status not in (401, 403):
+        raise Failed(f'la télé lit les rattachements de la partie : HTTP {status}')
+    d.table('mj', g['gm'], 'DELETE', f"/tv-pairings/{g['tv']['pairings'][0].split('/')[-1]}", accepted=(204,),
+            what='détachement de la télé')
+    return ('notes du MJ, pion caché et lettre non montrée vus du MJ, absents de l’état, des médias et du groupe de la '
+            'télé ; aucun secret du paquet ni clé du MJ ; la télé ne pilote pas l’écran (403) ; télé détachée')
+
 
 # ------------------------------------------------------------------------------------------------ carte du monde
 FOG_GAP, SAME_GAP = 24, 6  # écart de couleur d'une terre voilée, et tolérance d'une terre connue réencodée
@@ -2873,6 +3143,11 @@ CHECKS = {
     'carte-monde-ruine': ('mj', 'mj', check_world_ruin),
     'carte-monde-epingle': ('mj', 'mj', check_world_pin),
     'carte-monde-secrets': ('mj', 'mj', check_world_secrets),
+    'ecran-salle-ralliement': ('mj', 'mj', check_tv_rally),
+    'ecran-salle-pilotage': ('mj', 'mj', check_tv_pilot),
+    'ecran-salle-deux-ecrans': ('mj', 'mj', check_tv_two_screens),
+    'ecran-salle-coupure': ('mj', 'mj', check_tv_network_cut),
+    'ecran-salle-secrets': ('mj', 'mj', check_tv_secrets),
 }
 
 
@@ -3018,8 +3293,10 @@ def local_capture(stack, folder):
 
 
 # ------------------------------------------------------------------------------------------------ exécutions
-def play(team, demo, seed, *, slugs, prepare, broken=None, capture=None, sleep=time.sleep, clock=time.monotonic):
-    d = Demo(team, demo, seed, slugs=slugs, prepare=prepare, broken=broken, capture=capture, sleep=sleep, clock=clock)
+def play(team, demo, seed, *, slugs, prepare, broken=None, capture=None, sleep=time.sleep, clock=time.monotonic,
+         tele=None):
+    d = Demo(team, demo, seed, slugs=slugs, prepare=prepare, broken=broken, capture=capture, sleep=sleep, clock=clock,
+             tele=tele)
     enabled = {p['id']: p['enabled'] for p in demo['passages']}
     d.run_steps(checklist(), enabled)
     return d
@@ -3059,7 +3336,8 @@ def run_preprod(root, project, domain, seed, broken, captures, runner, paid=None
         claude.claude_gm_agents(project, root, {}, None, runner, override=OVERRIDE)
     costs = None
     with gm:
-        d = play(team, demo, seed, slugs=slugs, prepare=prepare, broken=broken, capture=capture)
+        d = play(team, demo, seed, slugs=slugs, prepare=prepare, broken=broken, capture=capture,
+                 tele=lambda: Tele(platform.origin('table')))
         if paid:
             costs = json.loads(runner(['docker', 'exec', container, 'rpg-gm-agents', 'costs', '--run', paid[3], '--json']))
     return d, claude.commits(root), costs
@@ -3091,7 +3369,7 @@ def run_local(seed, broken, captures, out, paid=None):
         demo = preprod.demo_package(team['mj'])
         slugs = {'ia': 'cote-des-brumes-ia', 'mj': 'cote-des-brumes'}
         d = play(team, demo, seed, slugs=slugs, prepare=stack.prepare, broken=broken,
-                 capture=local_capture(stack, captures))
+                 capture=local_capture(stack, captures), tele=lambda: Tele(stack.urls['table']))
         if paid:
             costs = json.loads(subprocess.run(
                 [str(python('gm-agents')), '-m', 'rpg_gm_agents.cli', 'costs', '--run', paid[3], '--json'],

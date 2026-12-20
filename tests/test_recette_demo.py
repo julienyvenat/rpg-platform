@@ -29,7 +29,7 @@ DEMO = {'scenario': 'scenario/phare-des-brumes',
         'passages': [{'id': p, 'enabled': p != 'pupitre', 'title': {'fr': p.title(), 'en': p}}
                      for p in ('arrivee', 'garde-fous', 'taverne', 'sentier', 'porte', 'combat', 'effets-de-combat', 'butin',
                                'inventaire-de-groupe', 'vision', 'hauteur', 'xp', 'fin', 'tables-aleatoires', 'carnet',
-                               'exports-pdf', 'jets-un-clic', 'carte-du-monde', 'pupitre')]}
+                               'exports-pdf', 'jets-un-clic', 'carte-du-monde', 'ecran-salle', 'pupitre')]}
 
 
 def demo(**kw):
@@ -2544,3 +2544,189 @@ class DeafTable(WorldTable):
 def test_la_ruine_jamais_entendue_par_le_joueur_fait_echouer_l_etape():
     with pytest.raises(rd.Failed, match='ruine entendue chez le joueur'):
         rd.check_world_ruin(world_demo(DeafTable()))
+
+
+# ------------------------------------------------------------------------------------------------ écran salle
+class FakeScreenTable:
+    """Table vue par l'écran salle : télés à cookie, rattachements, état d'affichage, images publiées au MJ seul.
+    `leak` fait fuiter une clé de la vue du MJ (`notes`, `tokens`) vers la télé, `reuse` accepte un code déjà utilisé,
+    `amnesia` oublie la télé à sa reconnexion (nouveau code)."""
+
+    def __init__(self, leak=None, reuse=False, amnesia=False):
+        self.leak, self.reuse, self.amnesia = leak, reuse, amnesia
+        self.state = {'version': 1, 'mode': 'combat', 'screen': {'mode': 'follow', 'content': None, 'zoom': None},
+                      'notes': {}, 'tokens': {'token/hero': {'id': 'token/hero', 'visibility': 'public'}}}
+        self.codes, self.pairings, self.cookies, self.images = {}, {}, 0, []
+
+    def bump(self, **changes):
+        self.state.update(changes, version=self.state['version'] + 1)
+
+    def view(self):
+        public = {k: v for k, v in self.state.items() if k not in ('notes', 'tokens')}
+        public['tokens'] = {k: t for k, t in self.state['tokens'].items() if t['visibility'] == 'public'}
+        return public | ({self.leak: self.state[self.leak]} if self.leak else {})
+
+    def on_screen(self):
+        return (self.state['screen'].get('content') or {}).get('asset_ref') if self.state['screen']['mode'] != 'follow' \
+            else None
+
+    def tv(self):
+        return FakeTv(self)
+
+    def table(self, game, role, method, path, body=None, accepted=(200, 201), **kw):
+        route = path.split('?')[0]
+        if (method, route) == ('GET', '/state'):
+            return dict(self.state)
+        if (method, route) == ('POST', '/tv-pairings'):
+            cookie = self.codes.pop(body['code'], None)
+            if cookie is None:
+                raise rd.Failed('code inconnu : HTTP 404')
+            if self.reuse:
+                self.codes[body['code']] = cookie
+            pairing = f'tv-pairing/p{len(self.pairings)}'
+            self.pairings[pairing] = cookie
+            return {'id': pairing}
+        if (method, route) == ('GET', '/tv-pairings'):
+            return {'items': [{'id': p} for p in self.pairings]}
+        if method == 'DELETE':
+            del self.pairings['tv-pairing/' + route.rsplit('/', 1)[1]]
+            return None
+        if route == '/presentation/import':
+            assert body == rd.PNG and kw['headers'] == {'Content-Type': 'image/png'}
+            self.images.append(f'media:asset/0000000{len(self.images)}-0000-0000-0000-000000000000')
+            return {'asset_ref': self.images[-1]}
+        if route == '/media':
+            assert body['visibility'] == 'gm' and body['asset_ref'] in self.images
+            return {}
+        if route == '/mode':
+            self.bump(mode=body['mode'])
+        elif route == '/screen':
+            self.bump(screen={'content': None, 'zoom': None} | {k: v for k, v in body.items() if k in ('mode', 'content', 'zoom')})
+        elif route == '/notes':
+            self.bump(notes=body['notes'])
+        elif route == '/tokens':
+            self.state['tokens']['token/caché'] = {'id': 'token/caché', 'name': body['name'], 'visibility': body['visibility']}
+            self.bump()
+        else:
+            raise AssertionError((method, path))
+        return {}
+
+    def member(self, role):
+        table = self
+
+        class Member:
+            def api(self, method, service, path, body=None, headers=None):
+                if method == 'POST' and path.endswith('/tv-pairings'):
+                    return (201, {}) if body['code'] in table.codes else (404, {'error': {'code': 'tv_code_unknown'}})
+                if method == 'PUT' and path.endswith('/screen'):
+                    return 403, {}
+                if '/file' in path:
+                    return 404, None
+                raise AssertionError((role, method, path))
+        return Member()
+
+
+class FakeTv:
+    def __init__(self, table, cookie=None):
+        self.table, self.cookie, self.origin = table, cookie, 'https://table.x'
+
+    def reconnect(self):
+        return FakeTv(self.table, None if self.table.amnesia else self.cookie)
+
+    def open(self):
+        return rd.Tele.open(self)
+
+    def call(self, method, path, body=None, headers=None):
+        table, route = self.table, path.split('?')[0]
+        paired = self.cookie in table.pairings.values()
+        if route == '/tv':
+            if paired:
+                return 303, '', {'Location': '/sessions/s/tv'}
+            table.cookies += 1
+            self.cookie = self.cookie or f'c{table.cookies}'
+            code = 'K7M2Q' + 'ABCDEFGH'[table.cookies]
+            table.codes[code] = self.cookie
+            return 200, f'<p class="tv-code" aria-label="Code de la télé">{code}</p>', {}
+        if route == '/auth/me':
+            return 200, {'csrf_token': 'csrf'}, {}
+        if not paired:
+            return 401, None, {}
+        if method == 'PUT' or route.endswith('/tv-pairings'):
+            return 403, None, {}
+        if route.endswith('/state'):
+            return 200, table.view(), {}
+        if route.endswith('/tv-lobby'):
+            return 200, {'join_url': 'https://hub.x/games/s/seat', 'players': [
+                {'name': None, 'role': 'gm'}, {'name': 'Elarion', 'role': 'player'}, {'name': 'Brunhild', 'role': 'player'}]}, {}
+        if route.endswith('/qr.svg'):
+            return 200, '<svg xmlns="http://www.w3.org/2000/svg"/>', {}
+        if route.endswith('/file'):
+            return (200 if route.split('/')[-2] == (table.on_screen() or '').split('/')[-1] else 404), None, {}
+        return 200, {'items': []}, {}
+
+
+def screen_demo(table):
+    d = demo()
+    d.table, d.tele, d.clock = table.table, table.tv, lambda: 0.0
+    d.team = {role: table.member(role) for role in ('mj', 'joueur1')}
+    d.games['mj'] = {'gm': 'mj', 'players': ['joueur1', 'joueur2'], 'session': 's'}
+    return d
+
+
+def test_l_ecran_salle_s_appaire_se_pilote_se_double_revient_apres_une_coupure_et_ne_montre_aucun_secret():
+    table = FakeScreenTable()
+    d = screen_demo(table)
+    assert '2 joueurs connectés (Elarion, Brunhild)' in rd.check_tv_rally(d)
+    assert 'lettre lue par la télé seule' in rd.check_tv_pilot(d)
+    assert table.state['mode'] == 'combat' and table.state['screen']['mode'] == 'follow'  # mode de la table rendu
+    assert 'même version' in rd.check_tv_two_screens(d)
+    assert 'sans nouveau code' in rd.check_tv_network_cut(d)
+    assert list(table.pairings) == ['tv-pairing/p0']  # le vidéoprojecteur détaché, la télé gardée
+    assert 'télé détachée' in rd.check_tv_secrets(d)
+    assert not table.pairings
+
+
+def test_un_code_de_tele_accepte_deux_fois_fait_echouer_le_ralliement():
+    with pytest.raises(rd.Failed, match='code déjà utilisé'):
+        rd.check_tv_rally(screen_demo(FakeScreenTable(reuse=True)))
+
+
+def test_une_tele_qui_redemande_un_code_apres_la_coupure_fait_echouer_l_etape():
+    d = screen_demo(FakeScreenTable(amnesia=True))
+    rd.check_tv_rally(d), rd.check_tv_pilot(d), rd.check_tv_two_screens(d)
+    with pytest.raises(rd.Failed, match='redemande un appairage'):
+        rd.check_tv_network_cut(d)
+
+
+@pytest.mark.parametrize('leak', ['notes', 'tokens'])
+def test_une_note_ou_un_pion_cache_du_mj_sur_la_tele_fait_echouer_l_etape(leak):
+    d = screen_demo(FakeScreenTable(leak=leak))
+    rd.check_tv_rally(d)
+    rd.check_tv_pilot(d)
+    with pytest.raises(rd.Failed, match='secret du MJ dans état de la télé'):
+        rd.check_tv_secrets(d)
+
+
+def test_la_tele_ne_garde_que_son_cookie_et_ne_suit_pas_les_redirections(monkeypatch):
+    from email.message import Message
+    sent = []
+
+    def answer(status, text, **headers):
+        message = Message()
+        for name, value in headers.items():
+            message[name.replace('_', '-')] = value
+        return rd.urllib.error.HTTPError('https://table.x/tv', status, '', message, io.BytesIO(text.encode()))
+
+    answers = [answer(200, '<p class="tv-code" aria-label="Code">ABC234</p>', Set_Cookie='__Host-rpg-tv=v1; Path=/; Secure'),
+               answer(303, '', Location='/sessions/s/tv')]
+
+    def open_(request, timeout):
+        sent.append(dict(request.header_items()))
+        raise answers.pop(0)
+    monkeypatch.setattr(rd.urllib.request, 'build_opener', lambda *h: type('O', (), {'open': staticmethod(open_)})())
+    tv = rd.Tele('https://table.x')
+    assert tv.open() == ('ABC234', None)
+    again = tv.reconnect()
+    assert again.open() == (None, '/sessions/s/tv')
+    assert 'Cookie' not in sent[0] and sent[1]['Cookie'] == '__Host-rpg-tv=v1'
+    assert not any('Authorization' in h for h in sent)
