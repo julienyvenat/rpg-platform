@@ -74,7 +74,7 @@ BANDITS = ('npc/naufrageur-du-noroit', 'npc/naufrageur-des-recifs')
 SAFETY_THEME = 'confinement'  # thème sensible déclaré par le scénario de démo (garde-fous de table, GF-5)
 POTION = 'codex:item/potion-de-soins'
 LOOT_LANTERN = 'rules:equipment/lantern-hooded'  # objet du butin partagé (passage inventaire-de-groupe)
-SWORD = 'rules:equipment/longsword'  # arme remise à la guerrière pour ses attaques (passage jets-un-clic)
+SWORD = 'equipment/longsword'  # arme remise à la guerrière (passage jets-un-clic) ; la fiche lit le catalogue sans « rules: »
 LINE = "Des étrangers au Noroît ? Asseyez-vous, la brume ne lève pas."
 # Tables aléatoires (passage tables-aleatoires) : table de base des règles, table de rumeurs du paquet de démo, et la
 # ligne de cette table dont le thème est refusé par joueur1.

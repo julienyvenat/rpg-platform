@@ -2246,7 +2246,7 @@ def test_un_personnage_pret_sans_arme_recoit_une_epee_longue_du_mj_une_seule_foi
     d = one_click_demo(OneClickTable(armed=False))
     rd.check_attack(d)
     rd.check_one_click_critical(d)
-    assert d.grants == [('mj', '/api/v1/characters/b/inventory/grants', 'rules:equipment/longsword')]
+    assert d.grants == [('mj', '/api/v1/characters/b/inventory/grants', 'equipment/longsword')]
     d = one_click_demo(OneClickTable(armed=False))
     d.call = lambda *a, **kw: {'version': 2}  # le don ne donne pas d'arme : l'étape le dit
     with pytest.raises(rd.Failed, match='aucune arme'):
