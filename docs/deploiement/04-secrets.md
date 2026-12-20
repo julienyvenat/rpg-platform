@@ -191,6 +191,15 @@ gm-agents garde ses propres refus (`claude_test_key_in_production` ; `fake_in_pr
 ces variables par `run -e` ni dans `compose.override.yaml`. Vérifier sans toucher à la production :
 `python3 -m pytest -q tests/test_preprod.py -k "claude or fake"` dans rpg-platform.
 
+## table : relais audio du chat vocal
+
+| Secret | Emplacement | Fournisseur | Utilisé par |
+|---|---|---|---|
+| `TURN_SECRET` | `.env` (devient `TABLE_TURN_SECRET` dans `rpg-table` et `TURN_SECRET` dans `rpg-turn`) | généré par `env-init` ; à ajouter à la main dans un `.env` plus ancien : `python3 -c 'import secrets; print(secrets.token_hex(24))'` (32 caractères au moins) | `rpg-turn` (coturn `use-auth-secret` : variable d'environnement du conteneur, écrite dans un fichier en mémoire puis retirée de l'environnement de coturn, jamais dans sa ligne de commande) et `rpg-table`, qui en signe des identifiants éphémères (8 h) ; jamais envoyé aux navigateurs. Inutilisé tant que `TURN_URLS` est vide |
+
+Rotation : nouvelle valeur dans `.env`, puis `scripts/platform.sh up --no-deps rpg-turn rpg-table` ; les appels en cours
+gardent leur connexion directe, un joueur relayé se reconnecte (les identifiants signés avec l'ancien secret sont refusés).
+
 ## codex
 
 | Secret | Emplacement | Fournisseur |
@@ -211,6 +220,7 @@ Clés de fournisseurs d'images et de voix : `OPENROUTER_API_KEY`, `OPENAI_API_KE
 | Clés d'IA | valeurs factices (`env-init --local`) | clés de test, plafonds bas ; clé Claude API de test **hors** `.env`, fournie à chaque recette par l'agent de recette ([agents](agents/acces.md#clé-claude-api)) | clés de production |
 | Clé maître des fournisseurs d'IA (`master.key`) | `.local/provider-key/{hub,media}/` du dossier de test, jetable | `/var/lib/rpg-preprod/binds/provider-key/{hub,media}/` (copie de root), propre à la préprod | `.local/provider-key/{hub,media}/` du dossier de production, plus la copie hors site de Julien |
 | Clé Pushover (`PUSHOVER_APP_TOKEN`, `PUSHOVER_USER_KEY`) | vide | vide (pas d'alerte de la préprod sur le téléphone) | `.env.production` ; vérifiée après chaque mise en production par `alerte-test` ([7](07-migration-production.md)) |
+| Secret du relais audio (`TURN_SECRET`) | généré, inutilisé (pas de relais) | généré, inutilisé : la préprod n'a pas de relais (aucun port publié, voir [3](03-prerequis.md#relais-audio-du-chat-vocal)) | `.env.production`, avec `COMPOSE_PROFILES=turn` |
 | Identité age privée | jetable | poste de Julien, plus la paire propre à la préprod, lisible par `root` seulement ([agents](agents/acces.md#compte-de-préprod-sur-le-nas)) | poste de Julien |
 
 ## Rotation

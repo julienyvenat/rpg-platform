@@ -224,6 +224,7 @@ cmd_env_init() {  # env-init [domaine]
   for var in POSTGRES_ADMIN_PASSWORD HUB_DB_PASSWORD TABLE_DB_PASSWORD CODEX_DB_PASSWORD MEDIA_DB_PASSWORD CHARACTERS_DB_PASSWORD GM_AGENTS_DB_PASSWORD SANTE_PROBE_TOKEN SANTE_API_TOKEN; do
     sed -i "s/^$var=.*/$var=$(gen_secret)/" .env
   done
+  sed -i "s/^TURN_SECRET=.*/TURN_SECRET=$(gen_secret)/" .env  # relais audio du chat vocal (rpg-turn)
   sed -i "s/^MEDIA_UID=.*/MEDIA_UID=$(id -u)/; s/^MEDIA_GID=.*/MEDIA_GID=$(id -g)/" .env
   if [ "$LOCAL" = 1 ]; then
     domain="${domain:-jdr.test}"
