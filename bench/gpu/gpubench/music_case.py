@@ -61,8 +61,10 @@ class RealEngine:
         model = mc.MODELS[engine]
         target = self.cache / engine
         if engine == "ace15":
+            # ACE-Step exige le LM 1.7B dans le modèle principal ; sans lui, il retélécharge tout le dépôt sans révision figée.
             snapshot_download(model["repo"], revision=model["revision"], local_dir=target,
-                              allow_patterns=["config.json", "vae/*", "Qwen3-Embedding-0.6B/*", "acestep-v15-turbo/*"])
+                              allow_patterns=["config.json", "vae/*", "Qwen3-Embedding-0.6B/*", "acestep-v15-turbo/*",
+                                              "acestep-5Hz-lm-1.7B/*"])
             snapshot_download(model["lm_repo"], revision=model["lm_revision"], local_dir=target / "acestep-5Hz-lm-0.6B")
         else:
             snapshot_download(model["repo"], revision=model["revision"], local_dir=target,
