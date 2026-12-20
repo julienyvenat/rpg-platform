@@ -90,6 +90,8 @@ services:
       HUB_RULES_ORIGIN: https://rules.${PLATFORM_DOMAIN}
       HUB_TABLE_ORIGIN: https://table.${PLATFORM_DOMAIN}
       HUB_GM_AGENTS_ORIGIN: https://gm-agents.${PLATFORM_DOMAIN}
+      # Journal de campagne en PDF (exports PDF, lot 2) : illustrations lues au nom du membre qui exporte.
+      HUB_MEDIA_ORIGIN: https://media.${PLATFORM_DOMAIN}
       # « Claude comme MJ » : adresses de retour admises pour les connecteurs Claude (la boucle locale l'est toujours).
       # La ressource OAuth vaut https://gm-agents.<domaine>/claude/mcp (déduite de HUB_GM_AGENTS_ORIGIN).
       HUB_CLAUDE_REDIRECT_HOSTS: ${HUB_CLAUDE_REDIRECT_HOSTS:-claude.ai,claude.com}
