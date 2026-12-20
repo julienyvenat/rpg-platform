@@ -199,8 +199,8 @@ chaque geste lu par la télé en moins d'une seconde ; la lettre n'est servie qu
 jamais à joueur1, qui ne peut pas piloter l'écran (`ecran-salle-pilotage`). Un vidéoprojecteur appairé en plus reçoit la
 même image et la même version de l'état (`ecran-salle-deux-ecrans`). Pendant une coupure de la télé, le MJ met l'écran en
 pause ; une nouvelle connexion avec le seul cookie revient sur la partie sans nouveau code et lit la pause ; le
-vidéoprojecteur détaché reçoit 401 et un nouveau code (`ecran-salle-coupure`). Enfin les notes du MJ, un pion caché près
-des héros et la lettre non montrée, présents dans la vue du MJ, n'apparaissent ni dans l'état, ni dans les médias, ni dans
+vidéoprojecteur détaché reçoit 401 et un nouveau code (`ecran-salle-coupure`). Enfin les notes du MJ, un pion posé à côté
+d'un héros (vu par la télé tant qu'il est public, puis caché par le MJ) et la lettre non montrée, présents dans la vue du MJ, n'apparaissent ni dans l'état, ni dans les médias, ni dans
 le groupe lus par la télé ; la télé ne pilote pas l'écran et le MJ la détache (`ecran-salle-secrets`). La démo n'a pas de
 WebSocket (bibliothèque standard) : la reprise automatique du WebSocket après une coupure, l'affichage dans le navigateur
 de la télé (lisibilité à 3 m, FR + EN) et le panneau « Écran salle » du téléphone du MJ sont couverts par les tests

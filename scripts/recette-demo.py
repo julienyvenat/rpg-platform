@@ -120,6 +120,7 @@ REGION_SECONDS = 1.0  # CDC Carte du monde MO-16 : monde → région en moins d'
 TV_ALPHABET, TV_PAIRING_S, TV_SWITCH_S = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', 60, 1.0
 TV_LETTER, TV_PAUSE = 'Lettre du phare', 'Brume sur le quai'
 TV_NOTE, TV_HIDDEN = 'Noircombe paie le guetteur', 'Guetteur de Noircombe'
+TV_COOKIES = ('__Host-rpg-tv', 'rpg-table-dev-tv')  # cookie de télé en préprod, puis sur la pile locale (développement)
 FINAL = ('completed', 'failed', 'cancelled', 'uncertain')
 # Partie au MJ IA : ce que disent les joueurs simulés (le quai, la taverne, le phare), dans l'ordre.
 AI_ACTIONS = {
@@ -164,7 +165,7 @@ class Tele:
             status, raw, got = error.code, error.read(), error.headers
         for value in got.get_all('Set-Cookie') or []:
             pair = value.split(';', 1)[0].strip()
-            if pair.split('=', 1)[0].endswith('rpg-tv') and pair.split('=', 1)[1]:
+            if pair.split('=', 1)[0] in TV_COOKIES and pair.split('=', 1)[1]:
                 self.cookie = pair
         text = raw.decode('utf-8', 'replace')
         try:
@@ -2564,7 +2565,7 @@ def pair_tv(d):
     begin = d.clock()
     code, _ = tv.open()
     if len(code) != 6 or set(code) - set(TV_ALPHABET):
-        raise Failed(f'code de la télé hors de l’alphabet à six caractères : {code}')
+        raise Failed('code de la télé hors de l’alphabet à six caractères')
     pairing = d.table('mj', g['gm'], 'POST', '/tv-pairings', {'code': code}, accepted=(201,), what='appairage de la télé')
     _, page = tv.open()
     if page != f"/sessions/{g['session']}/tv":
@@ -2577,7 +2578,8 @@ def screen_set(d, **screen):
 
 
 def tv_sees(d, tvs, what, probe):
-    """Chaque télé voit `probe(état)` en moins d'une seconde (CDC § 7) ; rend les états lus."""
+    """Chaque télé lit `probe(état)` en moins d'une seconde après le geste du MJ (CDC § 7) ; rend les états lus. La
+    diffusion par WebSocket elle-même est couverte par les tests navigateur de rpg-table."""
     return [d.wait(f'{what} sur la télé', lambda tv=tv: (lambda s: s if probe(s) else None)(tv_state(d, tv)),
                    timeout=TV_SWITCH_S, every=0.1) for tv in tvs]
 
@@ -2625,10 +2627,17 @@ def import_image(d, title):
     return imported['asset_ref']
 
 
+def tv_ready(d):
+    g = d.games['mj']
+    if 'tv' not in g:
+        raise Failed('télé non appairée : l’étape ecran-salle-ralliement a échoué')
+    return g
+
+
 def check_tv_pilot(d):
     """ES-7 et ES-8 : l'écran suit le mode de la table, puis le MJ y montre la lettre, zoome, met en pause sur une image
-    d'ambiance et rend le suivi ; chaque geste est vu en moins d'une seconde ; un joueur ne pilote pas l'écran."""
-    g = d.games['mj']
+    d'ambiance et rend le suivi ; chaque geste est lu en moins d'une seconde ; un joueur ne pilote pas l'écran."""
+    g = tv_ready(d)
     tv = g['tv']['screens'][0]
     letter, still = import_image(d, TV_LETTER), import_image(d, TV_PAUSE)
     g['tv'].update(letter=letter, still=still)
@@ -2666,7 +2675,7 @@ def check_tv_pilot(d):
 
 def check_tv_two_screens(d):
     """ES-10 : un vidéoprojecteur appairé en plus reçoit le même état que la télé et bascule avec elle."""
-    g = d.games['mj']
+    g = tv_ready(d)
     projector, _, pairing, _ = pair_tv(d)
     g['tv']['screens'].append(projector)
     g['tv']['pairings'].append(pairing)
@@ -2689,7 +2698,7 @@ def check_tv_two_screens(d):
 def check_tv_network_cut(d):
     """ES-11 : pendant une coupure de la télé, le MJ continue ; au retour, elle reprend sur la partie avec son seul
     cookie, sans nouveau code, et lit l'état courant. Détacher le vidéoprojecteur ne touche pas la télé."""
-    g = d.games['mj']
+    g = tv_ready(d)
     tv, projector = g['tv']['screens']
     before = tv_state(d, tv)
     d.note('coupure', écran='télé')
@@ -2698,7 +2707,7 @@ def check_tv_network_cut(d):
     screen_set(d, mode='pause', content=paused)
     code, page = back.open()
     if code or page != f"/sessions/{g['session']}/tv":
-        raise Failed(f'au retour du réseau, la télé redemande un appairage (code {code})')
+        raise Failed('au retour du réseau, la télé redemande un appairage (nouveau code affiché)')
     after = tv_state(d, back)
     if after['version'] <= before['version'] or (after.get('screen') or {}).get('mode') != 'pause':
         raise Failed('au retour du réseau, la télé ne lit pas l’état courant (pause posée pendant la coupure)')
@@ -2720,16 +2729,24 @@ def check_tv_network_cut(d):
 def check_tv_secrets(d):
     """ES-9 et ES-6 (tests par rôle) : notes du MJ, pion caché et lettre non montrée existent chez le MJ, jamais sur
     l'écran (état, médias, groupe) ; aucun secret du paquet ni clé du MJ ; la télé ne pilote rien."""
-    g = d.games['mj']
+    g = tv_ready(d)
     tv, session = g['tv']['screens'][0], g['session']
     d.gm_write('mj', 'PATCH', '/notes', {'notes': {'scenario': TV_NOTE}})
-    # Pion caché du MJ près des héros, donc dans la vision du groupe : seule sa visibilité le cache.
+    # Pion du MJ posé à côté d'un héros : la télé le voit tant qu'il est public, donc seule sa visibilité le cache ensuite.
+    tokens = d.table('mj', g['gm'], 'GET', '/state').get('tokens') or {}
+    heroes = [t for t in (tokens.values() if isinstance(tokens, dict) else tokens)
+              if str(t.get('source_ref', '')).startswith('characters:')]
+    if not heroes:
+        raise Failed('aucun héros sur la carte pour y poser le pion caché')
     d.gm_write('mj', 'POST', '/tokens', {'source_ref': 'codex:' + BANDITS[0], 'name': {'fr': TV_HIDDEN},
-                                         'x': 2, 'y': 4, 'visibility': 'gm'})
-    gm_state = d.table('mj', g['gm'], 'GET', '/state')
-    tokens = gm_state.get('tokens') or {}
+                                         'x': heroes[0]['x'] + 1, 'y': heroes[0]['y'], 'visibility': 'public'})
+    tokens = d.table('mj', g['gm'], 'GET', '/state').get('tokens') or {}
     hidden = next((t['id'] for t in (tokens.values() if isinstance(tokens, dict) else tokens)
                    if TV_HIDDEN in json.dumps(t, ensure_ascii=False)), None)
+    if not hidden or hidden not in json.dumps(tv_state(d, tv), ensure_ascii=False):
+        raise Failed('pion public à côté d’un héros absent de la télé : le contrôle du pion caché ne prouverait rien')
+    lift(d, hidden, visibility='gm')
+    gm_state = d.table('mj', g['gm'], 'GET', '/state')
     if not hidden or TV_NOTE not in json.dumps(gm_state, ensure_ascii=False):
         raise Failed('notes du MJ ou pion caché absents de la vue du MJ : le contrôle ne prouverait rien')
     markers = [TV_NOTE, TV_HIDDEN, hidden, g['tv']['letter'].split('/')[-1], *SECRETS]

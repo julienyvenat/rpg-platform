@@ -2550,12 +2550,14 @@ def test_la_ruine_jamais_entendue_par_le_joueur_fait_echouer_l_etape():
 class FakeScreenTable:
     """Table vue par l'écran salle : télés à cookie, rattachements, état d'affichage, images publiées au MJ seul.
     `leak` fait fuiter une clé de la vue du MJ (`notes`, `tokens`) vers la télé, `reuse` accepte un code déjà utilisé,
-    `amnesia` oublie la télé à sa reconnexion (nouveau code)."""
+    `amnesia` oublie la télé à sa reconnexion (nouveau code), `blind` cache à la télé tout pion qui n'est pas un héros
+    (hors de la vision du groupe)."""
 
-    def __init__(self, leak=None, reuse=False, amnesia=False):
-        self.leak, self.reuse, self.amnesia = leak, reuse, amnesia
+    def __init__(self, leak=None, reuse=False, amnesia=False, blind=False):
+        self.leak, self.reuse, self.amnesia, self.blind = leak, reuse, amnesia, blind
         self.state = {'version': 1, 'mode': 'combat', 'screen': {'mode': 'follow', 'content': None, 'zoom': None},
-                      'notes': {}, 'tokens': {'token/hero': {'id': 'token/hero', 'visibility': 'public'}}}
+                      'notes': {}, 'tokens': {'token/hero': {'id': 'token/hero', 'source_ref': 'characters:character/hero', 'x': 2, 'y': 4,
+                                                 'visibility': 'public'}}}
         self.codes, self.pairings, self.cookies, self.images = {}, {}, 0, []
 
     def bump(self, **changes):
@@ -2563,7 +2565,8 @@ class FakeScreenTable:
 
     def view(self):
         public = {k: v for k, v in self.state.items() if k not in ('notes', 'tokens')}
-        public['tokens'] = {k: t for k, t in self.state['tokens'].items() if t['visibility'] == 'public'}
+        public['tokens'] = {k: t for k, t in self.state['tokens'].items() if t['visibility'] == 'public'
+                            and not (self.blind and k != 'token/hero')}
         return public | ({self.leak: self.state[self.leak]} if self.leak else {})
 
     def on_screen(self):
@@ -2605,7 +2608,11 @@ class FakeScreenTable:
         elif route == '/notes':
             self.bump(notes=body['notes'])
         elif route == '/tokens':
+            assert (body['x'], body['y']) == (3, 4)  # à côté du héros
             self.state['tokens']['token/caché'] = {'id': 'token/caché', 'name': body['name'], 'visibility': body['visibility']}
+            self.bump()
+        elif route == '/tokens/caché':
+            self.state['tokens']['token/caché']['visibility'] = body['visibility']
             self.bump()
         else:
             raise AssertionError((method, path))
@@ -2707,7 +2714,20 @@ def test_une_note_ou_un_pion_cache_du_mj_sur_la_tele_fait_echouer_l_etape(leak):
         rd.check_tv_secrets(d)
 
 
-def test_la_tele_ne_garde_que_son_cookie_et_ne_suit_pas_les_redirections(monkeypatch):
+def test_un_pion_hors_de_la_vue_de_la_tele_ne_prouve_rien_et_fait_echouer_l_etape():
+    d = screen_demo(FakeScreenTable(blind=True))
+    rd.check_tv_rally(d)
+    with pytest.raises(rd.Failed, match='ne prouverait rien'):
+        rd.check_tv_secrets(d)
+
+
+def test_une_etape_d_ecran_sans_ralliement_le_dit():
+    with pytest.raises(rd.Failed, match='ralliement a échoué'):
+        rd.check_tv_pilot(screen_demo(FakeScreenTable()))
+
+
+@pytest.mark.parametrize('cookie', ['__Host-rpg-tv', 'rpg-table-dev-tv'])  # préprod, pile locale (TABLE_DEVELOPMENT)
+def test_la_tele_ne_garde_que_son_cookie_et_ne_suit_pas_les_redirections(monkeypatch, cookie):
     from email.message import Message
     sent = []
 
@@ -2717,7 +2737,7 @@ def test_la_tele_ne_garde_que_son_cookie_et_ne_suit_pas_les_redirections(monkeyp
             message[name.replace('_', '-')] = value
         return rd.urllib.error.HTTPError('https://table.x/tv', status, '', message, io.BytesIO(text.encode()))
 
-    answers = [answer(200, '<p class="tv-code" aria-label="Code">ABC234</p>', Set_Cookie='__Host-rpg-tv=v1; Path=/; Secure'),
+    answers = [answer(200, '<p class="tv-code" aria-label="Code">ABC234</p>', Set_Cookie=f'{cookie}=v1; Path=/; Secure'),
                answer(303, '', Location='/sessions/s/tv')]
 
     def open_(request, timeout):
@@ -2728,5 +2748,5 @@ def test_la_tele_ne_garde_que_son_cookie_et_ne_suit_pas_les_redirections(monkeyp
     assert tv.open() == ('ABC234', None)
     again = tv.reconnect()
     assert again.open() == (None, '/sessions/s/tv')
-    assert 'Cookie' not in sent[0] and sent[1]['Cookie'] == '__Host-rpg-tv=v1'
+    assert 'Cookie' not in sent[0] and sent[1]['Cookie'] == f'{cookie}=v1'
     assert not any('Authorization' in h for h in sent)
