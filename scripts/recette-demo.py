@@ -1856,8 +1856,10 @@ def pdf_cmap(data):
             table[int(code, 16)] = bytes.fromhex(text.decode()).decode('utf-16-be', 'replace')
     for block in re.findall(rb'beginbfrange(.*?)endbfrange', data, re.S):
         for low, high, first in re.findall(rb'<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>', block):
+            units = bytes.fromhex(first.decode())  # la dernière unité UTF-16 s'incrémente le long de la plage
             for offset in range(int(high, 16) - int(low, 16) + 1):
-                table[int(low, 16) + offset] = chr(int(first, 16) + offset)
+                last = (int.from_bytes(units[-2:], 'big') + offset).to_bytes(2, 'big')
+                table[int(low, 16) + offset] = (units[:-2] + last).decode('utf-16-be', 'replace')
     return table
 
 
@@ -1979,6 +1981,8 @@ def check_pdf_sheet(d):
     data = sheet.get('data') or {}
     name = sheet.get('name') or data.get('name')
     abilities = (data.get('progression') or {}).get('abilities') or {}
+    short = {'strength': 'FOR', 'dexterity': 'DEX', 'constitution': 'CON', 'intelligence': 'INT', 'wisdom': 'SAG',
+             'charisma': 'CHA'}
     d.note('export', document='fiche', role=role)
     begin = d.clock()
     normal = as_pdf(sheet_pdf(d, role, role, lang='fr'), 'fiche')
@@ -1986,9 +1990,12 @@ def check_pdf_sheet(d):
     light = as_pdf(sheet_pdf(d, role, role, lang='fr', ink='light'), 'fiche en encre légère')
     english = as_pdf(sheet_pdf(d, role, role, lang='en', ink='light'), 'fiche en anglais')
     text = pdf_text(light)
-    wanted = [name, *(str(v) for v in abilities.values()), 'POINTS DE VIE', 'JETS DE SAUVEGARDE', 'COMPÉTENCES',
-              'ATTAQUES', 'ÉQUIPEMENT']
-    missing = [w for w in wanted if not w or w not in text]
+    # joueur1 joue le magicien prêt (PREGENS) : sa fiche a des sorts. Chaque caractéristique : abréviation, modificateur,
+    # valeur (« FOR −1 8 »).
+    wanted = [name, 'POINTS DE VIE', 'JETS DE SAUVEGARDE', 'COMPÉTENCES', 'ATTAQUES', 'ÉQUIPEMENT', 'SORTS']
+    missing = [w for w in wanted if not w or w not in text] + [
+        f'{short.get(key, key)} {value}' for key, value in abilities.items()
+        if not re.search(rf'\b{short.get(key)} [+−-]\d+ {value}\b', text)]
     if not name or len(abilities) != 6 or missing:
         raise Failed(f'fiche incomplète : {missing or "nom ou caractéristiques absents de la fiche"}')
     if pdf_text(normal).split() != text.split():
@@ -2036,11 +2043,11 @@ def check_pdf_rights(d):
     return f'{other} refusé pour la fiche et le carnet de {owner}, le MJ pour son carnet (403/404) ; {owner} exporte les deux'
 
 
-def journal_pdf(d, role, version):
+def journal_pdf(d, role, version, ink='normal'):
     """Journal de la campagne au MJ IA exporté par `role` (rpg-hub docs/journal-pdf.md), lu une fois téléchargé."""
     campaign = d.games['ia']['campaign'].removeprefix('campaign/')
     job = d.call(role, 'POST', 'hub', f'/api/v1/campaigns/{campaign}/journal-exports',
-                 {'version': version, 'ink': 'normal', 'lang': 'fr'}, accepted=(202,), what=f'journal {version} demandé')
+                 {'version': version, 'ink': ink, 'lang': 'fr'}, accepted=(202,), what=f'journal {version} demandé')
     uuid = job['id'].removeprefix('journal-export/')
     done = d.wait(f'journal {version} de {role}', lambda: (lambda j: j if j.get('status') in ('ready', 'failed') else None)(
         d.call(role, 'GET', 'hub', f'/api/v1/journal-exports/{uuid}')), timeout=90, every=2)
@@ -2052,11 +2059,14 @@ def journal_pdf(d, role, version):
 
 def players_book(pdf, what):
     """Version joueurs : le PNJ rencontré y est, aucun secret du MJ, ni marqueur ni « MJ seul »."""
-    text = pdf_text(pdf)
-    leaked = [s for s in (PDF_MARK, GM_ONLY_MARK, *SECRETS) if s.casefold() in text.casefold()]
+    text = pdf_text(pdf).casefold()
+    # Le message nomme ce qui a fui sans le citer : le rapport ne contient aucun secret (DOC-19).
+    leaks = [(PDF_MARK, 'le secret écrit par le MJ'), (GM_ONLY_MARK, f'« {GM_ONLY_MARK} »'),
+             *((secret, 'un secret du scénario') for secret in SECRETS)]
+    leaked = [label for secret, label in leaks if secret.casefold() in text]
     if leaked:
-        raise Failed(f'{what} : secret du MJ dans la version joueurs ({leaked[0][:40]})')
-    if 'Yann' not in text:
+        raise Failed(f'{what} : {leaked[0]} dans la version joueurs')
+    if 'yann' not in text:
         raise Failed(f'{what} : Yann, rencontré au quai, absent de la version joueurs')
 
 
@@ -2085,6 +2095,9 @@ def check_pdf_journal(d):
     d.note('export', document='journal', role=role)
     players = journal_pdf(d, role, 'players')
     players_book(players, 'journal joueurs')
+    light = journal_pdf(d, role, 'players', 'light')
+    players_book(light, 'journal joueurs en encre légère')
+    light_ink(players, light, 'journal joueurs')
     status, _ = d.team[role].api('POST', 'hub', f'/api/v1/campaigns/{campaign}/journal-exports',
                                  {'version': 'gm', 'ink': 'normal', 'lang': 'fr'})
     if status != 403:
@@ -2092,7 +2105,8 @@ def check_pdf_journal(d):
     full = journal_pdf(d, gm, 'gm')
     gm_book(full, 'journal MJ')
     charter_style(full, 'journal MJ')
-    return (f"journal joueurs ({len(players['pages'])} p.) : Yann, sans le secret du MJ ; version MJ refusée à {role} ; "
+    return (f"journal joueurs ({len(players['pages'])} p.) : Yann, sans le secret du MJ, encre légère sans fond sombre ; "
+            f"version MJ refusée à {role} ; "
             f"journal MJ ({len(full['pages'])} p.) : le secret, « {GM_ONLY_MARK} » sur chaque page")
 
 

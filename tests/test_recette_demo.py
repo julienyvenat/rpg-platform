@@ -1909,6 +1909,8 @@ def test_le_lecteur_pdf_lit_le_texte_les_zones_peintes_et_le_style():
     assert pdf['pages'][0]['fills'] == [(0.1, 0.1, 0.1)]  # le texte, peint en sombre, n'est jamais une zone peinte
     assert 'Cinzel' in pdf['fonts'] and rd.ACCENT in pdf['colours']
     assert rd.pdf_literal(rb'(a\051\n\\b)') == b'a)\n\\b'
+    ranges = b'beginbfrange\n<0001> <0002> <0041>\n<0010> <0011> <D835DC00>\nendbfrange'
+    assert rd.pdf_cmap(ranges) == {1: 'A', 2: 'B', 0x10: '\U0001d400', 0x11: '\U0001d401'}
 
 
 class PdfCharacters:
@@ -1916,8 +1918,8 @@ class PdfCharacters:
 
     def __init__(self, light_fill=(0.97, 0.96, 0.93), english='SAVING THROWS', leak=None):
         self.light_fill, self.english, self.leak, self.notes = light_fill, english, leak, []
-        self.sheet = ('Elarion · Niveau 1 · POINTS DE VIE 8 / 8 FOR 8 DEX 14 CON 12 INT 17 SAG 13 CHA 10 '
-                      'JETS DE SAUVEGARDE COMPÉTENCES ATTAQUES ÉQUIPEMENT')
+        self.sheet = ('Elarion · Niveau 1 · POINTS DE VIE 8 / 8 FOR −1 8 DEX +2 14 CON +1 12 INT +3 17 SAG +1 13 '
+                      'CHA +0 10 JETS DE SAUVEGARDE COMPÉTENCES ATTAQUES ÉQUIPEMENT SORTS')
 
     def call(self, role, method, service, path, body=None, accepted=(200, 201), what=None, **kw):
         status, value = self.api(role, method, service, path, body)
@@ -1966,8 +1968,9 @@ def test_la_fiche_exportee_est_complete_dans_la_charte_et_l_encre_legere_sans_fo
     with pytest.raises(rd.Failed, match='titres anglais'):
         rd.check_pdf_sheet(pdf_demo(PdfCharacters(english='JETS DE SAUVEGARDE')))
     incomplete = PdfCharacters()
-    incomplete.sheet = incomplete.sheet.replace('INT 17', 'INT ?')
-    with pytest.raises(rd.Failed, match=r"fiche incomplète : \['17'\]"):
+    incomplete.sheet = incomplete.sheet.replace('INT +3 17', 'INT +3 ?')  # 17 reste ailleurs : pas une preuve
+    incomplete.sheet += ' page 17'
+    with pytest.raises(rd.Failed, match=r"fiche incomplète : \['INT 17'\]"):
         rd.check_pdf_sheet(pdf_demo(incomplete))
 
 
@@ -1989,9 +1992,9 @@ class PdfHub:
         self.players_text, self.gm_pages, self.mark_every_page = players_text, gm_pages, mark_every_page
         self.memory, self.ended, self.polls = [], False, 0
 
-    def book(self, version):
+    def book(self, version, ink='normal'):
         if version == 'players':
-            return fake_pdf(self.players_text)
+            return fake_pdf(self.players_text, fills=((0.97, 0.96, 0.93),) if ink == 'light' else ((0.12, 0.12, 0.14),))
         secret = ' '.join(f"{e['title']} {e['text']}" for e in self.memory)
         return fake_pdf(*(('MJ SEUL · ' if n == 0 or self.mark_every_page else '') + f'Chapitre {n} {secret}'
                           for n in range(self.gm_pages)))
@@ -2010,11 +2013,12 @@ class PdfHub:
                 self.memory.append(body)
             return 201 if method == 'POST' else 200, {'items': self.memory}
         if route.endswith('/journal-exports'):
-            return (202, {'id': f"journal-export/{body['version']}"}) if gm or body['version'] == 'players' else (403, {})
+            return ((202, {'id': f"journal-export/{body['version']}-{body['ink']}"}) if gm or body['version'] == 'players'
+                    else (403, {}))
         if route.startswith('/api/v1/journal-exports/'):
-            version = route.split('/')[4]
+            version, ink = route.split('/')[4].split('-')
             if route.endswith('/file'):
-                return 200, self.book(version)
+                return 200, self.book(version, ink)
             self.polls += 1
             return 200, {'status': 'ready' if self.polls % 2 == 0 else 'running'}
         if route.endswith('/end'):
@@ -2045,8 +2049,11 @@ def test_le_journal_joueurs_n_a_pas_le_secret_du_mj_et_le_journal_mj_porte_mj_se
     assert [e['title'] for e in hub.memory] == [rd.PDF_SECRET[0]]
     rd.check_pdf_journal(journal_demo(hub))
     assert len(hub.memory) == 1  # le secret n'est écrit qu'une fois
-    with pytest.raises(rd.Failed, match='secret du MJ dans la version joueurs'):
+    with pytest.raises(rd.Failed, match='un secret du scénario dans la version joueurs') as leaked:
         rd.check_pdf_journal(journal_demo(PdfHub(players_text='Yann et ' + rd.SECRETS[1])))
+    assert not any(word in str(leaked.value) for word in ('Maëlle', 'cachette', rd.PDF_MARK))  # rapport sans secret
+    with pytest.raises(rd.Failed, match='le secret écrit par le MJ dans la version joueurs'):
+        rd.check_pdf_journal(journal_demo(PdfHub(players_text='Yann et Noircombe')))
     with pytest.raises(rd.Failed, match=r'absent des pages \[2\]'):
         rd.check_pdf_journal(journal_demo(PdfHub(mark_every_page=False)))
 
@@ -2082,3 +2089,8 @@ def test_le_transport_rend_les_octets_d_un_pdf_et_le_json_des_autres_reponses(mo
     http = rd.preprod.Http()
     assert http('joueur1', 'GET', 'https://characters.x/pdf', {}, None) == (200, b'%PDF-1.4 octets', None)
     assert http('joueur1', 'GET', 'https://characters.x/fiche', {}, None) == (200, {'ok': True}, None)
+    refused = rd.preprod.urllib.error.HTTPError('https://characters.x/pdf', 403, 'Forbidden', Message(),
+                                                io.BytesIO(b'{"error": {"code": "forbidden"}}'))
+    refused.headers['Content-Type'] = 'application/json'
+    opener.open = lambda request, timeout: (_ for _ in ()).throw(refused)
+    assert http('joueur2', 'GET', 'https://characters.x/pdf', {}, None) == (403, {'error': {'code': 'forbidden'}}, None)

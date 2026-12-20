@@ -148,14 +148,14 @@ des fuites par rôle sont vérifiés par la recette de la pile réelle ([recette
 Le passage est ajouté au paquet de démo par rpg-codex (YVE-384).
 
 **Exports PDF** (passage `exports-pdf`, YVE-424). Dans la partie au MJ humain, joueur1 exporte sa fiche
-(rpg-characters) en moins de 5 s : nom, six caractéristiques, points de vie, sauvegardes, compétences, attaques et
-équipement, dans la charte (titres Cinzel, accent `#d4af64`, valeurs du point unique de style tant que l'univers n'a pas
+(rpg-characters) en moins de 5 s : nom, six caractéristiques (abréviation, modificateur, valeur), points de vie, sauvegardes,
+compétences, attaques, équipement et sorts, dans la charte (titres Cinzel, accent `#d4af64`, valeurs du point unique de style tant que l'univers n'a pas
 le sien, CDC P13.6) ; l'encre légère dit la même chose sans aucune zone peinte sombre (luminance > 0,5, le seuil des
 tests des services), et la fiche demandée en anglais a ses titres anglais (`exports-pdf-fiche`). Il note « Clé du phare »
 dans son carnet et l'exporte en encre légère (`exports-pdf-carnet`). joueur2 n'exporte ni sa fiche ni son carnet, le MJ
 pas son carnet (`exports-pdf-droits`). Dans la partie au MJ IA, après la séance close, le MJ écrit un secret dans la
 mémoire de la campagne (« l'armateur Noircombe ») : le journal version joueurs (rpg-hub) exporté par joueur1 cite Yann et
-ne contient ni ce mot ni aucun secret du MJ ; la version MJ lui est refusée ; celle du MJ contient le secret et « MJ
+ne contient ni ce mot ni aucun secret du MJ, et son encre légère n'a aucun fond sombre ; la version MJ lui est refusée ; celle du MJ contient le secret et « MJ
 seul » sur chaque page (`exports-pdf-journal`). Enfin l'hôte termine la campagne : les quatre souvenirs (joueurs et MJ,
 français et anglais) s'écrivent, chaque joueur se voit proposer le sien, télécharge la version joueurs sans secret et
 n'a pas la version MJ ; l'hôte télécharge la version MJ (`exports-pdf-souvenir`). Le script lit les PDF avec la
