@@ -19,6 +19,7 @@ import subprocess
 import sys
 import time
 import traceback
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -184,7 +185,10 @@ class RealEngine:
         body = json.dumps({"prompt": recipe}).encode()
         request = urllib.request.Request("http://127.0.0.1:8188/prompt", data=body,
                                          headers={"Content-Type": "application/json"})
-        prompt_id = json.loads(urllib.request.urlopen(request, timeout=30).read())["prompt_id"]
+        try:
+            prompt_id = json.loads(urllib.request.urlopen(request, timeout=30).read())["prompt_id"]
+        except urllib.error.HTTPError as exc:  # recette refusée : ComfyUI dit quel nœud et pourquoi
+            raise RuntimeError(f"ComfyUI refuse la recette : {exc.read().decode(errors='replace')[-1500:]}") from None
         while True:
             history = json.loads(urllib.request.urlopen(f"http://127.0.0.1:8188/history/{prompt_id}", timeout=30).read())
             entry = history.get(prompt_id)
@@ -231,7 +235,7 @@ class RealEngine:
     def liveportrait(self, case: dict, source: Path, out: Path) -> dict:
         home = Path(os.environ.get("LIVEPORTRAIT_HOME", "/opt/liveportrait"))
         weights = home / "pretrained_weights"  # lien vers le volume du cache (Dockerfile.liveportrait)
-        weights.mkdir(parents=True, exist_ok=True)
+        weights.resolve().mkdir(parents=True, exist_ok=True)  # la cible du lien n'existe pas sur un volume neuf
         if not (weights / "liveportrait").exists():
             from huggingface_hub import snapshot_download
 

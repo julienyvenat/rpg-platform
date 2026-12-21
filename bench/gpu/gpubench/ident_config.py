@@ -100,9 +100,10 @@ LANGUAGE = "French"
 SEED = 1080
 QWEN_CASE = {"id": "qwen-base-1.7b-fp32", "engine": "qwen", "dtype": "float32"}
 # Pas de bf16 sur Pascal : Fish Speech tourne en fp32 ou en fp16 (son option --half).
+# Délai d'une heure : si le modèle ne se charge pas, Fish Speech attend son fil sans fin au lieu d'échouer.
 FISH_CASES = [
-    {"id": "fish-s1mini-fp32", "engine": "fish", "dtype": "float32"},
-    {"id": "fish-s1mini-fp16", "engine": "fish", "dtype": "float16"},
+    {"id": "fish-s1mini-fp32", "engine": "fish", "dtype": "float32", "timeout": 3600},
+    {"id": "fish-s1mini-fp16", "engine": "fish", "dtype": "float16", "timeout": 3600},
 ]
 VOICE_CASES = [QWEN_CASE, *FISH_CASES]
 

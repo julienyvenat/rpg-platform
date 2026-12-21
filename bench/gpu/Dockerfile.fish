@@ -16,6 +16,9 @@ RUN apt-get update \
 
 RUN pip install --index-url https://download.pytorch.org/whl/cu126 torch==2.7.1 torchaudio==2.7.1
 COPY requirements-fish.txt constraints-fish.txt /bench/
+# Trois dépendances pur Python publiées seulement en source (hydra-core, descript-audio-codec, descript-audiotools) :
+# installées avant, le reste en roues uniquement.
+RUN pip install antlr4-python3-runtime==4.9.3 argbind==0.3.9 randomname==0.2.1
 RUN pip install --only-binary=:all: -c /bench/constraints-fish.txt -r /bench/requirements-fish.txt
 
 # Code de Fish Speech figé (ident_config.FISH["code_commit"]).

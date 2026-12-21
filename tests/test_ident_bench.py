@@ -175,5 +175,19 @@ def test_readme_script_and_compose_cover_the_identity_bench():
     for stage in ("qwen", "fish", "comfy", "liveportrait"):
         assert f'"--only", "{stage}"' in script and f"  {stage}:" in compose
     # Le jeton Hugging Face reste en mémoire : saisi masqué, passé par l'environnement, effacé à la fin.
-    assert "-AsSecureString" in script and "$env:HF_TOKEN = $null" in script and "HF_TOKEN" in compose
-    assert "hf_" not in script + compose
+    assert "-AsSecureString" in script and "ZeroFreeBSTR" in script and "$env:HF_TOKEN = $null" in script
+    assert "HF_TOKEN" in compose and "hf_" not in script + compose
+    # Build renvoie un booléen : la sortie de docker part à l'écran, jamais dans la valeur de retour (sinon le banc
+    # lancerait une étape dont l'image n'a pas été construite).
+    build = script.split("function Build", 1)[1].split("\nfunction ", 1)[0]
+    assert "build $service 2>&1 | Tee-Object -FilePath $console -Append | Out-Host" in build
+
+
+def test_fish_image_installs_its_source_only_dependencies_and_click():
+    dockerfile = (BENCH / "Dockerfile.fish").read_text(encoding="utf-8")
+    assert "antlr4-python3-runtime==4.9.3" in dockerfile.split("--only-binary")[0]
+    assert "click" in (BENCH / "requirements-fish.txt").read_text(encoding="utf-8").split()
+
+
+def test_fish_cases_have_a_shorter_timeout():
+    assert all(case["timeout"] <= 3600 for case in ic.FISH_CASES)

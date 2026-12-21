@@ -116,7 +116,9 @@ def render_markdown(meta: dict, voices: list[dict], comfy: dict | None, lp: list
         lines += [f"SD 1.5 fp32, {ic.IMAGE['width']}×{ic.IMAGE['height']}, {ic.IMAGE['steps']} pas, "
                   f"{ic.IMAGE['sampler']}/{ic.IMAGE['scheduler']}. Chaque portrait est refait depuis la recette "
                   "(workflow et graine) que ComfyUI écrit dans le PNG, puis décliné en variante (même graine, "
-                  f"« {ic.VARIANT_SUFFIX.strip(', ')} » ajouté au texte). Écart moyen par pixel sur 255.", "",
+                  f"« {ic.VARIANT_SUFFIX.strip(', ')} » ajouté au texte). Écart moyen par pixel sur 255. ComfyUI tourne "
+                  "sans cache (`--cache-none`) pour recalculer chaque reproduction : le temps par image compte le "
+                  "rechargement du modèle, il majore donc le temps réel.", "",
                   "| Cas | Statut | Images | Noires | s / image | Comparé à diffusers (17,4 s) | Refaites à l'identique "
                   "| Écart moyen des variantes | VRAM delta | Échecs |", "|---|---|---|---|---|---|---|---|---|---|",
                   f"| {comfy['id']} | {comfy['status']} | {comfy['images_ok']}/{comfy['images']} | {comfy['black']} | "
@@ -136,7 +138,9 @@ def render_markdown(meta: dict, voices: list[dict], comfy: dict | None, lp: list
         lines.append("Non mesuré.")
     lines += ["", "## Portrait animé : LivePortrait (mesure seulement, lot 6)", "",
               "LivePortrait anime le visage d'après une vidéo de conduite (ici un exemple livré), pas d'après l'audio : "
-              "la synchronisation avec la réplique demandera une étape de plus au lot 6.", "",
+              "la synchronisation avec la réplique demandera une étape de plus au lot 6. Le temps compte toute la commande "
+              "(chargement des modèles, détection du visage) sur un court extrait : il majore le coût d'une longue "
+              "réplique.", "",
               "| Cas | Statut | Portrait source | Vidéo produite | Calcul | s de calcul par s de vidéo | VRAM delta "
               "| Univers type | Utilisable la nuit |", "|---|---|---|---|---|---|---|---|---|"]
     for m in lp:

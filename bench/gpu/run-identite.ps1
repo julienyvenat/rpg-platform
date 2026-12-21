@@ -23,6 +23,7 @@ if ($LASTEXITCODE -ne 0) { Fail "Docker Desktop n'est pas démarré." }
 docker run --rm --gpus all nvidia/cuda:12.4.1-base-ubuntu22.04 nvidia-smi
 if ($LASTEXITCODE -ne 0) { Fail "la carte n'est pas visible depuis Docker (--gpus all)." }
 
+$tokenTyped = $false
 # Fish Speech : dépôt Hugging Face protégé. Le jeton reste dans la mémoire de ce terminal, jamais sur le disque.
 if ($Only -in @("all", "voix") -and -not $env:HF_TOKEN) {
     Write-Host ""
@@ -30,7 +31,10 @@ if ($Only -in @("all", "voix") -and -not $env:HF_TOKEN) {
     Write-Host "https://huggingface.co/fishaudio/s1-mini (bouton « Agree and access repository »)." -ForegroundColor Yellow
     Write-Host "Jeton : https://huggingface.co/settings/tokens. Laisser vide pour passer Fish Speech." -ForegroundColor Yellow
     $secure = Read-Host "Jeton Hugging Face" -AsSecureString
-    $env:HF_TOKEN = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))
+    $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+    $env:HF_TOKEN = [Runtime.InteropServices.Marshal]::PtrToStringAuto($bstr)
+    [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+    $tokenTyped = $true
 }
 
 $results = Join-Path $PSScriptRoot "resultats-identite"
@@ -86,7 +90,8 @@ if ($Only -in @("all", "liveportrait")) {
         Stage "liveportrait" "LivePortrait, fp32 puis fp16 (~500 Mo au premier lancement)" @("--only", "liveportrait")
     }
 }
-$env:HF_TOKEN = $null
+# Le jeton saisi ici est oublié à la fin ; un jeton déjà présent dans le terminal reste à son propriétaire.
+if ($tokenTyped) { $env:HF_TOKEN = $null }
 
 $zip = Join-Path $PSScriptRoot ("resultats-identite-" + (Get-Date -Format "yyyyMMdd-HHmm") + ".zip")
 Compress-Archive -Path (Join-Path $results "*") -DestinationPath $zip -Force

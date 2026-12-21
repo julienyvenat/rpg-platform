@@ -18,3 +18,5 @@ rich
 cachetools
 ormsgpack
 huggingface_hub
+# Importé au chargement des modules d'inférence (commandes en ligne de Fish Speech).
+click

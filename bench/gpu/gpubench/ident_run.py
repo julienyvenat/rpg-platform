@@ -92,7 +92,8 @@ def main(argv: list[str] | None = None) -> int:
     common = ["--cache", str(args.cache), "--device", args.device] + (["--simulate"] if args.simulate else [])
     start = time.perf_counter()
     for case_id in STAGES[args.only]:
-        run_case(args.out, case_id, common, args.timeout)
+        case = next(c for c in [*ic.VOICE_CASES, ic.COMFY_CASE, *ic.LP_CASES] if c["id"] == case_id)
+        run_case(args.out, case_id, common, min(args.timeout, case.get("timeout", args.timeout)))
     meta["elapsed_s"] = time.perf_counter() - start
 
     report = ident_report.build(args.out, meta)
