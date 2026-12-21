@@ -1,0 +1,20 @@
+# Image Fish Speech (Dockerfile.fish) : dépendances de l'inférence (fish_speech.inference_engine, modèle de langue et
+# codec DAC), relevées le 21/12/2026 sur le commit figé ; sans torch (cu126, installé avant).
+transformers==4.57.3
+hydra-core==1.3.8
+lightning==2.6.6
+descript-audio-codec==1.0.0
+descript-audiotools==0.7.2
+einops
+librosa
+loguru
+loralib
+pyrootutils
+tiktoken
+pydantic==2.9.2
+natsort
+soundfile
+rich
+cachetools
+ormsgpack
+huggingface_hub
