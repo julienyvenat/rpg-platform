@@ -44,6 +44,7 @@ sys.path.insert(0, str(SCRIPTS))
 import preprod  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location('recette_claude', SCRIPTS / 'recette-claude.py')
+assert _spec is not None and _spec.loader is not None
 rc = importlib.util.module_from_spec(_spec)
 sys.modules['recette_claude'] = rc
 _spec.loader.exec_module(rc)
