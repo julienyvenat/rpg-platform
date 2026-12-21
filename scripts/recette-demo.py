@@ -1338,6 +1338,18 @@ def check_one_click_ai_request(d):
         if item.get('difficulty') is not None or item.get('dc') is not None or item.get('outcome') is not None:
             raise Failed(f'difficulté ou issue du jet demandé par le MJ IA visible de {role}')
     total = (rolled.get('result') or {}).get('total')
+    if asked.get('secret'):
+        # Le modèle a le droit de demander un jet secret (JU-3) : le joueur touche, seul le MJ voit le dé et le total.
+        for item in (asked, rolled):
+            if (item.get('result') or {}).get('total') is not None or item.get('roll_id'):
+                raise Failed(f'total ou jet du jet secret demandé par le MJ IA visible de {role}')
+        mine = next((i for i in d.table('ia', 'hote', 'GET', path).get('items') or []
+                     if i.get('hidden_roll_id') == asked['hidden_roll_id']), None)
+        gm_total = ((mine or {}).get('result') or {}).get('total')
+        if gm_total is None:
+            raise Failed(f'total du jet secret absent chez le MJ : {json.dumps(mine, ensure_ascii=False)[:200]}')
+        return (f"{role} tend l'oreille : Perception demandée par le MJ IA, bouton allumé sur sa fiche ({asked.get('expression')}) "
+                f"sans la difficulté ; jet secret : total au MJ seul ({gm_total}), ni total, ni difficulté, ni issue chez {role}")
     if total is None:
         raise Failed(f'total du jet absent chez {role} : {json.dumps(rolled, ensure_ascii=False)[:200]}')
     return (f"{role} tend l'oreille : Perception demandée par le MJ IA, bouton allumé sur sa fiche ({asked.get('expression')}) "

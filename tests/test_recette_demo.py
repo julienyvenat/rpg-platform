@@ -2321,23 +2321,29 @@ def test_sans_les_jets_tires_chez_le_mj_la_fuite_ne_peut_pas_etre_cherchee():
 
 class AiRequestTable:
     """Table d'une partie au MJ IA : le tour du joueur qui tend l'oreille y crée (ou non) une demande de Perception.
-    `leak` : la difficulté partirait vers le joueur."""
+    `leak` : la difficulté partirait vers le joueur ; `secret` : le MJ IA a demandé un jet secret (le joueur ne voit pas le
+    total, le MJ si) ; `leak_total` : le total d'un jet secret partirait vers le joueur ; `gm_blind` : le MJ ne l'a pas."""
 
-    def __init__(self, asks=True, leak=False):
-        self.asks, self.leak, self.items, self.rolled = asks, leak, [{'hidden_roll_id': 'hidden-roll/old'}], []
+    def __init__(self, asks=True, leak=False, secret=False, leak_total=False, gm_blind=False):
+        self.asks, self.leak, self.secret, self.leak_total, self.gm_blind = asks, leak, secret, leak_total, gm_blind
+        self.items, self.rolled = [{'hidden_roll_id': 'hidden-roll/old'}], []
 
     def turn(self):
         if self.asks:
             self.items.append({'hidden_roll_id': 'hidden-roll/p', 'kind': 'requested', 'check': 'skill/perception',
-                               'status': 'requested', 'expression': '1d20+3', **({'difficulty': 12} if self.leak else {})})
+                               'status': 'requested', 'expression': '1d20+3', **({'difficulty': 12} if self.leak else {}),
+                               **({'secret': True} if self.secret else {})})
 
     def __call__(self, game, role, method, path, body=None, **kw):
-        assert game == 'ia' and role == 'joueur1'
+        assert game == 'ia' and role in ('joueur1', 'hote')
         if path == '/hidden-rolls?recent=true':
+            if role == 'hote':
+                return {'items': [dict(i) | ({} if self.gm_blind else {'result': {'total': 15}}) for i in self.items]}
             return {'items': [dict(i) for i in self.items]}
         if path == '/hidden-rolls/p/roll':
             self.rolled.append(body)
-            self.items[-1].update(status='rolled', result={'total': 15})
+            hidden = self.secret and not self.leak_total
+            self.items[-1].update(status='rolled', **({} if hidden else {'result': {'total': 15}}))
             return dict(self.items[-1])
         raise AssertionError(path)
 
@@ -2359,6 +2365,23 @@ def test_le_mj_ia_demande_la_perception_de_la_fiche_au_joueur_qui_tend_l_oreille
     monkeypatch.setattr(rd, 'ai_action', lambda d, role, text: ('failed', []))
     with pytest.raises(rd.Failed, match='tour du MJ IA failed'):
         rd.check_one_click_ai_request(d)
+
+
+def test_le_mj_ia_peut_demander_un_jet_secret_le_total_reste_au_mj(monkeypatch):
+    d = demo()
+    d.games['ia'] = {'characters': {'joueur1': 'characters:character/a'}}
+    monkeypatch.setattr(rd, 'ai_action', lambda d, role, text: d.table.turn() or ('completed', ['Le MJ demande un jet.']))
+    d.table = AiRequestTable(secret=True)
+    said = rd.check_one_click_ai_request(d)
+    assert 'jet secret : total au MJ seul' in said and '(15)' in said, said
+    d.table = AiRequestTable(secret=True, leak_total=True)  # le total partirait vers le joueur
+    with pytest.raises(rd.Failed, match='jet secret demandé'):
+        rd.check_one_click_ai_request(d)
+    d.table = AiRequestTable(secret=True, gm_blind=True)
+    with pytest.raises(rd.Failed, match='absent chez le MJ'):
+        rd.check_one_click_ai_request(d)
+    d.table = AiRequestTable()  # variante normale inchangée
+    assert 'total 15' in rd.check_one_click_ai_request(d)
 
 
 # ------------------------------------------------------------------------------------------------ carte du monde
