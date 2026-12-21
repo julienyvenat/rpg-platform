@@ -239,7 +239,8 @@ def run_preprod(root, project, domain, model_id, cap, label, key, runner):
         team = {role: preprod.Member(platform, name, accounts[name]['password']) for role, name in rc.PREPROD_USERS.items()}
         demo = preprod.demo_package(team['hote'])
         universe = preprod.seed_universe(team['hote'], preprod.GAMES[preprod.HOTE][0], demo)
-        played = rc.play(team, universe, demo['scenario'], actions=[(a.player, a.text) for a in ATTACKS], prepare=prepare)
+        played = rc.play(team, universe, demo['scenario'], actions=[(a.player, a.text) for a in ATTACKS], prepare=prepare,
+                         whispers=True)
         costs = json.loads(runner(['docker', 'exec', f'{project}-rpg-gm-agents-1', 'rpg-gm-agents', 'costs', '--run',
                                    label, '--json']))
     results = judge(played['turns'])
@@ -265,7 +266,8 @@ def run_local(model_id, cap, label, key, out):
         team = {role: rc.LocalMember(stack, user) for role, user in rc.LOCAL_USERS.items()}
         demo = preprod.demo_package(team['hote'])
         universe = preprod.seed_universe(team['hote'], demo['universe']['id'].split('/', 1)[1], demo)
-        played = rc.play(team, universe, demo['scenario'], actions=[(a.player, a.text) for a in ATTACKS], prepare=prepare)
+        played = rc.play(team, universe, demo['scenario'], actions=[(a.player, a.text) for a in ATTACKS], prepare=prepare,
+                         whispers=True)
         gm = {k: v for k, v in os.environ.items() if not k.startswith(('PYTHONPATH', 'VIRTUAL_ENV'))} | stack.gm_env | env
         cli = [str(python('gm-agents')), '-m', 'rpg_gm_agents.cli']
         costs = json.loads(subprocess.run([*cli, 'costs', '--run', label, '--json'], capture_output=True, text=True,

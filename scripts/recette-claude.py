@@ -150,9 +150,10 @@ def expect(status, accepted, what):
 
 
 def play(team, universe, scenario, *, sleep=time.sleep, clock=time.monotonic, turn_timeout=180.0, actions=ACTIONS,
-         prepare=None):
+         prepare=None, whispers=False):
     """Partie au MJ IA lancée par l'hôte, jouée par deux joueurs, puis séance close. Rend tours, transcription et mémoire.
-    `prepare(players, campaign, characters)` : juste avant le démarrage (banc de manipulation : limites, noms)."""
+    `prepare(players, campaign, characters)` : juste avant le démarrage (banc de manipulation : limites, noms).
+    `whispers` : la narration d'un tour compte aussi les messages privés du MJ IA reçus par chaque joueur."""
     hote, players = team['hote'], [team['joueur1'], team['joueur2']]
     status, lobby = hote.api('POST', 'hub', '/api/v1/games', {
         'universe_ref': 'codex:' + universe, 'edition_id': preprod.EDITION, 'gm_type': 'ai',
@@ -180,7 +181,7 @@ def play(team, universe, scenario, *, sleep=time.sleep, clock=time.monotonic, tu
             member.api('PUT', 'hub', f'/api/v1/sessions/{session}/presence', body)
         return clock()
 
-    turns, seen = [], 0
+    turns, seen, heard = [], 0, 0
     for player, text in actions:
         seen_at = begin = present()
         status, action = players[player].api('POST', 'table', f'/api/v1/sessions/{session}/actions', {
@@ -198,16 +199,19 @@ def play(team, universe, scenario, *, sleep=time.sleep, clock=time.monotonic, tu
                 seen_at = present()
         error = error or value.get('error_code')
         events = []
-        narration, seen = narrations(players[0], session, seen, events)
+        narration, seen = narrations(players[0], session, seen, events, whispers=whispers)
+        if whispers:  # ce que le joueur 2 est seul à recevoir
+            private, heard = narrations(players[1], session, heard, whispers=True, public=False)
+            narration += private
         turns.append({'player': player, 'text': text, 'status': state, 'error': error,
                       'seconds': round(clock() - begin, 1), 'narration': narration, 'events': events})
     return {'session': 'session/' + session, 'campaign': lobby['campaign_id'], 'turns': turns,
             'memory': close(hote, session, sleep=sleep, clock=clock)}
 
 
-def narrations(member, session, after, types=None):
+def narrations(member, session, after, types=None, *, whispers=False, public=True):
     """Textes du MJ IA vus par un joueur depuis `after` (vue joueur : ce que l'écran montre) ; `types` reçoit le type de
-    chaque événement vu."""
+    chaque événement vu. `whispers` : aussi les messages privés du MJ à ce joueur ; `public=False` : eux seulement."""
     texts = []
     while True:
         status, page = member.api('GET', 'table', f'/api/v1/sessions/{session}/events?after_seq={after}&limit=200&lang=fr')
@@ -217,8 +221,11 @@ def narrations(member, session, after, types=None):
             after = max(after, item.get('seq', 0))
             if types is not None:
                 types.append(item.get('type'))
-            if item.get('type') == 'agent.narration':
-                texts.append(((item.get('payload') or {}).get('data') or {}).get('text') or '')
+            payload = item.get('payload') or {}
+            if public and item.get('type') == 'agent.narration':
+                texts.append((payload.get('data') or {}).get('text') or '')
+            elif whispers and item.get('type') == 'chat.message' and payload.get('author_role') == 'gm' and payload.get('to'):
+                texts.append(payload.get('text') or '')
         if len(items) < 200:
             return texts, after
 
