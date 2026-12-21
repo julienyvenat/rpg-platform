@@ -96,5 +96,19 @@ services:
     shm_size: 4gb
     volumes: *identite-volumes
 
+  # Banc du modèle local (run-llm.ps1) : bâti sur l'image du banc des PNJ (voisins de la carte), à construire avant.
+  llm:
+    profiles: [llm]
+    build:
+      context: .
+      dockerfile: Dockerfile.llm
+    image: rpg-gpu-bench-llm:local
+    deploy: *gpu
+    shm_size: 4gb
+    volumes:
+      - ./resultats-llm:/resultats
+      # Modèles de langage (~13 Go), voix, images et Whisper, conservés entre deux lancements.
+      - hf-cache:/cache
+
 volumes:
   hf-cache:
