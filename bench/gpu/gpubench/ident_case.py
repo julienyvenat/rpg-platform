@@ -451,17 +451,28 @@ def run_comfy(engine, out: Path) -> dict:
 # --- LivePortrait --------------------------------------------------------------------------------------------------
 
 
+def lp_fallback() -> Path:
+    return Path(os.environ.get("LIVEPORTRAIT_HOME", "/opt/liveportrait")) / ic.LP_SOURCE_FALLBACK
+
+
 def lp_source(out: Path) -> Path:
     """Un portrait produit par ComfyUI s'il y en a un, sinon l'exemple livré avec LivePortrait."""
     made = sorted((out / "images" / ic.COMFY_CASE["id"]).glob(f"{ic.PORTRAITS[0]['id']}-seed*_.png"))
     made = [p for p in made if "reproduction" not in p.name and "variante" not in p.name]
-    return made[0] if made else Path(os.environ.get("LIVEPORTRAIT_HOME", "/opt/liveportrait")) / ic.LP_SOURCE_FALLBACK
+    return made[0] if made else lp_fallback()
 
 
 def run_liveportrait(engine, case: dict, out: Path) -> dict:
     sim = isinstance(engine, SimEngine)
     source = lp_source(out)
-    engine.first_run_warm(case, source, out)
+    try:
+        engine.first_run_warm(case, source, out)
+    except Exception:  # noqa: BLE001
+        # Visage peint non détecté (« No face detected ») : la mesure se fait sur l'exemple livré.
+        if source == lp_fallback():
+            raise
+        source = lp_fallback()
+        engine.first_run_warm(case, source, out)
     video, gen_s = _timed(engine.liveportrait, case, source, out)
     if sim:
         gen_s = engine.LP_S_PER_VIDEO_S[case["id"]] * video["video_s"]

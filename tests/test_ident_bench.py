@@ -140,6 +140,24 @@ def test_a_failed_line_is_recorded_and_the_others_continue(tmp_path):
     assert len(result["samples"]) == 14
 
 
+def test_liveportrait_falls_back_to_its_sample_when_the_portrait_has_no_face(tmp_path, monkeypatch):
+    """Un portrait peint sans visage détecté : la mesure se refait sur l'exemple livré avec LivePortrait."""
+    monkeypatch.setenv("LIVEPORTRAIT_HOME", str(tmp_path / "lp"))
+    made = tmp_path / "images" / ic.COMFY_CASE["id"] / f"{ic.PORTRAITS[0]['id']}-seed1_.png"
+    made.parent.mkdir(parents=True)
+    made.write_bytes(b"png")
+    seen = []
+
+    class NoFace(ident_case.SimEngine):
+        def first_run_warm(self, case, source, out):
+            seen.append(source)
+            if source == made:
+                raise RuntimeError("No face detected")
+
+    result = ident_case.run_liveportrait(NoFace(), ic.LP_CASES[0], tmp_path)
+    assert seen == [made, ident_case.lp_fallback()] and result["source"] == ic.LP_SOURCE_FALLBACK.split("/")[-1]
+
+
 def test_simulated_bench_runs_end_to_end_without_writing_media(tmp_path):
     out = tmp_path / "out"
     (out / "cases").mkdir(parents=True)
