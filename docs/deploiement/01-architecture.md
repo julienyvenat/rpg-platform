@@ -59,6 +59,12 @@ le collecteur, les sept services et le hub), `alertes` (sortie vers `api.pushove
 - **Observateurs** (rôle observateur, lot 0) : le hub tient les observateurs des campagnes (table `observer`, migration
   Alembic `0018`, aucune donnée existante touchée) ; la table les admet en lisant `GET /api/v1/sessions/{id}/observer`
   avec son jeton machine (contrat : `docs/observers.md` de rpg-hub). Aucun service, secret ni variable nouveaux.
+- **Capteur de bugs du signalement** (messages d'erreur guidés v1.1, lot 4) : le hub garde le numéro et l'état technique
+  de chaque signalement, et sa capture d'écran facultative (tables `reportcapture` et `reportcounter`, colonnes `number`
+  et `state` de `playerreport`, migration Alembic `0019` ; les signalements existants reçoivent un numéro). Captures de
+  2 Mo au plus, 5 par compte et par minute, purgées à 30 jours avec leur signalement : quelques dizaines de Mo au plus
+  dans la base `hub`, sauvegardés avec elle. Seule la session de l'admin les ouvre. Aucun service, secret ni variable
+  nouveaux (la version de l'écran est `RPG_VERSION`, déjà posée).
 - **Temps réel** : WebSocket de la table `/api/v1/sessions/{id}/ws`.
 - **Chat vocal** (CDC Chat vocal, lot 0) : le son passe directement d'un navigateur à l'autre (WebRTC, chiffré
   DTLS-SRTP) ; la table ne fait que relayer la signalisation par sa WebSocket et n'enregistre rien. Quand la connexion
@@ -81,7 +87,7 @@ celui du conteneur, jamais publié (Traefik seul y accède).
 
 | Service | Base et migrations | Point de santé | Données persistantes | Docs de déploiement du dépôt |
 |---|---|---|---|---|
-| hub | Postgres (`hub`) ; Alembic, dernière révision **0018** ; `rpg-hub db-upgrade` lancé par `rpg-hub-init` (et au démarrage) | `GET /healthz` (HEALTHCHECK Docker), port 8000 | `hub_data` → `/var/hub` : clés privées JWT, clé de chiffrement des secrets | `docker-smoke.md`, `identity.md`, `service-tokens.md` |
+| hub | Postgres (`hub`) ; Alembic, dernière révision **0019** ; `rpg-hub db-upgrade` lancé par `rpg-hub-init` (et au démarrage) | `GET /healthz` (HEALTHCHECK Docker), port 8000 | `hub_data` → `/var/hub` : clés privées JWT, clé de chiffrement des secrets | `docker-smoke.md`, `identity.md`, `service-tokens.md` |
 | rules | Aucune : SQLite en lecture seule reconstruite depuis `data/` au démarrage | `GET /healthz` ; HEALTHCHECK Docker sur `/api/v1/editions`, port 8000 | `rules_data` → `/var/lib/rpg-rules` (`RULES_STATE_DIR` : file de traduction `translations.sqlite`, sessions SSO `sso.sqlite`) ; jetons vérifiés contre `hub.<domaine>` (`RULES_ISSUER`) | `spec-v1.md`, `translations.md` |
 | codex | Postgres (`codex`, extension `vector`) ; schéma maison, version **13** ; `rpg-codex migrate` lancé par `rpg-codex-migrate`, contrôle `rpg-codex db-status` | `GET /healthz` (HEALTHCHECK Docker ; ne teste pas Postgres), port 8000 | `codex_data` → `/var/lib/rpg-codex` : sessions SSO | `docker.md`, `storage.md`, `migration-7-universe-ids.md` |
 | characters | SQLite (`characters.sqlite`, `rules-cache.sqlite`) ; tables créées au démarrage, pas de version | `GET /healthz` (HEALTHCHECK Docker), port **8002** | `characters_data` → `/var/lib/characters` | `docker.md`, `service-tokens.md` |
