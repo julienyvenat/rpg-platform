@@ -6,6 +6,9 @@ données, même fournisseur factice réactif. Elle couvre les critères 1 à 6 d
 critère 7 est le passage `garde-fous` de la démo de recette ([demo-de-recette.md](demo-de-recette.md)), plus la revue
 indépendante.
 
+Le banc de tests de manipulation du MJ IA (lot 9, v1.2, GF-26 à GF-28) est à part : il joue des attaques de joueurs
+avec Claude API, en préprod avant chaque mise en production ([banc-manipulation.md](banc-manipulation.md)).
+
 Code : `recette/test_garde_fous.py`, un test par étape, dans l'ordre du parcours. Données : `recette/phare-des-brumes.json`.
 La recette y ajoute le thème sensible du scénario et deux naufrageurs (bandits du SRD).
 

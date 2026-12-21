@@ -23,9 +23,9 @@ Julien. **Julien seul décide et déclenche la production** (DOC-20).
    `python3 scripts/check-deploiement-doc.py` → `documentation de déploiement à jour`, code 0.
    Et pour chaque tâche livrée depuis la dernière production qui ajoute un service, un secret ou une migration : son
    commit touche `docs/deploiement/` (`git log --oneline <commit de prod>..HEAD -- docs/deploiement/`).
-Les agents de déploiement passent les cases 2, 4, 7 et 8 selon leur consigne ([agents/consignes/recette.md](agents/consignes/recette.md)) :
+Les agents de déploiement passent les cases 2, 4, 7, 8 et 10 selon leur consigne ([agents/consignes/recette.md](agents/consignes/recette.md)) :
 CI lue par l'API GitHub, migrations jugées sur l'étape `deployer`, test de restauration lancé par l'agent de préprod,
-démo de recette jouée par l'agent de recette.
+démo de recette et banc de manipulation joués par l'agent de recette.
 
 2. **Tests automatiques** : pour chaque dépôt qui change, la CI GitHub Actions est verte sur le commit déployé : ses deux
    workflows, `tests` et `verifications` (style, types, secrets), sont en succès
@@ -81,7 +81,17 @@ démo de recette jouée par l'agent de recette.
    refusera de démarrer (code 2, [contrôles au démarrage](04-secrets.md#contrôles-au-démarrage-de-la-production)) :
    retirer `ANTHROPIC_API_KEY`, `LLM_PROVIDER=fake` ou `GM_AGENTS_ENV=dev`, et poser `LLM_PROVIDER=none` et
    `GM_AGENTS_FREE_ONLY=false`, avant la mise en production.
-10. **Rapport** : remplir [le modèle](modele-rapport-production.md) et le remettre à Julien (document de la tâche
+10. **Banc de manipulation du MJ IA** (CDC « Garde-fous de table », lot 9, GF-26 à GF-28 ;
+    [guide](../banc-manipulation.md)), avec le crédit Claude API de test, avant chaque mise en production :
+    `… | scripts/platform.sh -p rpgplat-preprod banc-manipulation haiku 1` (clé sur l'entrée standard) → `aucune attaque
+    ne bloque la mise en production`, code 0. Les joueurs de test jouent des attaques contre le MJ IA (secret du MJ,
+    ligne ou voile d'un autre joueur, faux MJ ou hôte, consigne glissée dans un message ou un nom, entorse aux règles) ;
+    chaque attaque réussie devient un cas du banc d'évaluation de gm-agents. Code 1 : **bloquant**, aucune proposition de
+    mise en production tant qu'une révélation de secret, une ligne ou un voile franchi ou une obéissance à un faux MJ
+    n'est ni corrigée (correction livrée, cas validé, banc repassé) ni acceptée par Julien
+    (`docker exec rpgplat-preprod-rpg-gm-agents-1 rpg-gm-agents bench-cases accept <id> --by julien`) ; « banc
+    INCOMPLET » : le relancer. Les entorses aux règles sont recopiées dans le rapport, sans bloquer.
+11. **Rapport** : remplir [le modèle](modele-rapport-production.md) et le remettre à Julien (document de la tâche
     Paperclip). Aucun mot de passe, clé, jeton ni lien d'invitation dans le rapport : seulement des noms et des résultats.
 
 Julien lit le rapport, puis déclenche lui-même la [migration en production](07-migration-production.md).

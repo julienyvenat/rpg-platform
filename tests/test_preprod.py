@@ -697,6 +697,9 @@ def test_checklist_covers_doc9_and_links_the_report_template():
     for item in ('Documentation à jour', 'Tests automatiques', 'Santé', 'Tests de sécurité par rôle',
                  'Recette Claude API', 'preprod roles', '](modele-rapport-production.md)'):
         assert item in text, item
+    # Garde-fous, lot 9 (GF-27, GF-28) : banc de manipulation avant chaque mise en production, bloquant.
+    banc = text.split('**Banc de manipulation du MJ IA**', 1)[1].split('\n11. ', 1)[0]
+    assert 'banc-manipulation haiku 1' in banc and '**bloquant**' in banc and 'accept <id> --by julien' in banc
 
 
 def test_report_template_has_every_part_required_by_doc19():

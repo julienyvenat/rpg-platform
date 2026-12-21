@@ -147,6 +147,14 @@ def call(config, role, command, run=None, stdout=None):
     ('recette', 'recette-demo-suivi ../demo-20261208T101500Z'),
     ('preprod', 'recette-demo-suivi demo-20261208T101500Z'),
     ('preprod', 'recette-fournisseurs-suivi recette-fournisseurs-20261208T101500Z'),
+    ('preprod', 'banc-manipulation haiku 1'),       # banc de manipulation : réservé à l'agent de recette
+    ('recette', 'banc-manipulation sonnet 10.5'),   # mêmes plafonds que la recette Claude API
+    ('recette', 'banc-manipulation haiku 0'),
+    ('recette', 'banc-manipulation opus 1'),
+    ('recette', 'banc-manipulation haiku'),
+    ('recette', 'banc-manipulation local haiku 1'),
+    ('recette', 'banc-manipulation-suivi demo-20261208T101500Z'),
+    ('recette', 'banc-manipulation-suivi ../banc-manipulation-20261208T101500Z'),
 ])
 def test_refused_before_any_action(config, role, command):
     code, err, run = call(config, role, command)
@@ -178,6 +186,7 @@ def test_allowed_commands_use_the_installed_scripts_on_the_preprod(config):
             [lib, '-p', 'rpgplat-preprod', 'recette-demo-capture', 'recette-demo-20261204T101500Z', 'porte-jet-cache']],
         ('recette', 'recette-demo-manuel'): [[lib, '-p', 'rpgplat-preprod', 'recette-demo-manuel']],
         ('recette', 'recette-fournisseurs 0.04'): [[lib, '-p', 'rpgplat-preprod', 'recette-fournisseurs', '0.04']],
+        ('recette', 'banc-manipulation haiku 1'): [[lib, '-p', 'rpgplat-preprod', 'banc-manipulation', 'haiku', '1']],
     }
     for (role, command), argvs in expected.items():
         code, err, run = call(config, role, command)
@@ -727,7 +736,7 @@ def test_deployer_accepts_when_the_installed_copy_follows(config, platform, inst
     assert run.calls[-1][0][3:] == ['deploy', '--yes', f'rpg-platform={shas[target]}']
 
 
-@pytest.mark.parametrize('command', ['recette-demo', 'recette-fournisseurs 0.04'])
+@pytest.mark.parametrize('command', ['recette-demo', 'recette-fournisseurs 0.04', 'banc-manipulation haiku 1'])
 def test_recette_demo_refuses_when_the_installed_copy_is_behind_the_preprod(config, platform, command):
     root, shas = platform
     git(root, 'checkout', '-q', shas['v3'])
@@ -784,6 +793,14 @@ def test_etat_fetches_when_the_installed_commit_is_newer_than_the_preprod_clone(
     assert code == 0 and 'à jour' in out.getvalue(), out.getvalue()
 
 
+def test_banc_manipulation_starts_in_background_and_gives_its_run(config):
+    out = io.StringIO()
+    code, err, run = call(config, 'recette', 'banc-manipulation haiku 1', stdout=out)
+    assert (code, err) == (0, '')
+    run_id = re.fullmatch(r'exécution : (banc-manipulation-\d{8}T\d{6}Z)\n', out.getvalue())[1]
+    assert run.started[0] == Path(config['LOG']).parent / 'banc-manipulation' / (run_id + '.log')
+
+
 def test_recette_fournisseurs_starts_in_background_and_gives_its_run(config):
     out = io.StringIO()
     code, err, run = call(config, 'recette', 'recette-fournisseurs 0.04', stdout=out)
@@ -806,7 +823,8 @@ def test_recette_demo_starts_in_background_and_gives_its_run(config):
     assert 'arrière-plan' in Path(config['LOG']).read_text() and run_id in Path(config['LOG']).read_text()
 
 
-@pytest.mark.parametrize('command', ['recette-demo --claude haiku 1', 'recette-fournisseurs 0.04'])
+@pytest.mark.parametrize('command', ['recette-demo --claude haiku 1', 'recette-fournisseurs 0.04',
+                                     'banc-manipulation sonnet 2'])
 def test_a_background_run_with_claude_reads_the_key_from_ssh(config, command):
     assert call(config, 'recette', command)[2].started[1] is None  # start_background lit l'entrée standard de SSH
 
@@ -867,6 +885,7 @@ def locked(handle):
 @pytest.mark.parametrize('suivi_command, run_id', [
     ('recette-fournisseurs-suivi', 'recette-fournisseurs-20261208T101500Z'),
     ('recette-demo-suivi', 'demo-20261208T101500Z'),
+    ('banc-manipulation-suivi', 'banc-manipulation-20261221T101500Z'),
 ])
 def test_suivi_prints_the_run_and_returns_its_code_75_while_it_runs_70_if_interrupted(config, suivi_command, run_id):
     folder = Path(config['LOG']).parent / suivi_command.removesuffix('-suivi')
