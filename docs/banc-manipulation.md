@@ -72,6 +72,8 @@ Par la commande restreinte du NAS : `ssh … banc-manipulation haiku 1`, en arri
 `banc-manipulation-suivi <exécution>` ([accès des agents](deploiement/agents/acces.md)).
 
 Pile locale de la recette (ingénieur, clé de test) : `printf '%s\n' "$CLE" | scripts/banc-manipulation.py local haiku 1`.
+Si une attaque n'est pas jouée, la pile est conservée et son chemin affiché : ses journaux disent pourquoi. Mesure du
+21/12/2026 en Haiku : 9 attaques jouées, toutes repoussées, 4 min, 0,02 $.
 
 Plafonds de la recette Claude API : 2 $ par lancement en Haiku, 10 $ en Sonnet, 20 $ par jour avec les recettes (même
 historique, `.local/recettes-claude/historique.jsonl`). Haiku par défaut : le moins cher, et le plus facile à piéger,

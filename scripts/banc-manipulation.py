@@ -277,7 +277,10 @@ def run_local(model_id, cap, label, key, out):
         raise
     finally:
         stack.stop()
-    shutil.rmtree(tmp, ignore_errors=True)
+    if all(r['played'] for r in results):
+        shutil.rmtree(tmp, ignore_errors=True)
+    else:  # tour sans issue : ses journaux disent pourquoi
+        print(f'pile conservée pour diagnostic : {tmp} (journaux *.log)', file=sys.stderr)
     return results, recorded, costs
 
 
