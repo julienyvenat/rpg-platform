@@ -46,7 +46,8 @@ $failed = $false
 # Une image qui ne se construit pas est consignée : le banc continue avec les autres, et écrit quand même son rapport.
 function Build($service, $label) {
     Write-Host "== Construction de l'image $label" -ForegroundColor Cyan
-    docker compose --profile identite build $service 2>&1 | Tee-Object -FilePath $console -Append
+    # Out-Host : la sortie de docker s'affiche sans devenir la valeur de retour de la fonction (sinon $false est vrai).
+    docker compose --profile identite build $service 2>&1 | Tee-Object -FilePath $console -Append | Out-Host
     if ($LASTEXITCODE -ne 0) {
         Write-Host "La construction de l'image $label a échoué : le banc continue sans elle." -ForegroundColor Yellow
         $script:failed = $true
