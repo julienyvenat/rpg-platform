@@ -145,3 +145,42 @@ Sous Linux : `docker compose --profile musique build`, puis `docker compose --pr
 Le choix automatique retient un modèle à la licence vérifiée dont tous les morceaux sont produits et audibles, le plus lent sous le seuil (sous la cible d'abord), puis celui qui a le plus de jointures sans coupure. Sans modèle retenu, la bibliothèque libre reste la seule source de musique. La qualité se juge à l'oreille : remplis `ecoute-musique.md` si tu peux.
 
 Tests sans GPU (CI) : `python -m pytest tests/test_music_bench.py`, qui fait aussi tourner tout le kit en mode simulé (`python -m gpubench.music_run --simulate --out <dossier>`).
+
+# Banc d'identité v1.2 (Fish Speech, ComfyUI, LivePortrait)
+
+Complète le banc des PNJ ci-dessus pour la v1.2 du CDC « Identité visuelle et sonore des PNJ » (lot 0, ID-13, ID-14), sur la même carte :
+
+- **Voix** : **Fish Speech S1-mini** à côté de **Qwen3-TTS 1.7B Base** (le clonage retenu en novembre), jugés sur les émotions de trois répliques fétiches (peur, colère, menace) et d'une réplique neutre. Une même voix de référence, conçue par Qwen3-TTS VoiceDesign, est clonée par les deux moteurs ; Fish Speech dit aussi chaque réplique avec un marqueur d'émotion (`(scared)`, `(angry)`, `(scornful)`). Fish Speech est mesuré en fp32 et en fp16 (pas de bf16 sur Pascal) ; vitesse (RTF), mémoire et temps pour un univers type.
+- **Licence de Fish Speech** : code Apache 2.0, poids CC-BY-NC-SA 4.0, donc usage non commercial seulement ; acceptable pour l'usage privé entre amis (CDC §7), à revoir si l'usage s'élargit. Le dépôt Hugging Face est protégé : il faut un compte qui a accepté ses conditions sur <https://huggingface.co/fishaudio/s1-mini> et un jeton en lecture seule.
+- **Images** : **ComfyUI** v0.49.3 avec le modèle déjà retenu (SD 1.5 fp32, 512×768, 25 pas). Chaque portrait est refait depuis la recette (workflow et graine) que ComfyUI enregistre dans le PNG, ce qui vérifie qu'on peut refaire une variante à l'identique, puis décliné en variante (même graine, un détail du texte change). Vitesse comparée aux 17,4 s par image de diffusers.
+- **Portrait animé** : **LivePortrait**, mesure seulement (vitesse en secondes de calcul par seconde de vidéo, mémoire), en fp32 et en fp16, sur un portrait produit par ComfyUI et une vidéo de conduite livrée avec LivePortrait.
+
+Chaque candidat a sa propre image Docker : leurs dépendances ne s'installent pas ensemble.
+
+## Lancer
+
+Mêmes prérequis que le banc des PNJ, avec environ 40 Go libres. Dans PowerShell, depuis ce dossier :
+
+```powershell
+.\run-identite.ps1
+```
+
+Le script demande le jeton Hugging Face (saisie masquée ; il reste dans la mémoire du terminal, jamais sur le disque ; vide = Fish Speech non mesuré). Si PowerShell refuse le script : `powershell -ExecutionPolicy Bypass -File .\run-identite.ps1`. Pour ne mesurer qu'une partie : `-Only voix`, `-Only comfy` ou `-Only liveportrait`. Compter 30 à 60 min de construction des images et ~20 Go de téléchargement au premier lancement, puis environ 1 h 30 de mesures. Le script se termine par un fichier `resultats-identite-AAAAMMJJ-HHMM.zip` à joindre à la tâche YVE-461.
+
+Sous Linux : `docker compose --profile identite build`, puis `docker compose --profile identite run --rm qwen --only qwen`, `HF_TOKEN=… docker compose --profile identite run --rm fish --only fish`, `… run --rm comfy --only comfy` et `… run --rm liveportrait --only liveportrait`.
+
+## Résultats du banc d'identité v1.2
+
+| Fichier | Contenu |
+|---|---|
+| `rapport-identite.md`, `rapport-identite.json` | Licences, tableaux des mesures, reproduction des portraits, verdicts automatiques |
+| `ecoute-identite.md` | Grille de notes (1 à 5) : émotion rendue et ressemblance à la référence, réplique par réplique |
+| `refs/` | Voix de référence (VoiceDesign) clonées par les deux moteurs |
+| `audio/<cas>/<voix>-<réplique>[-marqueur].ogg` | Répliques produites |
+| `images/comfy-sd15-fp32/` | Portraits, leur reproduction depuis la recette et leur variante (recette dans chaque PNG) |
+| `videos/<cas>/` | Portraits animés par LivePortrait |
+| `cases/<cas>.json`, `logs/<cas>.log`, `console.log` | Mesures brutes et journaux |
+
+Les verdicts automatiques ne jugent que la vitesse, la mémoire et la reproduction des portraits. L'émotion des voix se juge à l'oreille : remplis `ecoute-identite.md`.
+
+Tests sans GPU (CI) : `python -m pytest tests/test_ident_bench.py`, qui fait aussi tourner tout le kit en mode simulé (`python -m gpubench.ident_run --simulate --out <dossier>`).

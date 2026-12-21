@@ -50,5 +50,51 @@ services:
     shm_size: 4gb
     volumes: *music-volumes
 
+  # Banc d'identité v1.2 (run-identite.ps1) : Fish Speech, ComfyUI et LivePortrait ont chacun leur image.
+  # La première étape (voix de référence et clonage Qwen3-TTS) tourne dans l'image du banc des PNJ.
+  qwen:
+    profiles: [identite]
+    build: .
+    image: rpg-gpu-bench:local
+    entrypoint: ["python3", "-m", "gpubench.ident_run", "--out", "/resultats"]
+    deploy: *gpu
+    shm_size: 4gb
+    volumes: &identite-volumes
+      - ./resultats-identite:/resultats
+      - hf-cache:/cache
+
+  fish:
+    profiles: [identite]
+    build:
+      context: .
+      dockerfile: Dockerfile.fish
+    image: rpg-gpu-bench-fish:local
+    deploy: *gpu
+    shm_size: 4gb
+    # Dépôt Hugging Face de Fish Speech protégé : jeton saisi par run-identite.ps1, jamais écrit sur le disque.
+    environment:
+      - HF_TOKEN
+    volumes: *identite-volumes
+
+  comfy:
+    profiles: [identite]
+    build:
+      context: .
+      dockerfile: Dockerfile.comfy
+    image: rpg-gpu-bench-comfy:local
+    deploy: *gpu
+    shm_size: 4gb
+    volumes: *identite-volumes
+
+  liveportrait:
+    profiles: [identite]
+    build:
+      context: .
+      dockerfile: Dockerfile.liveportrait
+    image: rpg-gpu-bench-liveportrait:local
+    deploy: *gpu
+    shm_size: 4gb
+    volumes: *identite-volumes
+
 volumes:
   hf-cache:
