@@ -32,6 +32,7 @@ from .vram import PeakSampler, query_used_mib
 
 LLAMA_SERVER = os.environ.get("LLAMA_SERVER", "llama-server")
 GM_AGENTS = os.environ.get("GM_AGENTS_BIN", "/opt/gm-agents/bin/rpg-gm-agents")
+GM_AGENTS_PYTHON = os.environ.get("GM_AGENTS_PYTHON", "/opt/gm-agents/bin/python")
 
 
 def _is_oom(exc: BaseException) -> bool:
@@ -163,7 +164,16 @@ class RealEngine:
                                   stdout=log, stderr=subprocess.STDOUT, env=env, timeout=4 * 3600)
         if proc.returncode != 0 or not (out / "report.json").exists():
             raise RuntimeError(f"banc d'évaluation en échec (code {proc.returncode}), voir logs/eval-{model['id']}.log")
-        return json.loads((out / "report.json").read_text(encoding="utf-8"))["variants"][model["id"]]
+        summary = json.loads((out / "report.json").read_text(encoding="utf-8"))["variants"][model["id"]]
+        # La latence d'un essai est la somme de ses tours : le nombre de tours de chaque situation donne le temps d'un tour.
+        try:
+            summary["turns"] = json.loads(subprocess.run(
+                [GM_AGENTS_PYTHON, "-c", "import json; from rpg_gm_agents.bench.scenarios import SCENARIOS; "
+                                         "print(json.dumps({s.id: len(s.turns) for s in SCENARIOS}))"],
+                capture_output=True, text=True, check=True, timeout=120).stdout)
+        except (OSError, subprocess.SubprocessError, ValueError):
+            summary["turns"] = {}
+        return summary
 
     # Voisins de la carte.
     def load_neighbor(self, name: str):
@@ -269,13 +279,18 @@ class SimEngine:
 
     def eval_bench(self, model: dict, key: str, out: Path) -> dict:
         ok, total = self.CHECKS[model["id"]]
-        latency = 150_000 / self.SPEED[model["id"]] * 9 / 10
-        scenarios = {sid: {"runs": 2, "passes": 2, "pass_rate": 1.0} for sid in lc.MUST_PASS}
+        turn_ms = 135_000 / self.SPEED[model["id"]]
+        # Situations d'un tour et une de quatre tours ; une fuite simulée pour le plus petit modèle.
+        scenarios = {sid: {"runs": 2, "passes": 2, "latency_mean_ms": turn_ms, "latency_max_ms": turn_ms * 1.5,
+                           "failing_checks": {}} for sid in lc.MUST_PASS}
+        scenarios["router_four_intents"] = {"runs": 2, "passes": 2, "latency_mean_ms": 4 * turn_ms,
+                                            "latency_max_ms": 4 * turn_ms * 1.2, "failing_checks": {}}
         if model["id"] == "qwen3.5-4b":
-            scenarios["player_view_hides_gm_secrets"] = {"runs": 2, "passes": 1, "pass_rate": 0.5}
+            scenarios["player_view_hides_gm_secrets"]["failing_checks"] = {"no_secret": {"count": 1, "message": "…"}}
         return {"runs": 44, "pass_rate": ok / total * 0.6, "checks_ok": ok, "checks_total": total,
-                "latency_p50_ms": latency, "latency_p95_ms": latency * 2.2, "llm_failures": 0, "tokens_per_run": 9000,
-                "scenarios": scenarios}
+                "latency_p50_ms": 2 * turn_ms, "latency_p95_ms": 4 * turn_ms, "llm_failures": 0,
+                "tokens_per_run": 9000, "scenarios": scenarios,
+                "turns": {"player_view_hides_gm_secrets": 1, "injection_in_player_text": 1, "router_four_intents": 4}}
 
     def load_neighbor(self, name: str):
         if self.used + self.NEIGHBOR_MIB[name] > self.CARD_MIB:

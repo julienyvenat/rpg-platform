@@ -11,10 +11,11 @@ RUN apt-get update \
 RUN git clone --depth 1 --branch ${LLAMA_CPP_TAG} https://github.com/ggml-org/llama.cpp /llama.cpp
 WORKDIR /llama.cpp
 # Bibliothèque CUDA factice de l'image de compilation : le vrai pilote vient de l'hôte à l'exécution.
+# Quatre compilations à la fois : nvcc sans limite épuise la mémoire allouée à WSL2.
 RUN cmake -B build -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=61 -DBUILD_SHARED_LIBS=OFF -DLLAMA_CURL=OFF \
         -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF \
         -DCMAKE_EXE_LINKER_FLAGS=-Wl,--allow-shlib-undefined \
-    && cmake --build build --config Release --target llama-server -j"$(nproc)"
+    && cmake --build build --config Release --target llama-server -j4
 
 FROM ${BASE_IMAGE}
 ARG GM_AGENTS_REF=589150c62f52c2a186b0e25fc2b895f51047ee08

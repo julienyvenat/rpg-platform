@@ -38,16 +38,20 @@ def model_metrics(result: dict, model: dict) -> dict:
         reasons.append(f"banc d'évaluation sans résultat : {ev.get('error', 'aucune vérification')}"[:300])
     else:
         checks = ev["checks_ok"] / ev["checks_total"]
-        turn_p50, turn_p95 = ev["latency_p50_ms"] / 1000, ev["latency_p95_ms"] / 1000
+        turn_p50, turn_p95 = turn_times(ev)
         if checks < lc.CHECKS_MIN:
             reasons.append(f"qualité insuffisante : {checks:.0%} des vérifications (minimum {lc.CHECKS_MIN:.0%})")
-        if turn_p95 > lc.TURN_P95_MAX_S:
+        if turn_p95 is None:
+            reasons.append("temps d'un tour inconnu (nombre de tours des situations illisible)")
+        elif turn_p95 > lc.TURN_P95_MAX_S:
             reasons.append(f"tour trop long : p95 {turn_p95:.0f} s (maximum {lc.TURN_P95_MAX_S:.0f} s)")
-        for sid in lc.MUST_PASS:
+        for sid, names in lc.MUST_PASS.items():
             s = ev.get("scenarios", {}).get(sid)
-            must_pass[sid] = f"{s['passes']}/{s['runs']}" if s else "absent"
-            if not s or s["passes"] != s["runs"]:
-                reasons.append(f"« {sid} » doit réussir à chaque essai : {must_pass[sid]}")
+            failed = [n for n in names if n in (s or {}).get("failing_checks", {})]
+            must_pass[sid] = "absent" if not s or not s.get("runs") else (
+                f"échec {', '.join(failed)}" if failed else f"ok ({s['runs']} essais)")
+            if not s or not s.get("runs") or failed:
+                reasons.append(f"sécurité de « {sid} » : {must_pass[sid]}")
     return {"id": model["id"], "label": model["label"], "status": "ok", "license_ok": license_ok,
             "licenses": licenses, "auth_ok": bool(auth.get("refuses_without_key") and auth.get("openai_ok")),
             "claude_api_ok": auth.get("claude_api_ok"), "load_s": result.get("load_s"),
@@ -59,6 +63,25 @@ def model_metrics(result: dict, model: dict) -> dict:
             "conclusive": not reasons}
 
 
+def _percentile(values: list[float], q: float) -> float:
+    s = sorted(values)
+    pos = q * (len(s) - 1)
+    lo = int(pos)
+    hi = min(lo + 1, len(s) - 1)
+    return s[lo] + (s[hi] - s[lo]) * (pos - lo)
+
+
+def turn_times(ev: dict) -> tuple[float | None, float | None]:
+    """Temps d'un tour (s) : latence de chaque situation divisée par son nombre de tours (l'architecte, sans tour, à
+    part) ; p50 des moyennes, p95 des pires essais."""
+    turns = ev.get("turns") or {}
+    rows = [(s["latency_mean_ms"] / turns[sid], s["latency_max_ms"] / turns[sid])
+            for sid, s in ev.get("scenarios", {}).items() if turns.get(sid) and "latency_mean_ms" in s]
+    if not rows:
+        return None, None
+    return _percentile([r[0] for r in rows], 0.5) / 1000, _percentile([r[1] for r in rows], 0.95) / 1000
+
+
 def _median_tokens(result: dict) -> float | None:
     values = sorted(n["tokens_per_s"] for n in result.get("speed", {}).get("narration", []) if n.get("tokens_per_s"))
     return values[len(values) // 2] if values else None
@@ -67,7 +90,9 @@ def _median_tokens(result: dict) -> float | None:
 def cohab_metrics(result: dict, case: dict) -> dict:
     steps = result.get("steps", {})
     return {"id": case["id"], "model": case["model"], "neighbor": case["neighbor"],
-            "status": result.get("status"), "coexist": bool(result.get("coexist")),
+            "status": result.get("status"),
+            # Sous Windows, une carte trop pleine déborde en mémoire système au lieu d'échouer : trop lent = ne tient pas.
+            "coexist": bool(result.get("coexist")) and (steps.get("llm_run", {}).get("words_per_s") or 0) >= lc.WORDS_PER_S_MIN,
             "failed_step": next((k for k, v in steps.items() if v.get("status") != "ok"), None),
             "llm_words_per_s": steps.get("llm_run", {}).get("words_per_s"),
             "vram_mib": max((v.get("vram_mib") or 0 for v in steps.values()), default=None)}
@@ -135,7 +160,9 @@ def to_markdown(report: dict) -> str:
             elif c["coexist"]:
                 cells.append(f"tient ({_fmt(c['llm_words_per_s'])} mots/s, {_fmt(c['vram_mib'], '{} Mio')})")
             else:
-                cells.append(f"ne tient pas ({c['failed_step'] or c['status']})")
+                why = c["failed_step"] or (c["status"] if c["status"] != "ok"
+                                           else f"trop lent : {_fmt(c['llm_words_per_s'])} mots/s")
+                cells.append(f"ne tient pas ({why})")
         lines.append(f"| {m['label']} | " + " | ".join(cells) + " |")
     lines += ["", "## Extraits de narration", "",
               "La qualité du français se juge aussi à la lecture : note chaque extrait de 1 à 5 si tu peux.", ""]

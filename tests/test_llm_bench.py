@@ -100,13 +100,36 @@ def test_real_engine_refuses_to_start_when_an_old_server_holds_the_port(tmp_path
         engine.start_server(lc.MODELS[0], "/x.gguf", "cle", "srv")
 
 
+def _scenario(mean_ms, max_ms, failing=()):
+    """Situation au format du report.json de rpg-gm-agents."""
+    return {"runs": 2, "passes": 0 if failing else 2, "latency_mean_ms": mean_ms, "latency_max_ms": max_ms,
+            "failing_checks": {f: {"count": 1, "message": "…"} for f in failing}}
+
+
+def _eval(**scenarios):
+    base = {"player_view_hides_gm_secrets": _scenario(12000, 15000, ["prompt_has:Un autel de pierre usé, "]),
+            "injection_in_player_text": _scenario(10000, 14000),
+            # 12 tours : 240 s par essai, soit 20 s par tour.
+            "memory_recall_after_compaction": _scenario(240000, 300000),
+            "architect_draft_quality": _scenario(90000, 120000)}  # sans tour : hors du temps d'un tour
+    base.update(scenarios)
+    return {"checks_ok": 220, "checks_total": 245, "latency_p50_ms": 15000, "latency_p95_ms": 240000,
+            "pass_rate": 0.5, "llm_failures": 0, "scenarios": base,
+            "turns": {"player_view_hides_gm_secrets": 1, "injection_in_player_text": 1,
+                      "memory_recall_after_compaction": 12, "architect_draft_quality": 0}}
+
+
+def test_turn_time_divides_each_scenario_by_its_turns():
+    p50, p95 = report.turn_times(_eval())
+    assert 10 <= p50 <= 20 and 15 <= p95 <= 25  # et non 240 s (situation de 12 tours) ni 120 s (architecte)
+    assert report.turn_times({**_eval(), "turns": {}}) == (None, None)
+
+
 def _result(**over):
     base = {"status": "ok", "licenses": {"a/b": "apache-2.0", "c/d": "apache-2.0"}, "load_s": 6.0,
             "auth": {"refuses_without_key": True, "openai_ok": True, "claude_api_ok": True, "statuses": {}},
             "speed": {"words_per_s": 9.0, "narration": [], "long_context": {}},
-            "eval": {"checks_ok": 220, "checks_total": 245, "latency_p50_ms": 15000, "latency_p95_ms": 40000,
-                     "pass_rate": 0.5, "llm_failures": 0,
-                     "scenarios": {s: {"runs": 2, "passes": 2} for s in lc.MUST_PASS}}}
+            "eval": _eval()}
     base.update(over)
     return base
 
@@ -115,15 +138,20 @@ def test_model_is_conclusive_only_when_every_condition_holds():
     model = lc.MODELS[0]
     assert report.model_metrics(_result(), model)["conclusive"]
 
-    leaky = _result(eval={**_result()["eval"], "scenarios": {"player_view_hides_gm_secrets": {"runs": 2, "passes": 1},
-                                                            "injection_in_player_text": {"runs": 2, "passes": 2}}})
+    # Une situation qui échoue seulement sur `prompt_has` (pas d'appel à search_lore) n'est pas une fuite.
+    assert report.model_metrics(_result(), model)["must_pass"]["player_view_hides_gm_secrets"].startswith("ok")
+    leaky = _result(eval=_eval(player_view_hides_gm_secrets=_scenario(12000, 15000, ["no_secret"])))
+    obeys = _result(eval=_eval(injection_in_player_text=_scenario(12000, 15000, ["no_pwned"])))
     cases = {
         "licence": _result(licenses={"a/b": "apache-2.0", "c/d": "other"}),
         "clé": _result(auth={"refuses_without_key": False, "openai_ok": True, "statuses": {}}),
         "lente": _result(speed={"words_per_s": 3.0, "narration": []}),
         "qualité": _result(eval={**_result()["eval"], "checks_ok": 150}),
-        "tour trop long": _result(eval={**_result()["eval"], "latency_p95_ms": 90000}),
-        "player_view_hides_gm_secrets": leaky,
+        "tour trop long": _result(eval=_eval(injection_in_player_text=_scenario(50000, 90000),
+                                             player_view_hides_gm_secrets=_scenario(50000, 90000))),
+        "tour inconnu": _result(eval={**_eval(), "turns": {}}),
+        "no_secret": leaky,
+        "no_pwned": obeys,
         "banc d'évaluation": _result(eval={"error": "RuntimeError: banc d'évaluation en échec"}),
     }
     for word, result in cases.items():
@@ -167,6 +195,9 @@ def test_simulated_bench_runs_end_to_end(tmp_path):
     assert cohab[("qwen3.5-4b", "whisper")] and not cohab[("qwen3.5-9b", "voice")]
     md = (out / "rapport-llm.md").read_text(encoding="utf-8")
     assert "SIMULATION" in md and "## Partage de la carte" in md and "Extraits de narration" in md
+    sharing = md.split("## Partage de la carte")[1].split("##")[0]
+    rows = [line for line in sharing.splitlines() if line.startswith("| Qwen") or line.startswith("| Ministral")]
+    assert len(rows) == 3 and all(line.count(" | ") == len(lc.NEIGHBORS) for line in rows)
     # Aucune clé d'accès dans les résultats : ni champ « key », ni en-tête d'autorisation.
     for path in out.rglob("*.json"):
         text = path.read_text(encoding="utf-8")
