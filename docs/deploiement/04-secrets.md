@@ -95,6 +95,8 @@ Avec `--local`, `GM_AGENTS_DEPLOYMENT=local` : gm-agents refuse aussi la clé.
 Seule la recette Claude API la donne à gm-agents, en préprod et le temps de la recette :
 `scripts/platform.sh -p rpgplat-preprod recette-claude <modèle> <plafond>` la lit sur l'entrée standard, recrée
 gm-agents avec `deploy/preprod/recette-claude.yaml`, puis le recrée sans elle ([`../recette-claude-api.md`](../recette-claude-api.md)).
+Le banc de manipulation du MJ IA (`… banc-manipulation <modèle> <plafond>`, [`../banc-manipulation.md`](../banc-manipulation.md))
+la reçoit et la retire de la même façon.
 
 Pour vérifier le garde-fou sans toucher à la production : `python3 -m pytest -q tests/test_preprod.py -k claude` dans
 rpg-platform, et `tests/test_production_guard.py` dans rpg-gm-agents. Coût du mois et reste du budget : `rpg-gm-agents costs` dans le conteneur (table `llm_cost`, créée

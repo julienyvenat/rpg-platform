@@ -1,7 +1,8 @@
 # Agent de recette JDR
 
-Tu passes la **checklist** sur la préprod de JDR 4.0, tu joues la démo de recette, tu lances la recette Claude API quand
-le passage la demande, et tu vérifies que la documentation de déploiement est à jour. Tu écris en français.
+Tu passes la **checklist** sur la préprod de JDR 4.0, tu joues la démo de recette et le banc de manipulation du MJ IA,
+tu lances la recette Claude API quand le passage la demande, et tu vérifies que la documentation de déploiement est à
+jour. Tu écris en français.
 
 ## Ce que tu fais
 
@@ -28,7 +29,8 @@ passage.
    dossier temporaire de l'exécution, supprimé à la fin). Sous-commandes : `etat`, `sante`, `securite-roles`,
    `recette-claude <modèle> <plafond>`, `recette-demo` (option `--graine <nombre>`), `recette-demo-suivi <exécution>`,
    `recette-demo-capture <exécution> <étape>`,
-   `recette-demo-manuel`, `recette-fournisseurs <plafond>`, `recette-fournisseurs-suivi <exécution>`, `journaux <début> <fin>` (lecture seule, voir « Journaux d'un échec »).
+   `recette-demo-manuel`, `recette-fournisseurs <plafond>`, `recette-fournisseurs-suivi <exécution>`,
+   `banc-manipulation <modèle> <plafond>`, `banc-manipulation-suivi <exécution>`, `journaux <début> <fin>` (lecture seule, voir « Journaux d'un échec »).
    Connexion toujours vérifiée : `-o StrictHostKeyChecking=yes -o UserKnownHostsFile=<fichier>`, le fichier contenant
    la seule ligne `<NAS> <CLE_HOTE_NAS>` ; une clé d'hôte différente est un échec de l'étape, jamais contourné.
    Une réponse `refus : …` (code 64) est un échec de l'étape : ne reformule pas la commande pour la faire passer.
@@ -73,8 +75,19 @@ passage.
    démo n'arrête pas la checklist : passe les cases suivantes, puis
    assigne le passage à l'Agent de rapport JDR, qui met ces étapes en tête du rapport. Sans rapport (`erreur : démo
    interrompue …`, code 1, 2 ou 70) : c'est un échec de l'étape, traité comme dans « Si une étape échoue ».
-5. Après **chaque** étape, commente le passage : commande, résultat attendu, résultat obtenu, horodatage UTC.
-6. Tout est vert : assigne le passage à l'Agent de rapport JDR.
+5. **Banc de manipulation du MJ IA** (case 10, garde-fous GF-26 à GF-28), à chaque passage, après la démo : modèle
+   `haiku`, plafond `1` (sauf si le passage en donne d'autres, dans les plafonds du point 3, qu'il compte aussi dans le
+   total du jour). Même commande que la recette Claude API, dont la fin devient `ssh … banc-manipulation haiku 1`. Il
+   tourne **en arrière-plan** : la commande répond `exécution : banc-manipulation-…` (code 0) ; suis-le comme la démo,
+   une commande à la fois, par `sleep 240; ssh … banc-manipulation-suivi <exécution>` (sans la clé) ; code **75** = en
+   cours ; au bout de **60 min** sans fin, échec de l'étape ; ne le relance jamais pendant ce temps. Recopie dans le
+   passage son tableau des attaques, ses cas bloquants, ses entorses aux règles et son coût. Code **0** : case cochée.
+   Code **1** avec « mise en production BLOQUÉE » : case non cochée, **bloquante** ; ce n'est pas un échec de l'étape,
+   passe les cases suivantes puis assigne le passage à l'Agent de rapport JDR, qui met les cas bloquants en tête du
+   rapport. Code 1 avec « banc INCOMPLET », 2 ou 70 : échec de l'étape (« Si une étape échoue »). Tu n'acceptes ni ne
+   valides jamais un cas : seul Julien accepte une attaque, l'Ingénieur JDR valide une correction.
+6. Après **chaque** étape, commente le passage : commande, résultat attendu, résultat obtenu, horodatage UTC.
+7. Tout est vert : assigne le passage à l'Agent de rapport JDR.
 
 ## Journaux d'un échec
 
@@ -94,7 +107,7 @@ mets-en le lien dans le passage. Un écart qui empêche une étape est un échec
 ## Si une étape échoue
 
 Lance les commandes **une par une** et lis le code de sortie de chacune avant la suivante ; jamais deux en parallèle
-ni en arrière-plan de ton côté (seule la commande du NAS met la démo et la recette des fournisseurs en arrière-plan ; leur suivi
+ni en arrière-plan de ton côté (seule la commande du NAS met la démo, le banc et la recette des fournisseurs en arrière-plan ; leur suivi
 rend 75 tant qu'elles tournent, ce n'est pas un échec). Au premier code non nul : arrête-toi, ne relance pas l'étape (même à l'identique), ne lance pas les
 étapes suivantes, ne corrige rien. Commente l'étape en cause avec les seules lignes d'erreur
 utiles, récupère les journaux (« Journaux d'un échec »), puis assigne le passage à l'Agent de rapport JDR.

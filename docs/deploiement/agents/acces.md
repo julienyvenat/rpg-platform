@@ -115,7 +115,7 @@ Paperclip, ou y copier un `.env`. L'accès à Docker vaut un accès administrate
 | Clé | Rôle passé à la commande | Sous-commandes autorisées |
 |---|---|---|
 | clé préprod | `preprod` | `etat`, `sauvegarder`, `deployer <dépôt>=<commit>…`, `donnees-de-test`, `sante`, `test-restauration`, `remettre <sauvegarde>`, `journaux <début> <fin>` |
-| clé recette | `recette` | `etat`, `sante`, `securite-roles`, `recette-claude <modèle> <plafond>`, `recette-demo [--graine <n>] [--casser <étape>] [--claude <modèle> <plafond>]`, `recette-demo-suivi <exécution>`, `recette-demo-capture <exécution> <étape>`, `recette-demo-manuel`, `recette-fournisseurs <plafond>`, `recette-fournisseurs-suivi <exécution>`, `journaux <début> <fin>` |
+| clé recette | `recette` | `etat`, `sante`, `securite-roles`, `recette-claude <modèle> <plafond>`, `recette-demo [--graine <n>] [--casser <étape>] [--claude <modèle> <plafond>]`, `recette-demo-suivi <exécution>`, `recette-demo-capture <exécution> <étape>`, `recette-demo-manuel`, `recette-fournisseurs <plafond>`, `recette-fournisseurs-suivi <exécution>`, `banc-manipulation <modèle> <plafond>`, `banc-manipulation-suivi <exécution>`, `journaux <début> <fin>` |
 
 `remettre <sauvegarde>` prend un nom `rpgplat-preprod-AAAAMMJJTHHMMSS` de `$PREPROD/backups/` (aucun chemin) et
 restaure cette sauvegarde **de la préprod**, chiffrée aussi pour la paire age propre à la préprod : son identité privée
@@ -137,6 +137,11 @@ fin, même si la connexion SSH est coupée : aucune autre commande à verrou ne 
 `recette-fournisseurs-suivi <exécution>` (lecture seule, sans verrou) affiche sa sortie, gardée dans
 `/var/log/rpg-preprod/recette-fournisseurs/<exécution>.log`, et rend son code : celui de la recette quand la dernière
 ligne est `fin : code N`, **75** tant qu'elle tourne, **70** si elle s'est arrêtée sans fin (NAS redémarré, processus tué).
+`banc-manipulation <haiku|sonnet> <plafond>` (banc de manipulation du MJ IA, case 10 de la checklist) a les plafonds
+de `recette-claude` et la même clé sur l'entrée standard ([`../../banc-manipulation.md`](../../banc-manipulation.md)).
+Comme la recette des fournisseurs, il tourne **en arrière-plan** (réponse `exécution : banc-manipulation-AAAAMMJJTHHMMSSZ`),
+garde le verrou jusqu'à sa fin, et `banc-manipulation-suivi <exécution>` affiche sa sortie
+(`/var/log/rpg-preprod/banc-manipulation/`) avec les mêmes codes (75 en cours, 70 interrompu, sinon celui du banc).
 `recette-demo` n'accepte que `--graine <nombre>`, `--casser <étape>` (identifiant de la liste de contrôle) et
 `--claude <haiku|sonnet> <plafond>` (mêmes plafonds que `recette-claude`, clé sur l'entrée standard) : aucun chemin,
 aucun projet. Il recrée gm-agents au faux fournisseur (`deploy/preprod/recette-demo.yaml`) le temps de la démo,
@@ -256,7 +261,8 @@ L'adresse du NAS et le nom du compte ne sont pas secrets : ils figurent dans les
     | ssh -i "$CLE" rpg-preprod@<NAS> recette-claude <modèle> <plafond>
   ```
   La démo de recette jouée par Claude API se lance de la même façon, en remplaçant la fin par
-  `recette-demo --claude <modèle> <plafond>`, et la recette des fournisseurs d'IA par `recette-fournisseurs <plafond>`.
+  `recette-demo --claude <modèle> <plafond>`, la recette des fournisseurs d'IA par `recette-fournisseurs <plafond>`, et le
+  banc de manipulation par `banc-manipulation <modèle> <plafond>`.
   `recette-claude` transmet son entrée standard à `scripts/platform.sh -p rpgplat-preprod recette-claude <modèle>
   <plafond>` (sa copie de `/usr/local/lib/rpg-preprod/`), qui recrée gm-agents avec la clé le temps de la recette puis
   sans elle ([`../../recette-claude-api.md`](../../recette-claude-api.md)).

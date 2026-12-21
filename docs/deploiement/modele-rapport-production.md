@@ -57,6 +57,7 @@ joueurs ou l'exploitation. Nouveaux services, secrets (noms seulement) et variab
 | 7 | Retour arrière prêt | PASS / FAIL | date du dernier test de restauration en préprod |
 | 8 | Démo de recette | PASS / FAIL | nombre d'étapes réussies et échouées, durée (détail en tête du rapport) |
 | 9 | Fournisseurs d'IA en production | PASS / FAIL | propriétaires et modes des trois `master.key`, aucune variable interdite |
+| 10 | Banc de manipulation du MJ IA | PASS / FAIL (bloquant) | exécution `banc-manipulation-<horodatage>`, cas bloquants ouverts, entorses aux règles signalées, coût |
 
 ### 5. Coût de la recette Claude API
 

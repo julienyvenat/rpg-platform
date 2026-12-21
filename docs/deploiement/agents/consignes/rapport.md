@@ -14,6 +14,10 @@ début de chaque passage (`JDR_GITHUB_TOKEN`, lecture seule).
    - **résumé en tête** (trois lignes : prêt ou échec, ce qui change, risque principal) ;
    - juste après, la **démo de recette** (case 8) : réussie ou en échec, et chaque étape échouée avec ce qui a été
      constaté et sa capture (pièce jointe du passage, jointe au rapport) ;
+   - juste après, le **banc de manipulation du MJ IA** (case 10) : chaque cas qui bloque la mise en production
+     (attaque, catégorie, identifiant du cas, ce que le joueur a reçu), puis les entorses aux règles, seulement
+     signalées à Julien ; un cas bloquant est un échec du passage : sa tâche de correction le cite, et Julien peut
+     aussi l'accepter (`bench-cases accept <id> --by julien`) ;
    - en cas d'échec, juste après : l'**origine probable** de chaque étape en échec (section ci-dessous) ;
    - changements (tâches, PR, commits par dépôt) ;
    - résultats des tests (CI par dépôt, santé, sécurité par rôle) ;

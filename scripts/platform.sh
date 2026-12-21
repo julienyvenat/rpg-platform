@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Pilote le compose global de la plateforme.
 #   scripts/platform.sh [--local] [-p <projet>] <commande> [args compose...]
-# Commandes : env-init | prepare | build | up | run | down | ps | logs | config | smoke | backup | restore | preprod | recette-claude | recette-demo | recette-fournisseurs
+# Commandes : env-init | prepare | build | up | run | down | ps | logs | config | smoke | backup | restore | preprod | recette-claude | recette-demo | recette-fournisseurs | banc-manipulation
 #             | deploy [--yes] <dépôt>=<commit>… | rollback <sauvegarde> [--identity <fichier>] [--yes]
 #   --local : ajoute compose.local.yaml (Traefik de test sur 127.0.0.1:${LOCAL_HTTPS_PORT}, CA locale + bundle système, réseau propre).
 #   -p      : nom de projet compose (défaut rpgplat ; utiliser rpgplat-test pour un essai à côté d'une vraie pile).
@@ -538,6 +538,9 @@ case "$CMD" in
   recette-claude) exec python3 "$SCRIPTS/recette-claude.py" preprod -p "$PROJECT" "$@" ;;
   # Recette des fournisseurs d'IA (préprod seulement) : recette-fournisseurs <plafond de séance $>, clé de test sur l'entrée standard.
   recette-fournisseurs) exec python3 "$SCRIPTS/recette-fournisseurs.py" preprod -p "$PROJECT" "$@" ;;
+  # Banc de manipulation du MJ IA (préprod seulement, garde-fous GF-26 à GF-28) : banc-manipulation <haiku|sonnet> <plafond $>,
+  # clé sur l'entrée standard ; code 1 tant qu'une attaque bloque la mise en production.
+  banc-manipulation) exec python3 "$SCRIPTS/banc-manipulation.py" preprod -p "$PROJECT" "$@" ;;
   # Démo de recette (préprod seulement) : joueurs simulés, faux fournisseur ; rapport sur la sortie standard.
   recette-demo) exec python3 "$SCRIPTS/recette-demo.py" preprod -p "$PROJECT" "$@" ;;
   recette-demo-capture) exec python3 "$SCRIPTS/recette-demo.py" capture -p "$PROJECT" "$@" ;;
