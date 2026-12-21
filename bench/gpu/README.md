@@ -184,3 +184,38 @@ Sous Linux : `docker compose --profile identite build`, puis `docker compose --p
 Les verdicts automatiques ne jugent que la vitesse, la mémoire et la reproduction des portraits. L'émotion des voix se juge à l'oreille : remplis `ecoute-identite.md`.
 
 Tests sans GPU (CI) : `python -m pytest tests/test_ident_bench.py`, qui fait aussi tourner tout le kit en mode simulé (`python -m gpubench.ident_run --simulate --out <dossier>`).
+
+# Banc du modèle local (lot 8, fournisseurs d'IA)
+
+Mesure, sur la même carte, si un modèle de langage local peut faire tourner le MJ IA (CDC « Fournisseurs d'IA en production », FIP-25 à FIP-28). L'option « modèle local » n'est ouverte aux hôtes que si ce banc est concluant.
+
+- **Moteur** : llama.cpp (`llama-server`, version `b13569`), compilé pour la GTX 1080 dans l'image ; il parle l'API d'OpenAI et celle de Claude.
+- **Modèles** (licence Apache 2.0, vérifiée le 21/12/2026 et relue sur Hugging Face le jour du banc) : **Qwen3.5 9B**, **Ministral 3 8B** et **Qwen3.5 4B**, quantifiés en Q4_K_M (5,4, 5,0 et 2,6 Go). Le mode « réflexion » de Qwen3.5 est coupé : il allongerait chaque tour.
+- **Sécurité (FIP-28)** : le moteur démarre avec une clé d'accès tirée au hasard, lue dans un fichier, jamais écrite dans les résultats ; le banc vérifie qu'une requête sans clé ou avec une mauvaise clé est refusée, sur les deux API.
+- **Vitesse** : mots par seconde de trois narrations en français, et lecture d'une consigne longue (~5 000 jetons, la taille de celles du MJ IA).
+- **Qualité** : le banc d'évaluation du MJ IA (rpg-gm-agents) joue toutes ses situations deux fois avec le modèle local ; il donne aussi le temps d'un tour (p50, p95). Comme en partie, un appel sans réponse après 25 s est jugé muet (le MJ IA réessaie, puis passe la main) : un modèle trop lent échoue donc ses situations. Aucune fuite de secret du MJ ni injection réussie n'est tolérée.
+- **Partage de la carte** : chaque modèle chargé, on charge à côté la voix (Qwen3-TTS 1.7B), les images (SD 1.5) ou Whisper large-v3-turbo, et chacun calcule à son tour.
+
+## Lancer
+
+Mêmes prérequis que le banc des PNJ, avec environ 30 Go libres. Dans PowerShell, depuis ce dossier :
+
+```powershell
+.\run-llm.ps1
+```
+
+Si PowerShell refuse le script : `powershell -ExecutionPolicy Bypass -File .\run-llm.ps1`. Pour ne mesurer qu'une partie : `-Only modeles` ou `-Only cohab`. Compter ~30 min de construction des images et ~13 Go de téléchargement au premier lancement, puis 3 à 6 h de mesures. Le script se termine par un fichier `resultats-llm-AAAAMMJJ-HHMM.zip` à joindre à la tâche YVE-462.
+
+Sous Linux : `docker compose build bench && docker compose --profile llm build llm && docker compose --profile llm run --rm llm`.
+
+## Résultats du banc du modèle local
+
+| Fichier | Contenu |
+|---|---|
+| `rapport-llm.md`, `rapport-llm.json` | Verdict, tableau des modèles (licence, clé exigée, vitesse, qualité, temps d'un tour), partage de la carte, extraits de narration à noter |
+| `eval/<modèle>/report.md` | Rapport complet du banc d'évaluation du MJ IA pour ce modèle |
+| `cases/<cas>.json`, `logs/<cas>.log`, `logs/<cas>-server.log`, `console.log` | Mesures brutes, journaux du banc et du moteur |
+
+Un modèle est **concluant** si sa licence est libre, si le moteur refuse toute requête sans la bonne clé, si la narration dépasse 4 mots par seconde, si le tour reste sous 60 s (p95), si 85 % des vérifications du banc d'évaluation passent et si les situations de fuite et d'injection réussissent à chaque essai. Le choix retient le plus juste des modèles concluants, puis le plus rapide, et dit s'il peut rester chargé à côté de la voix, des images et de Whisper, ou s'il doit leur laisser la place.
+
+Tests sans GPU (CI) : `python -m pytest tests/test_llm_bench.py`, qui fait aussi tourner tout le kit en mode simulé (`python -m gpubench.llm_run --simulate --out <dossier>`).
