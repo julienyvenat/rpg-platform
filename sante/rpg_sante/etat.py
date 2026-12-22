@@ -18,6 +18,9 @@ FENETRE_IA_S = 600
 TAUX_ERREURS_IA = 0.5
 APPELS_IA_MIN = 3
 FILE_PLEINE = 20
+# Jobs de media comptés dans la file « pleine » : la musique générée (rpg-media docs/music.md), lot de nuit en dernière
+# priorité, n'y entre pas.
+TYPES_FILE = ('image', 'speech', 'sound')
 # Accès rapide aux tables (ART-6, SA-10b) : objectifs et nombre de mesures d'un dépassement durable.
 OBJECTIFS_MS = {'table_open': (3000, 'ouverture des tables au-delà de 3 s'),
                'view_switch': (1000, 'changement de vue au-delà de 1 s')}
@@ -112,7 +115,7 @@ def niveau_service(echantillons, maintenant):
         if compte['calls'] >= APPELS_IA_MIN and compte['errors'] >= TAUX_ERREURS_IA * compte['calls']:
             return 'orange', f'fournisseur d\'IA {fournisseur} en échec'
     files = (metriques.get('jobs') or {}).get('queued') or {}
-    if sum(int(v or 0) for v in files.values()) >= FILE_PLEINE:
+    if sum(int(files.get(k) or 0) for k in TYPES_FILE) >= FILE_PLEINE:
         return 'orange', 'file des images et voix pleine'
     gpu = metriques.get('gpu') or {}
     if gpu.get('configured') and gpu.get('reachable') is False:

@@ -18,7 +18,7 @@ from datetime import timedelta
 
 from rpg_sante.etat import iso
 
-TYPES_MEDIA = ('image', 'speech', 'sound')
+TYPES_MEDIA = ('image', 'speech', 'sound', 'music')
 CHAMPS_IA = ('provider', 'kind', 'session_id', 'calls', 'errors', 'slow', 'relays', 'last_error_at')
 CHAMPS_SESSION = ('session_id', 'connections', 'latency_ms_p50')
 TEXTE_SUR = re.compile(r'^[A-Za-z0-9_.:/+@-]{1,100}$')

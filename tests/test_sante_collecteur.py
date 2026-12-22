@@ -196,6 +196,13 @@ def test_fournisseur_ia_en_echec_et_file_pleine_passent_a_l_orange(stockage):
     m.mesurer()
     assert m.etat()['services']['rpg-media']['reason'] == 'file des images et voix pleine'
 
+    # Musique générée : un lot de nuit en file est compté, mais ne fait jamais une file « pleine ».
+    nuit = corps_sante('rpg-media', metrics={'jobs': {'queued': {'image': 1, 'speech': 0, 'sound': 0, 'music': 40}}})
+    n = collecteur(stockage, FauxReseau({'http://rpg-media': nuit}), horloge)
+    n.mesurer()
+    assert n.etat()['services']['rpg-media']['level'] == 'green'
+    assert 40 in [m['metrics'].get('jobs', {}).get('queued', {}).get('music') for m in stockage.mesures('rpg-media')]
+
 
 def test_aucune_cle_ni_montant_dans_les_mesures(stockage):
     """CDC : jamais les clés ni les montants des membres dans les mesures, même si un service les envoyait."""

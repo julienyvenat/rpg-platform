@@ -19,7 +19,7 @@ import urllib.request
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-from rpg_sante.etat import APPELS_IA_MIN, FILE_PLEINE, TAUX_ERREURS_IA, _ia, _variation, horodatage, iso
+from rpg_sante.etat import APPELS_IA_MIN, FILE_PLEINE, TAUX_ERREURS_IA, TYPES_FILE, _ia, _variation, horodatage, iso
 
 SEUIL_S = 120
 RETOUR_APRES_S = 60
@@ -91,7 +91,8 @@ def problemes(par_service, maintenant, sauvegarde=None, disque=None):
                 trouves[f'ia:{service}:{fournisseur}'] = Probleme(
                     'normal', f"Fournisseur d'IA {fournisseur} : beaucoup d'erreurs",
                     f"{compte['errors']} erreurs sur {compte['calls']} appels en 10 minutes ({service}).")
-        file = sum(int(v or 0) for v in ((metriques.get('jobs') or {}).get('queued') or {}).values())
+        queued = (metriques.get('jobs') or {}).get('queued') or {}
+        file = sum(int(queued.get(k) or 0) for k in TYPES_FILE)
         gpu = metriques.get('gpu') or {}
         utilisee, totale = gpu.get('memory_used_bytes'), gpu.get('memory_total_bytes')
         memoire_pleine = bool(totale) and isinstance(utilisee, (int, float)) and utilisee / totale >= MEMOIRE_GPU_PLEINE
