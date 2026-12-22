@@ -111,7 +111,7 @@ Tests sans GPU (CI) : `python -m pytest tests/test_whisper_bench.py`, qui fait a
 
 Mesure, sur la même carte, de quoi choisir le modèle de musique générée (CDC « Musique générée en local », MG-8, MG-9, MG-11) :
 
-- **Modèles** : d'abord **ACE-Step 1.5** turbo (licence MIT), en trois réglages : tout sur la carte, encodeur de texte et décodeur audio déchargés sur le processeur entre deux calculs, puis avec le petit modèle de langue 0.6B qui structure le morceau. Ensuite **ACE Music v1 Flash** (licence « ACE Music v1 Flash Community License », permise ici pour un usage privé), dans son mode à étapes pour 8 Go.
+- **Modèles** : d'abord **ACE-Step 1.5** turbo (licence MIT), en trois réglages : tout sur la carte, encodeur de texte et décodeur audio déchargés sur le processeur entre deux calculs, avec le petit modèle de langue 0.6B qui structure le morceau, puis déchargé en bf16 (émulé sur Pascal) pour éviter les NaN du fp16 constatés sur les chansons le 22/12. Ensuite **ACE Music v1 Flash** (licence « ACE Music v1 Flash Community License », permise ici pour un usage privé), dans son mode à étapes pour 8 Go.
 - **Morceaux** : trois ambiances instrumentales de 2 min 30 (taverne, forêt elfique, combat) et deux chansons d'une minute (paroles en français et en anglais), avec des graines fixes.
 - **Vitesse** : temps de calcul par morceau (cible 10 min, seuil 30 min : la génération se fait la nuit, par lot). Un réglage qui dépasse le seuil s'arrête après son premier morceau.
 - **Boucles** : chaque morceau est rejoué de la fin vers le début. Le banc mesure les silences de bord, le saut de niveau et le changement de timbre à la jointure, et écrit un extrait d'écoute de la jointure.
@@ -119,11 +119,11 @@ Mesure, sur la même carte, de quoi choisir le modèle de musique générée (CD
 - **Mémoire** : VRAM de chaque réglage, puis la musique à côté de la voix (Qwen3-TTS 1.7B VoiceDesign fp32) : tiennent-elles ensemble, combien coûte une permutation, et la VRAM est-elle bien rendue quand la musique est déchargée ?
 - **Licences** : vérifiées le 20/12/2026 et rappelées dans le rapport, avec la licence que la fiche Hugging Face déclare le jour du banc.
 
-Sur Pascal, ACE-Step 1.5 calcule en fp16 (pas de bf16, et le DiT de 2,4 milliards de paramètres ne tient pas en fp32) ; Flash tourne sans vLLM ni noyaux Triton, réservés aux cartes plus récentes. Le banc dit si ces deux modèles tournent vraiment sur la GTX 1080, et à quelle vitesse.
+Sur Pascal, ACE-Step 1.5 calcule en fp16 (pas de bf16 natif, et le DiT de 2,4 milliards de paramètres ne tient pas en fp32) ; chaque cas est limité à la VRAM libre au départ, car sous Windows un dépassement déborde en mémoire partagée au lieu d'échouer, et le calcul devient des centaines de fois plus lent ; Flash tourne sans vLLM ni noyaux Triton, réservés aux cartes plus récentes. Le banc dit si ces deux modèles tournent vraiment sur la GTX 1080, et à quelle vitesse.
 
 ## Lancer
 
-Mêmes prérequis que les bancs ci-dessus, avec environ 60 Go libres. Dans PowerShell, depuis ce dossier :
+Mêmes prérequis que les bancs ci-dessus, avec environ 60 Go libres. Ferme le navigateur et les applications qui utilisent la carte : le 22/12, le bureau en occupait déjà 2,8 Go. Dans PowerShell, depuis ce dossier :
 
 ```powershell
 .\run-music.ps1

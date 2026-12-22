@@ -144,7 +144,7 @@ def render_markdown(meta: dict, licences: dict, gen: list[dict], cohab: list[dic
         f"- Date : {meta.get('date', '—')}{' (simulation, aucun GPU)' if meta.get('simulate') else ''}",
         f"- Carte : {gpu.get('name', '—')}, {gpu.get('memory_total_mib', '—')} Mio, pilote {gpu.get('driver', '—')}",
         f"- torch {meta.get('torch', '—')}, transformers {meta.get('transformers', '—')}",
-        f"- Durée du dernier lancement : {_duration(meta.get('elapsed_s'))}", "",
+        f"- Durée de la dernière étape : {_duration(meta.get('elapsed_s'))}", "",
         "## Licences", "",
         "| Modèle | Révision | Licence vérifiée | Fiche Hugging Face au lancement | Utilisable | Note |",
         "|---|---|---|---|---|---|",
