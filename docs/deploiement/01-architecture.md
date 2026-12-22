@@ -67,8 +67,8 @@ le collecteur, les sept services et le hub), `alertes` (sortie vers `api.pushove
   nouveaux (la version de l'écran est `RPG_VERSION`, déjà posée).
 - **Bibliothèque musicale de l'univers** (musique générée, lot 2) : le codex tient les morceaux générés de chaque univers
   (tables `codex_music_request` et `codex_music_track`, migration **24** du codex, aucune donnée existante touchée). Il
-  soumet lui-même les jobs `music` de rpg-media et les suit, avec le jeton de service déjà accordé
-  (`media:read media:prepare`) ; la table relaie au pupitre le morceau choisi depuis le codex (WAV de 20 Mo au plus). Aucun
+  soumet lui-même les jobs `music` de rpg-media et les suit, avec les portées déjà accordées au codex
+  (`media:generate media:prepare media:read`, lot 4 : rpg-media refuse une soumission sans `media:generate`) ; la table relaie au pupitre le morceau choisi depuis le codex (WAV de 20 Mo au plus). Aucun
   service, secret ni variable obligatoire nouveaux : `CODEX_MUSIC_PROVIDER` (`default`, ou `fake-music` sur une pile de
   test sans carte graphique) reste à sa valeur par défaut en préprod et en production.
 - **Temps réel** : WebSocket de la table `/api/v1/sessions/{id}/ws`.

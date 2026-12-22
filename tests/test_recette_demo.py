@@ -29,7 +29,8 @@ DEMO = {'scenario': 'scenario/phare-des-brumes',
         'passages': [{'id': p, 'enabled': p != 'pupitre', 'title': {'fr': p.title(), 'en': p}}
                      for p in ('arrivee', 'garde-fous', 'taverne', 'sentier', 'porte', 'combat', 'effets-de-combat', 'butin',
                                'inventaire-de-groupe', 'vision', 'hauteur', 'xp', 'fin', 'tables-aleatoires', 'carnet',
-                               'exports-pdf', 'jets-un-clic', 'carte-du-monde', 'ecran-salle', 'observateur', 'pupitre')]}
+                               'exports-pdf', 'jets-un-clic', 'carte-du-monde', 'ecran-salle', 'observateur', 'musique-generee',
+                               'pupitre')]}
 
 
 def demo(**kw):
@@ -3158,3 +3159,131 @@ def test_le_navigateur_garde_un_pot_par_origine_et_suit_la_connexion_unique(monk
     assert cookies == [None, None, 'hub=h1', 'login=pending', 'table=t1']  # jamais le cookie du hub à la table
     assert nav.csrf == {'hub': 'c-hub', 'table': 'c-table'} and nav.jars['https://table.x'] == {'table': 't1'}
     assert not any('Authorization' in headers for _, headers in sent)
+
+
+# ------------------------------------------------------------------------------------------------ musique générée
+def music_wav(seconds=121, rate=8000, cut=False):
+    """Boucle WAV 16 bits mono : sinusoïde d'un nombre entier de périodes (jointure continue), ou coupée en plein cycle."""
+    import io
+    import math
+    import wave
+    count = seconds * rate - (rate // 7 if cut else 0)
+    frames = b''.join(int(8000 * math.sin(2 * math.pi * 100 * i / rate)).to_bytes(2, 'little', signed=True)
+                      for i in range(count))
+    out = io.BytesIO()
+    with wave.open(out, 'wb') as file:
+        file.setnchannels(1)
+        file.setsampwidth(2)
+        file.setframerate(rate)
+        file.writeframes(frames)
+    return out.getvalue()
+
+
+class FakeMusicCodex:
+    """Bibliothèque musicale d'un univers (rpg-codex docs/music.md) : demandes, versions générées, choix du créateur."""
+
+    def __init__(self, status=202, generate=True):
+        self.status, self.generate, self.tracks, self.requests, self.wav = status, generate, [], [], music_wav()
+
+    def api(self, method, service, path, body=None, headers=None):
+        if method == 'GET':  # univers déjà semé (mise en place du passage)
+            return 200, {'id': 'universe/cote-des-brumes'}
+        assert (method, service) == ('POST', 'codex') and path.endswith('/music/requests'), path
+        if self.status != 202:
+            return self.status, {'error': {'code': 'service_unavailable'}}
+        request = {'id': f'music-request/{len(self.requests)}', 'status': 'pending'}
+        self.requests.append(request)
+        if self.generate:
+            self.tracks += [{'id': f'music/{request["id"][-1]}{v}', 'request_id': request['id'], 'version': v,
+                             'status': 'to_review', 'model': 'ace-step-1.5-turbo', 'revision': 1,
+                             'license': {'source': 'ACE-Step 1.5', 'license': 'MIT'}} for v in (1, 2)]
+        return 202, request
+
+    def call(self, role, method, service, path, body=None, what=None, **kw):
+        if path.endswith('/file'):
+            return self.wav
+        if path.endswith('/decision'):
+            ident = 'music/' + path.split('/music/')[1].split('/')[0]
+            kept = next(t for t in self.tracks if t['id'] == ident)
+            for track in self.tracks:
+                if track['request_id'] == kept['request_id'] and track['status'] == 'to_review':
+                    track['status'] = 'rejected'
+            kept['status'] = body['status']
+            return kept
+        shown = [t for t in self.tracks if 'include_rejected' in path or t['status'] != 'rejected']
+        return {'items': shown, 'requests': [r for r in self.requests if not any(t['request_id'] == r['id']
+                                                                               for t in self.tracks)]}
+
+
+def music_demo(codex, music_pc=True):
+    d = demo(music_pc=music_pc)
+    d.slugs, d.team, d.call = {'mj': 'cote-des-brumes'}, {'mj': codex}, codex.call
+    return d
+
+
+def test_le_createur_ecoute_les_versions_et_garde_la_deuxieme():
+    codex = FakeMusicCodex()
+    d = music_demo(codex)
+    observed = rd.check_music_listen(d)
+    assert 'deuxième gardée' in observed and '121 s' in observed and 'MIT' in observed
+    assert {t['version']: t['status'] for t in codex.tracks} == {1: 'rejected', 2: 'kept'}
+    assert d.games['musique']['kept'] == 'music/02'
+    codex.wav = music_wav(seconds=60)
+    codex.tracks.clear()
+    with pytest.raises(rd.Failed, match='60 s au lieu de 2 à 3 min'):
+        rd.check_music_listen(music_demo(codex))
+
+
+def test_sans_pc_de_calcul_la_musique_est_a_cocher_a_la_main_en_preprod():
+    """Préprod sans PC de calcul : étapes « manuel », jamais échouées ; sur la pile locale (PC simulé), échouées."""
+    d = music_demo(FakeMusicCodex(status=503), music_pc=False)
+    with pytest.raises(rd.Manual, match='PC de calcul absent'):
+        rd.check_music_listen(d)
+    with pytest.raises(rd.Manual, match='aucun morceau gardé'):
+        rd.check_music_console(d)
+    with pytest.raises(rd.Manual, match='pas encore générées'):
+        rd.check_music_listen(music_demo(FakeMusicCodex(generate=False), music_pc=False))
+    with pytest.raises(rd.Failed, match='HTTP 503'):
+        rd.check_music_listen(music_demo(FakeMusicCodex(status=503)))
+    d = music_demo(FakeMusicCodex(status=503), music_pc=False)
+    d.run_steps([s for s in STEPS if s['id'] == 'musique-generee-ecoute'], {'musique-generee': True})
+    assert d.results[0]['status'] == 'manuel' and 'PC de calcul absent' in d.results[0]['observed']
+
+
+def test_pendant_la_partie_la_nouvelle_demande_attend():
+    codex = FakeMusicCodex(generate=False)
+    d = music_demo(codex)
+    assert 'toujours en attente' in rd.check_music_during_game(d)
+    codex.generate = True
+    with pytest.raises(rd.Failed, match='pendant la partie'):
+        rd.check_music_during_game(d)
+
+
+def test_le_morceau_garde_joue_en_boucle_sans_coupure_au_pupitre():
+    d = demo()
+    d.games.update(musique={'kept': 'music/02'}, mj={'gm': 'mj', 'players': ['joueur1']})
+    sent, offered, state = [], [{'id': 'music/02', 'status': 'kept'}], {'mode': 'narration', 'ambiance': {}}
+    wav = {'raw': music_wav()}
+
+    def table(game, role, method, path, body=None, **kw):
+        if path == '/ambiance/universe-music':
+            return {'items': offered}
+        if path.startswith('/ambiance/universe-music/'):
+            return wav['raw']
+        return state
+    d.table = table
+
+    def gm_write(game, method, path, body):
+        sent.append((path, body))
+        if 'track' in body:
+            state['ambiance'] = {'track': body['track']}
+    d.gm_write = gm_write
+    observed = rd.check_music_console(d)
+    assert 'boucle de 121 s' in observed and 'mode narration' in observed
+    assert sent[0] == ('/ambiance/audio', {'track': 'music/02'}) and sent[-1] == ('/mode', {'mode': 'narration'})
+    wav['raw'] = music_wav(cut=True)
+    with pytest.raises(rd.Failed, match='jointure de la boucle'):
+        rd.check_music_console(d)
+    offered.append({'id': 'music/01', 'status': 'rejected'})
+    with pytest.raises(rd.Failed, match='pupitre'):
+        rd.check_music_console(d)
