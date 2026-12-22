@@ -63,11 +63,14 @@ MODELS = {"ace15": ACE15, "flash": FLASH}
 # --- Cas mesurés ---------------------------------------------------------------------------------------------------
 
 # Sur Pascal, ACE-Step 1.5 calcule en fp16 (pas de bf16) avec l'attention « eager » ; le DiT turbo (2,4 milliards de
-# paramètres) pèse 9,6 Go en fp32 : il ne tient pas sur la carte, d'où l'absence de cas fp32.
+# paramètres) pèse 9,6 Go en fp32 : il ne tient pas sur la carte, d'où l'absence de cas fp32. Le banc du 22/12 a donné
+# des latents NaN en fp16 sur les chansons : le dernier cas force le bf16 (émulé sur Pascal, plus lent, sans
+# dépassement de capacité).
 ACE_CASES = [
     {"id": "ace15-turbo", "engine": "ace15", "offload": False, "lm": None},
     {"id": "ace15-turbo-offload", "engine": "ace15", "offload": True, "lm": None},
     {"id": "ace15-turbo-lm06", "engine": "ace15", "offload": True, "lm": "acestep-5Hz-lm-0.6B"},
+    {"id": "ace15-turbo-offload-bf16", "engine": "ace15", "offload": True, "lm": None, "dtype": "bfloat16"},
 ]
 # Flash sur Pascal : ni vLLM (capacité 7.5 et plus) ni noyaux Triton ; modèle de langue en Transformers, mode « staged »
 # (le modèle de langue s'arrête avant le DiT), sans compilation, décodeur en fp32.

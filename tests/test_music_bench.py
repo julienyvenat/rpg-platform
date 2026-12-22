@@ -213,3 +213,45 @@ def test_seam_on_real_signals():
     assert loop.seam(np.full(sr * 5, np.nan, dtype=np.float32), sr)["finite"] is False
     excerpt = loop.excerpt(np.stack([tone, tone]), sr)
     assert excerpt.shape == (2, int((2 * mc.EXCERPT_S + mc.LOOP_XFADE_S) * sr))
+
+
+def test_save_writes_a_long_ogg_without_crashing(tmp_path):
+    """libsndfile 1.2 plante (segfault) sur un seul `sf.write` OGG de 150 s : le banc du 22/12 n'a laissé que
+    des en-têtes de 4 Ko. L'écriture se fait donc par blocs, dans un processus à part ici pour survivre au plantage."""
+    pytest.importorskip("numpy")
+    pytest.importorskip("soundfile")
+    import subprocess
+
+    code = ("import numpy as np, pathlib, sys; from gpubench import music_case;"
+            "sr = 48000; t = np.arange(int(150 * sr)) / sr;"
+            "a = (0.3 * np.sin(2 * np.pi * 440 * t) + 0.05 * np.random.default_rng(0).standard_normal(t.size));"
+            "music_case.RealEngine(pathlib.Path(sys.argv[1]), 'cpu').save(pathlib.Path(sys.argv[1]) / 'a.ogg',"
+            " np.stack([a, a]).astype(np.float32), sr)")
+    proc = subprocess.run([sys.executable, "-c", code, str(tmp_path)], cwd=BENCH, capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr[-2000:]
+    import soundfile as sf
+
+    info = sf.info(str(tmp_path / "a.ogg"))
+    assert info.channels == 2 and abs(info.duration - 150.0) < 0.1
+
+
+def test_download_retries_a_broken_transfer(tmp_path, monkeypatch):
+    """Le téléchargement de Flash s'est arrêté sur une erreur réseau du CDN : on reprend, les fichiers déjà là restent."""
+    import types
+
+    calls = []
+
+    def snapshot_download(repo, **kwargs):
+        calls.append(repo)
+        if len(calls) < 3:
+            raise RuntimeError("CAS Client Error: error sending request")
+
+    monkeypatch.setitem(sys.modules, "huggingface_hub", types.SimpleNamespace(snapshot_download=snapshot_download))
+    monkeypatch.setattr(music_case.time, "sleep", lambda s: None)
+    assert music_case.RealEngine(tmp_path, "cpu").download("flash") == tmp_path / "flash"
+    assert calls == [mc.FLASH["repo"]] * 3
+
+    calls.clear()
+    monkeypatch.setattr(music_case, "DOWNLOAD_ATTEMPTS", 2)
+    with pytest.raises(RuntimeError, match="CAS"):
+        music_case.RealEngine(tmp_path, "cpu").download("flash")

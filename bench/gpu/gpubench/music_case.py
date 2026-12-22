@@ -35,6 +35,10 @@ def _failure(exc: BaseException) -> dict:
             "traceback": traceback.format_exc()[-4000:]}
 
 
+DOWNLOAD_ATTEMPTS = 4
+VRAM_MARGIN_BYTES = 256 * 1024 * 1024
+
+
 def _timed(fn, *args, **kwargs):
     start = time.perf_counter()
     value = fn(*args, **kwargs)
@@ -50,12 +54,40 @@ class RealEngine:
     def __init__(self, cache: Path, device: str = "cuda") -> None:
         self.cache = cache
         self.device = device
+        self._capped = False
+
+    def _cap_vram(self) -> None:
+        """Sous Windows (WDDM), un dépassement de la carte ne lève pas d'erreur : il déborde en mémoire partagée et
+        tout devient des centaines de fois plus lent (cohabitation du 22/12 : 12,6 Go alloués sur 8, 3 h perdues).
+        On limite le processus à la VRAM libre au premier chargement, moins une marge pour la mémoire CUDA hors de
+        l'allocateur de PyTorch : un manque de mémoire redevient une erreur mesurée. Flash tourne dans sa propre
+        commande : ce processus n'y ouvre pas de contexte CUDA."""
+        if self.device != "cuda" or self._capped:
+            return
+        import torch
+
+        free, total = torch.cuda.mem_get_info()
+        torch.cuda.set_per_process_memory_fraction(max(free - VRAM_MARGIN_BYTES, 0) / total)
+        self._capped = True
 
     def vram(self) -> int | None:
         return query_used_mib()
 
-    # Téléchargement (hors mesure, premier lancement seulement) : révisions figées dans music_config.
+    # Téléchargement (hors mesure, premier lancement seulement) : révisions figées dans music_config. Une coupure du
+    # CDN (Flash, 22/12) est reprise : les fichiers déjà complets ne sont pas retéléchargés.
     def download(self, engine: str) -> Path:
+        for attempt in range(1, DOWNLOAD_ATTEMPTS + 1):
+            try:
+                return self._download(engine)
+            except Exception as exc:  # noqa: BLE001 - erreurs réseau de huggingface_hub, de types variés
+                if attempt == DOWNLOAD_ATTEMPTS:
+                    raise
+                print(f"téléchargement {engine} interrompu ({type(exc).__name__}: {exc}), essai {attempt + 1}",
+                      flush=True)
+                time.sleep(30 * attempt)
+        raise AssertionError("inaccessible")
+
+    def _download(self, engine: str) -> Path:
         from huggingface_hub import snapshot_download
 
         model = mc.MODELS[engine]
@@ -83,7 +115,15 @@ class RealEngine:
     def load(self, case: dict, path: Path):
         if case["engine"] == "flash":
             return {"engine": "flash", "path": path}
+        self._cap_vram()
         os.environ["ACESTEP_CHECKPOINTS_DIR"] = str(path)
+        if case.get("dtype") == "bfloat16":
+            # ACE-Step choisit le fp16 sous la capacité 8.0 ; le bf16 y est émulé par PyTorch (plus lent, sans NaN).
+            # Seuls le DiT et l'encodeur de texte passent en bf16 : le décodeur audio garde le fp16 (memory_utils
+            # importe la fonction par son nom), qui n'a pas produit de NaN au banc du 22/12.
+            from acestep import gpu_config
+
+            gpu_config.cuda_supports_bfloat16 = lambda *args, **kwargs: True
         from acestep.handler import AceStepHandler
         from acestep.llm_inference import LLMHandler
 
@@ -153,7 +193,11 @@ class RealEngine:
         import soundfile as sf
 
         path.parent.mkdir(parents=True, exist_ok=True)
-        sf.write(path, audio.T, sr, format="OGG", subtype="VORBIS")
+        # Par blocs d'une seconde : libsndfile 1.2 plante (segfault) sur un seul gros bloc Vorbis.
+        frames = audio.T if audio.ndim == 2 else audio[:, None]
+        with sf.SoundFile(path, "w", sr, frames.shape[1], format="OGG", subtype="VORBIS") as f:
+            for start in range(0, len(frames), sr):
+                f.write(frames[start:start + sr])
 
     def seam(self, audio, sr: int) -> dict:
         from . import loop
@@ -170,6 +214,7 @@ class RealEngine:
         import torch
         from qwen_tts import Qwen3TTSModel
 
+        self._cap_vram()
         model = Qwen3TTSModel.from_pretrained(self._voice_path, device_map="cuda:0" if self.device == "cuda" else "cpu",
                                               dtype=torch.float32)
         self._sync()
@@ -222,8 +267,10 @@ class SimEngine:
     """Moteur déterministe pour la CI : mêmes appels que RealEngine, durées, mémoire et mesures simulées."""
 
     CARD_MIB, DESKTOP_MIB = 8192, 1700
-    MODEL_MIB = {"ace15-turbo": 6100, "ace15-turbo-offload": 4900, "ace15-turbo-lm06": 5600, "flash-staged": 4300}
-    RTF = {"ace15-turbo": 2.2, "ace15-turbo-offload": 2.6, "ace15-turbo-lm06": 3.4, "flash-staged": 14.0}
+    MODEL_MIB = {"ace15-turbo": 6100, "ace15-turbo-offload": 4900, "ace15-turbo-lm06": 5600,
+                 "ace15-turbo-offload-bf16": 4900, "flash-staged": 4300}
+    RTF = {"ace15-turbo": 2.2, "ace15-turbo-offload": 2.6, "ace15-turbo-lm06": 3.4, "ace15-turbo-offload-bf16": 5.0,
+           "flash-staged": 14.0}
     VOICE_MIB = 5000
 
     def __init__(self) -> None:
@@ -247,7 +294,7 @@ class SimEngine:
     def load(self, case: dict, path: Path):
         self._alloc(self.MODEL_MIB[case["id"]])
         return {"case": case["id"], "mib": self.MODEL_MIB[case["id"]], "load_s": 40.0,
-                "dtype": "torch.float16" if case["engine"] == "ace15" else None}
+                "dtype": f"torch.{case.get('dtype', 'float16')}" if case["engine"] == "ace15" else None}
 
     def generate(self, handle: dict, item: dict, duration: float):
         return {"item": item["id"], "duration": duration}, 48000
