@@ -58,7 +58,7 @@ Mesure, sur la même carte et avec la même image Docker, de quoi choisir le mod
 - **Modèles** : faster-whisper (CTranslate2) `small`, `medium` et `large-v3-turbo`, en int8 et en float32 sur la carte, puis en int8 sur le processeur (dernier recours).
 - **Vitesse** : temps par phrase de 3 à 8 s, à froid (chargement + première phrase) et à chaud (p50, p95, max) ; cible 1 à 2 s, seuil 4 s.
 - **Qualité** : taux d'erreur de mots et noms propres inventés retrouvés, calculés automatiquement, avec et sans le vocabulaire de l'univers (`initial_prompt`, `hotwords`), en français et en anglais, sur une voix propre et bruitée.
-- **Mémoire** : VRAM de chaque cas, puis Whisper chargé **à côté** du modèle de voix (Qwen3-TTS 1.7B Base fp32) ou d'images (SD 1.5 fp32) du serveur GPU local : tiennent-ils ensemble, et sinon combien coûte une permutation (décharger l'un, charger l'autre) ?
+- **Mémoire** : VRAM de chaque cas, puis Whisper chargé **à côté** du modèle de voix (Qwen3-TTS 1.7B Base fp32) ou d'images (SD 1.5 fp32) du serveur GPU local : tiennent-ils ensemble, et sinon combien coûte une permutation (décharger l'un, charger l'autre) ? Sous Windows, une carte pleine déborde en mémoire partagée au lieu d'échouer : le voisin est limité à la VRAM libre (à 512 Mio près, recalculée quand Whisper est chargé), et une carte remplie à moins de 256 Mio près compte comme « ne tient pas ».
 
 Le corpus est synthétisé une fois par Qwen3-TTS VoiceDesign (deux voix par langue, ~25 min au premier lancement) et gardé dans le volume du cache Docker. Les phrases à transcrire passent en mémoire : le banc n'écrit aucun autre audio.
 

@@ -69,6 +69,7 @@ def cohab_metrics(result: dict) -> dict:
     return {"id": result["id"], "model": case["model"], "other": case["other"],
             "status": result.get("status", "error"), "error": result.get("error"),
             "compute_type": result.get("compute_type"), "coexist": bool(result.get("coexist")),
+            "overflow": bool(result.get("overflow")),
             "together_max_s": max(together) if together else None,
             "steps_failed": {k: v["status"] for k, v in steps.items() if v.get("status") != "ok"},
             "vram_other_mib": (steps.get("other_load") or {}).get("vram_mib"),
@@ -115,7 +116,7 @@ def choose(stt: list[dict], cohab: list[dict]) -> dict:
         return choice
     for other in wc.OTHERS:
         m = next((c for c in cohab if c["model"] == gpu["model"] and c["other"] == other
-                  and c["compute_type"] == gpu["compute_type"]), None)
+                  and c["compute_type"] == gpu["compute_type"] and c["status"] == "ok"), None)
         if m:
             choice["others"][other] = {"coexist": m["coexist"], "swap_in_s": m["swap_in_s"],
                                        "swap_back_s": m["swap_back_s"], "case": m["id"]}
@@ -218,12 +219,14 @@ def render_markdown(meta: dict, corpus: dict, stt: list[dict], cohab: list[dict]
     lines += ["", "## Cohabitation avec le serveur GPU local", "",
               "Le modèle voisin est chargé et a déjà calculé une fois ; Whisper est chargé à côté, transcrit les phrases "
               "françaises, puis le voisin calcule de nouveau. Permutation : décharger le voisin, charger Whisper, "
-              "transcrire une phrase (« vers Whisper ») ; décharger Whisper, recharger le voisin (« retour »).", "",
+              "transcrire une phrase (« vers Whisper ») ; décharger Whisper, recharger le voisin (« retour »). "
+              "« Déborde » : la carte est pleine, Windows passe en mémoire partagée sans erreur ; ce n'est pas tenir.",
+              "",
               "| Cas | Précision | Tient ensemble | Whisper (max) | VRAM voisin | VRAM les deux | Vers Whisper | Retour "
               "| Étapes en échec |", "|---|---|---|---|---|---|---|---|---|"]
     for m in cohab:
         failed = ", ".join(f"{k} ({v})" for k, v in m["steps_failed"].items()) or "—"
-        lines.append(f"| {m['id']} | {m['compute_type'] or '—'} | {'oui' if m['coexist'] else 'non'} | "
+        lines.append(f"| {m['id']} | {m['compute_type'] or '—'} | {'oui' if m['coexist'] else 'non, déborde' if m['overflow'] else 'non'} | "
                      f"{_fmt(m['together_max_s'], ' s')} | {_fmt(m['vram_other_mib'], ' Mio')} | "
                      f"{_fmt(m['vram_both_mib'], ' Mio')} | {_fmt(m['swap_in_s'], ' s', 1)} | "
                      f"{_fmt(m['swap_back_s'], ' s', 1)} | {failed} |")
