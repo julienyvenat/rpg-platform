@@ -161,4 +161,4 @@ Julien n'a pas encore rempli `ecoute-musique.md`. Le choix repose sur les mesure
 - le verdict chant en anglais ;
 - le choix du modèle de langue (le 0.6B si les morceaux manquent de structure) ;
 
-mais pas le modèle : c'est le seul qui tourne sur la carte.
+mais pas le modèle : c'est le seul qui a tourné dans le banc.
