@@ -560,6 +560,8 @@ class Demo:
                     raise Failed(done_setups[setup])
                 if setup == 'mj':  # écrans des joueurs ouverts : sans présence depuis 90 s, la table les refuse (YVE-378)
                     self.present('mj')
+                if setup == 'observateur' and (self.games['obs'].get('observers') or {}).get('admitted'):
+                    self.present('obs')  # séance observée démarrée : mêmes écrans de joueurs ouverts
                 observed = func(self)
                 if self.broken == item['id']:
                     raise Failed('étape volontairement cassée (--casser) ; constaté : ' + observed)
@@ -1889,11 +1891,12 @@ def all_keys(value):
 
 
 def key_paths(value, keys, path=''):
-    """Chemins (et valeurs abrégées) des clés `keys` dans `value` qui portent une valeur, pour dire où un secret a été
-    vu ; un drapeau (booléen ou nul) n'en dit rien : `secret: false` d'un jet demandé (JU-3) est public, télé comprise."""
+    """Chemins (et valeurs abrégées) des clés `keys` dans `value`, pour dire où un secret a été vu. Seule exception : le
+    drapeau booléen `secret` d'un jet caché (JU-3, « seul le MJ voit le résultat »), public, télé comprise."""
     if isinstance(value, dict):
+        roll = 'kind' in value and 'status' in value
         return [f'{path}.{k}={json.dumps(v, ensure_ascii=False)[:60]}' for k, v in value.items()
-                if k in keys and v is not None and not isinstance(v, bool)] + \
+                if k in keys and not (roll and k == 'secret' and isinstance(v, bool))] + \
             [p for k, v in value.items() for p in key_paths(v, keys, f'{path}.{k}')]
     return [p for i, v in enumerate(value) for p in key_paths(v, keys, f'{path}[{i}]')] if isinstance(value, list) else []
 
@@ -3349,7 +3352,7 @@ def check_observer_invite(d):
     for role, nav in navs.items():
         invited = host_observers(d, 'POST', what='invitation d’un observateur')
         if invited.get('status') != 'invited' or not invited.get('code') or '/observe/' not in invited.get('invite_url', ''):
-            raise Failed(f'invitation sans code ni lien : {json.dumps(invited, ensure_ascii=False)[:200]}')
+            raise Failed(f'invitation sans code ni lien : statut {invited.get("status")}, clés {sorted(invited)}')
         status, value = nav.call('hub', 'POST', '/api/v1/observe', {'code': invited['code']})
         expect(status, (200,), f'{role} accepte l’invitation{reason(value)}')
         places[role] = invited['id']
@@ -3430,9 +3433,10 @@ def check_observer_view(d):
     tv = d.tele()
     code, _ = tv.open()
     pairing = d.table('obs', 'hote', 'POST', '/tv-pairings', {'code': code}, accepted=(201,), what='appairage de la télé')
-    screen = Prise(tv.origin, f'/api/v1/sessions/{session}/ws', tv.cookie)
-    sock = navs['observateur1'].socket(session)
+    screen = sock = None
     try:
+        screen = Prise(tv.origin, f'/api/v1/sessions/{session}/ws', tv.cookie)
+        sock = navs['observateur1'].socket(session)
         screen.send('resume', {'after_seq': 0, 'lang': 'fr', 'view': 'tv'})
         seen, shown = snapshot(sock.frames(3)), snapshot(screen.frames(3))
         if json.dumps(seen, sort_keys=True) != json.dumps(shown, sort_keys=True):
@@ -3448,8 +3452,9 @@ def check_observer_view(d):
         if not any(OBS_PUBLIC in json.dumps(f, ensure_ascii=False) for f in live):
             raise Failed('le message public de joueur1 n’arrive pas à l’observateur')
     finally:
-        sock.close()
-        screen.close()
+        for opened in (sock, screen):
+            if opened:
+                opened.close()
         d.table('obs', 'hote', 'DELETE', f"/tv-pairings/{pairing['id'].split('/')[-1]}", accepted=(204,),
                 what='détachement de la télé')
     return (f'observateur1 entre par la connexion unique (vue observateur) et reçoit l’état de la télé à l’identique '
@@ -3466,8 +3471,15 @@ def check_observer_secrets(d):
     d.gm_write('obs', 'PATCH', '/notes', {'notes': {'scenario': OBS_NOTE}})
     placed = d.gm_write('obs', 'POST', '/tokens', {'source_ref': 'codex:' + GWEN, 'name': {'fr': OBS_HIDDEN},
                                                    'x': 15, 'y': 5, 'visibility': 'public'})
-    d.gm_write('obs', 'PATCH', f"/tokens/{token_id(placed, 'codex:' + GWEN, d, 'obs').split('/', 1)[1]}",
-               {'visibility': 'gm'})
+    hidden = token_id(placed, 'codex:' + GWEN, d, 'obs')
+    sock = nav.socket(session)
+    try:  # témoin : public, le pion arrive à l'observateur ; seule sa visibilité le cache ensuite
+        if hidden not in json.dumps(snapshot(sock.frames(3))):
+            raise Failed('pion public absent chez l’observateur : le contrôle du pion caché ne prouverait rien')
+    finally:
+        sock.close()
+    d.gm_write('obs', 'PATCH', f"/tokens/{hidden.split('/', 1)[1]}", {'visibility': 'gm'})
+    hidden_at = max([0] + [e.get('seq', 0) for e in d.events('obs', 'hote')])  # rejeu antérieur : le pion était public
     d.table('obs', 'hote', 'POST', '/hidden-rolls', {'operation_id': str(uuid4()), 'kind': 'secret', 'expression': '1d20+4',
                                                      'label': 'Discrétion', 'reason': OBS_REASON, 'lang': 'fr'},
             what='jet secret du MJ')
@@ -3487,7 +3499,7 @@ def check_observer_secrets(d):
     expect(status, (200,), 'limites de joueur1 dans la campagne observée')
     gm_view = json.dumps(obs_state(d), ensure_ascii=False)
     mine = json.dumps(d.events('obs', 'joueur1'), ensure_ascii=False)
-    if OBS_NOTE not in gm_view or OBS_HIDDEN not in gm_view or OBS_ANSWER not in mine:
+    if OBS_NOTE not in gm_view or hidden not in gm_view or OBS_ANSWER not in mine:
         raise Failed('notes, pion caché ou réponse privée absents chez leurs destinataires : le contrôle ne prouverait rien')
     markers = [OBS_NOTE, OBS_HIDDEN, OBS_REASON, OBS_WHISPER, OBS_ANSWER, OBS_NOTEBOOK, OBS_LIMIT, *SECRETS]
     sock = nav.socket(session)
@@ -3497,7 +3509,10 @@ def check_observer_secrets(d):
         sock.close()
     if not any(f.get('type') == 'state.snapshot' for f in frames):
         raise Failed('WebSocket de l’observateur sans instantané : le contrôle ne prouverait rien')
-    reads = {f"WebSocket {f.get('type')}": f for f in frames}
+    after = [f for f in frames if not isinstance(f.get('seq'), int) or f['seq'] > hidden_at]
+    if any(hidden in json.dumps(f) for f in after):
+        raise Failed('pion caché par le MJ chez l’observateur (instantané ou trame postérieure)')
+    reads = {f"WebSocket[{i}] {f.get('type')}": f for i, f in enumerate(frames)}
     for path in ('party?view=tv', 'media?view=tv', 'hidden-rolls?view=tv'):
         status, value = nav.call('table', 'GET', f'/api/v1/sessions/{session}/{path}')
         expect(status, (200,), f'lecture {path.split("?")[0]} de l’observateur')
@@ -3516,7 +3531,7 @@ def check_observer_secrets(d):
         if status not in (401, 403, 404) or any(m in json.dumps(value, ensure_ascii=False) for m in markers):
             raise Failed(f'{what} ouvert à l’observateur : HTTP {status}')
     rolls = sum(f.get('type', '').startswith('hidden_roll') for f in frames)
-    return (f'notes du MJ, pion caché, jet secret, DD caché, messages privés, carnet privé et limites existent ; '
+    return (f'pion vu public puis caché ; notes du MJ, jet secret, DD caché, messages privés, carnet privé et limites existent ; '
             f'l’observateur n’en reçoit rien ({len(frames)} trames rejouées, dont {rolls} de jets cachés réduits, et '
             f'3 lectures de la télé) ; carnet, événements, contexte et limites lui sont fermés')
 
@@ -3553,6 +3568,11 @@ def check_observer_actions(d):
             'corriger': ('POST', '/corrections', {'operation_id': str(uuid4()), 'text': OBS_ACTION, 'lang': 'fr',
                                                   'character_ref': g['characters']['joueur1']}),
             'pointeur': ('POST', '/pointer', {'x': 1, 'y': 1})}
+    # Témoin : son seul geste permis (le chat des observateurs) passe avec le même jeton CSRF ; un refus 403 des
+    # écritures ci-dessous ne vient donc pas d'un CSRF manquant.
+    status, value = nav.call('table', 'POST', f'/api/v1/sessions/{session}/observer-chat',
+                             {'operation_id': str(uuid4()), 'text': OBS_CHAT})
+    expect(status, (200, 201), f'chat des observateurs, témoin du jeton CSRF{reason(value)}')
     for what, (method, path, body) in rest.items():
         status, _ = nav.call('table', method, f'/api/v1/sessions/{session}{path}', body)
         if status != 403:
@@ -3636,6 +3656,9 @@ def check_observer_removal(d):
     définitif (409 observer_refused)."""
     g = obs_ready(d)
     nav, places = g['observers']['navs']['observateur1'], g['observers']['places']
+    before = nav.call('table', 'GET', f"/api/v1/sessions/{g['session']}/browser-context")[0]
+    if before != 200:
+        raise Failed(f'observateur admis refusé par la table avant son retrait (HTTP {before}) : le retrait ne prouverait rien')
     host_observers(d, 'DELETE', '/' + places['observateur1'].split('/')[-1], what='retrait de l’observateur')
     if observing(nav, places['observateur1']):
         raise Failed('place de l’observateur retiré encore listée sur son compte')
@@ -3777,7 +3800,8 @@ def redact(text):
     """Aucun secret MJ de la démo ni lien d'invitation dans le rapport (sécurité du CDC, DOC-19)."""
     for secret in SECRETS:
         text = text.replace(secret, '[secret MJ retiré]')
-    return re.sub(r'https?://\S*/join/\S+', '[lien d’invitation retiré]', text)
+    text = re.sub(r'https?://\S*/(?:join|observe)/\S+', '[lien d’invitation retiré]', text)
+    return re.sub(r'\b[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}\b', '[code d’invitation retiré]', text)
 
 
 def write(path, data, mode=0o600):

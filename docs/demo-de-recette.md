@@ -215,7 +215,7 @@ jouent les observateurs (`preprod-joueur3` et `preprod-mj` ; carol et dave en lo
 simulé : connexion au hub par mot de passe, puis session de la table par la connexion unique (`/auth/login` →
 `/oauth/authorize` → `/auth/callback`), sans jeton, comme le lien `table_url` du hub. L'hôte les invite par code, ils
 acceptent, les joueurs les voient au salon, joueur2 s'oppose à l'un sans être désigné nulle part ; avec l'admis et
-trois invitations en attente, la sixième est refusée (`observer_limit`) ; au démarrage, seul l'autre est admis
+quatre invitations en attente, la sixième est refusée (`observer_limit`) ; au démarrage, seul l'autre est admis
 (`observateur-invitation`). L'admis reçoit par sa WebSocket le même instantané que la WebSocket d'une télé appairée et
 le chat public en direct ; le refusé n'entre pas (`observateur-vue-tele`). Notes du MJ, pion caché, jet secret, DD
 caché, messages privés, carnet privé et limites d'un joueur n'arrivent jamais à l'observateur, ni par la WebSocket

@@ -2891,7 +2891,7 @@ class FakeObserved:
                 return 201, {'seq': 1}
             return 200, {'items': self.observer_chat, 'readable': self.ended}
         if method == 'GET' and any(r in path for r in ('party?view=tv', 'media?view=tv', 'hidden-rolls?view=tv')):
-            return 200, {'items': [{'kind': 'secret', 'secret': False}]}
+            return 200, {'items': [{'kind': 'requested', 'status': 'open', 'secret': False}]}
         return 403, {'error': {'code': 'forbidden'}}
 
     # ---- comptes, navigateurs, télé ----
@@ -2941,7 +2941,7 @@ class FakeObserved:
                 return 'ABC234', None
 
             def call(self, method, path, body=None, headers=None):
-                return 200, {'items': [{'kind': 'secret', 'secret': False}]}, {}
+                return 200, {'items': [{'kind': 'requested', 'status': 'open', 'secret': False}]}, {}
         return Tv()
 
 
@@ -3013,7 +3013,7 @@ def test_une_sixieme_invitation_acceptee_fait_echouer_l_invitation(monkeypatch):
 def test_une_note_du_mj_chez_l_observateur_fait_echouer_l_etape_des_secrets(monkeypatch):
     d, _ = observed_demo(monkeypatch, leak=True)
     rd.check_observer_invite(d)
-    with pytest.raises(rd.Failed, match=r'secret chez l’observateur \(WebSocket state.updated\) : 1 marqueur'):
+    with pytest.raises(rd.Failed, match=r'secret chez l’observateur \(WebSocket\[\d+\] state.updated\) : 1 marqueur'):
         rd.check_observer_secrets(d)
 
 
@@ -3031,17 +3031,130 @@ def test_un_chat_des_observateurs_lu_par_un_joueur_en_seance_fait_echouer_l_etap
         rd.check_observer_chat(d)
 
 
+def test_un_pion_cache_chez_l_observateur_fait_echouer_l_etape_des_secrets(monkeypatch):
+    d, world = observed_demo(monkeypatch)
+    rd.check_observer_invite(d)
+    world.tv_view = lambda: {'version': 3, 'tokens': world.state['tokens']}  # la visibilité du MJ ignorée
+    with pytest.raises(rd.Failed, match='pion caché par le MJ chez l’observateur'):
+        rd.check_observer_secrets(d)
+
+
+def test_un_pion_jamais_vu_public_par_l_observateur_ne_prouve_rien(monkeypatch):
+    d, world = observed_demo(monkeypatch)
+    rd.check_observer_invite(d)
+    world.tv_view = lambda: {'version': 3, 'tokens': {}}
+    with pytest.raises(rd.Failed, match='ne prouverait rien'):
+        rd.check_observer_secrets(d)
+
+
 def test_une_etape_d_observateur_sans_admission_le_dit(monkeypatch):
     with pytest.raises(rd.Failed, match='observateur-invitation a échoué'):
         rd.check_observer_view(observed_demo(monkeypatch)[0])
 
 
-def test_le_drapeau_secret_d_un_jet_demande_n_est_pas_un_secret_mais_sa_valeur_l_est():
-    assert rd.key_paths({'items': [{'secret': False, 'dc': None}]}, rd.GM_ONLY) == []
+def test_seul_le_drapeau_secret_d_un_jet_cache_est_public():
+    assert rd.key_paths({'items': [{'kind': 'requested', 'status': 'open', 'secret': False}]}, rd.GM_ONLY) == []
+    assert rd.key_paths({'walls': [{'secret': False}], 'dc': None}, rd.GM_ONLY) == ['.dc=null', '.walls[0].secret=false']
     assert rd.key_paths({'items': [{'dc': 17}]}, rd.GM_ONLY) == ['.items[0].dc=17']
+
+
+def test_le_rapport_retire_les_liens_et_codes_d_observateur():
+    text = rd.redact('lien https://hub.x/observe/ABCDEFGHJKMN, code ABCD-EFGH-JKMN, salon https://hub.x/join/t')
+    assert 'ABCD' not in text and '/observe/' not in text and '/join/' not in text
 
 
 def test_le_code_d_erreur_vient_du_detail_du_hub_sinon_de_l_enveloppe():
     assert rd.error_code({'error': {'code': 'conflict', 'details': [{'code': 'observer_limit'}]}}) == 'observer_limit'
     assert rd.error_code({'error': {'code': 'forbidden'}}) == 'forbidden'
     assert rd.error_code('texte') is None
+
+
+# ---- navigateur et WebSocket de la démo (bibliothèque standard) ----
+def ws_frame(opcode, data):
+    size = len(data)
+    head = bytes([0x80 | opcode]) + (bytes([size]) if size < 126 else bytes([126]) + size.to_bytes(2, 'big'))
+    return head + data
+
+
+def unmask(raw):
+    """Trames masquées du client, dans l'ordre : [(opcode, données)]."""
+    found = []
+    while raw:
+        size, start = raw[1] & 0x7F, 2
+        if size == 126:
+            size, start = int.from_bytes(raw[2:4], 'big'), 4
+        mask = raw[start:start + 4]
+        found.append((raw[0] & 0x0F, bytes(b ^ mask[i % 4] for i, b in enumerate(raw[start + 4:start + 4 + size]))))
+        raw = raw[start + 4 + size:]
+    return found
+
+
+def test_la_prise_ouvre_la_websocket_du_navigateur_lit_les_longues_trames_repond_au_ping_et_note_la_fermeture(monkeypatch):
+    import socket
+    client, server = socket.socketpair()
+    monkeypatch.setattr(socket, 'create_connection', lambda address, timeout: client)
+    long = json.dumps({'type': 'state.snapshot', 'payload': {'state': {'notes': 'x' * 300}}}).encode()
+    server.sendall(b'HTTP/1.1 101 Switching Protocols\r\nSec-WebSocket-Protocol: rpg-table.v1\r\n\r\n'
+                   + ws_frame(1, long) + ws_frame(9, b'p') + ws_frame(8, (1008).to_bytes(2, 'big')))
+    prise = rd.Prise('http://table.x:8080', '/api/v1/sessions/s/ws', 'rpg-table-dev=v')
+    handshake = server.recv(4096).decode()
+    assert handshake.startswith('GET /api/v1/sessions/s/ws HTTP/1.1') and 'Cookie: rpg-table-dev=v' in handshake
+    assert 'Origin: http://table.x:8080' in handshake and 'Sec-WebSocket-Protocol: rpg-table.v1' in handshake
+    rid = prise.send('resume', {'after_seq': 0})
+    frames = prise.frames(1)
+    assert frames == [json.loads(long)] and prise.closed == 1008
+    prise.close()
+    server.settimeout(1)
+    sent = b''
+    while len(unmask(sent)) < 3:
+        sent += server.recv(65536)
+    (opcode, data), pong, close = unmask(sent)
+    assert opcode == 1 and json.loads(data)['request_id'] == rid and json.loads(data)['type'] == 'resume'
+    assert pong == (10, b'p') and close == (8, (1000).to_bytes(2, 'big'))  # pong puis fermeture, masqués
+    server.close()
+
+
+def test_une_websocket_refusee_fait_echouer_l_etape(monkeypatch):
+    import socket
+    client, server = socket.socketpair()
+    monkeypatch.setattr(socket, 'create_connection', lambda address, timeout: client)
+    server.sendall(b'HTTP/1.1 403 Forbidden\r\n\r\n')
+    with pytest.raises(rd.Failed, match='WebSocket de la table refusée : HTTP 403'):
+        rd.Prise('http://table.x', '/ws', '')
+    server.close()
+
+
+def test_le_navigateur_garde_un_pot_par_origine_et_suit_la_connexion_unique(monkeypatch):
+    from email.message import Message
+    sent = []
+
+    def answer(url, status, text='', cookies=(), location=None):
+        message = Message()
+        for cookie in cookies:
+            message['Set-Cookie'] = cookie
+        if location:
+            message['Location'] = location
+        return rd.urllib.error.HTTPError(url, status, '', message, io.BytesIO(text.encode()))
+
+    answers = [
+        answer('h', 200, '{"csrf_token": "c-hub"}', ['hub=h1; Path=/; HttpOnly']),
+        answer('t', 303, '', ['login=pending; Path=/'], 'https://hub.x/oauth/authorize?state=s'),
+        answer('h', 303, '', [], 'https://table.x/auth/callback?code=k&state=s'),
+        answer('t', 303, '', ['table=t1; Path=/', 'login=; Max-Age=0; Path=/'], '/sessions/s'),
+        answer('t', 200, '{"csrf_token": "c-table"}'),
+    ]
+
+    def open_(request, timeout):
+        sent.append((request.full_url, dict(request.header_items())))
+        raise answers.pop(0)
+    monkeypatch.setattr(rd.urllib.request, 'build_opener', lambda *h: type('O', (), {'open': staticmethod(open_)})())
+    nav = rd.Navigateur('https://hub.x', 'https://table.x', 'carol', 'secret-pass').login()
+    assert nav.enter('s') == 200
+    urls = [url for url, _ in sent]
+    assert urls == ['https://hub.x/api/v1/auth/login', 'https://table.x/auth/login?return_to=%2Fsessions%2Fs',
+                    'https://hub.x/oauth/authorize?state=s', 'https://table.x/auth/callback?code=k&state=s',
+                    'https://table.x/auth/me']
+    cookies = [headers.get('Cookie') for _, headers in sent]
+    assert cookies == [None, None, 'hub=h1', 'login=pending', 'table=t1']  # jamais le cookie du hub à la table
+    assert nav.csrf == {'hub': 'c-hub', 'table': 'c-table'} and nav.jars['https://table.x'] == {'table': 't1'}
+    assert not any('Authorization' in headers for _, headers in sent)
