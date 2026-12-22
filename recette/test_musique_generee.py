@@ -297,7 +297,7 @@ def test_4_le_morceau_garde_se_joue_en_boucle_sans_coupure_au_pupitre(stack):
     write(stack, "POST", "/ambiance/audio", {"track": kept["id"]})
     heard = table(stack, "alice", "GET", "/state").json()["ambiance"]
     assert heard["track"] == kept["id"], heard
-    file = table(stack, "alice", "GET", f"/ambiance/universe-music/{kept['id']}")
+    file = table(stack, "alice", "GET", f"/ambiance/universe-music/{kept['id'].removeprefix('music/')}")
     rate, channels, seconds, _ = wav_info(file.content)
     assert (rate, channels) == (32000, 2) and 120 <= seconds <= 160, (rate, channels, seconds)
     junction = seam(file.content)
@@ -305,7 +305,7 @@ def test_4_le_morceau_garde_se_joue_en_boucle_sans_coupure_au_pupitre(stack):
     # MG-8 : même niveau de part et d'autre de la jointure, et pas de saut plus grand qu'un pas ordinaire du morceau.
     assert junction["jump_db"] <= 6 and junction["sample_step"] <= 1.0, junction
     other = [t for t in offered if t["status"] == "to_review"][0]["id"]
-    assert table(stack, "alice", "GET", f"/ambiance/universe-music/{other}", expect=None).status_code == 404
+    assert table(stack, "alice", "GET", f"/ambiance/universe-music/{other.removeprefix('music/')}", expect=None).status_code == 404
     close_game(stack)
 
 

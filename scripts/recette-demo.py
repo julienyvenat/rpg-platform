@@ -3456,7 +3456,7 @@ def check_music_console(d):
     heard = d.table('mj', player, 'GET', '/state').get('ambiance') or {}
     if heard.get('track') != kept:
         raise Failed(f"le joueur n'entend pas le morceau gardé : {json.dumps(heard, ensure_ascii=False)[:200]}")
-    raw = d.table('mj', player, 'GET', f'/ambiance/universe-music/{kept}', what='morceau relayé au joueur')
+    raw = d.table('mj', player, 'GET', f'/ambiance/universe-music/{kept.removeprefix("music/")}', what='morceau relayé au joueur')
     seconds, jump, step = loop_seam(raw, 'morceau gardé')
     if jump > 6 or step > 1:
         raise Failed(f'jointure de la boucle : écart {jump:.1f} dB, saut {step:.2f} fois le plus grand pas voisin')
