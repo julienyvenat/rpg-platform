@@ -283,6 +283,11 @@ services:
       # Serveur GPU GTX 1080 (identité des PNJ), joint par Tailscale ; vide = aucun fournisseur local.
       MEDIA_LOCAL_GPU_URL: ${MEDIA_LOCAL_GPU_URL:-}
       MEDIA_LOCAL_GPU_TIMEOUT: ${MEDIA_LOCAL_GPU_TIMEOUT:-600}
+      # Musique générée (rpg-media docs/music.md) : jamais pendant une partie. Les parties en cours et leur dernière présence
+      # sont lues dans le /healthz du hub (réseau sante, jeton RPG_SANTE_TOKEN) ; illisibles, la musique attend.
+      MEDIA_GAME_ACTIVITY_URL: http://rpg-hub:8000/healthz
+      MEDIA_MUSIC_GAME_IDLE_MINUTES: ${MEDIA_MUSIC_GAME_IDLE_MINUTES:-60}
+      MEDIA_LOCAL_GPU_MUSIC_TIMEOUT: ${MEDIA_LOCAL_GPU_MUSIC_TIMEOUT:-1800}
     depends_on:
       rpg-hub:
         condition: service_healthy

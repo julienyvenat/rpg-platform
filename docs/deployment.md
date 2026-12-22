@@ -264,6 +264,12 @@ table et media ; `GM_AGENTS_HUB_SECRET` dans `.env` pour gm-agents).
   gratuits `local-speech` et `local-image` (PC GTX 1080, `rpg-media/docs/local-gpu.md`). Vérifier d'abord depuis le conteneur :
   `docker compose exec rpg-media python -c "import urllib.request;print(urllib.request.urlopen('<url>/health').read())"`
   (l'IP Tailscale évite de dépendre de MagicDNS dans le conteneur). PC éteint : repli automatique, rien à changer.
+- **media, musique générée** (CDC Musique générée en local, lot 1) : la même URL active `local-music` (ACE-Step 1.5,
+  `rpg-media/docs/music.md`). Sur le PC, **reconstruire** le serveur (`docker\gpu-worker\start-gpu-worker.ps1`) : l'image
+  gagne un environnement Python à part (~5 Go) et les poids (~10 Go) se téléchargent au premier morceau. Côté plateforme,
+  `MEDIA_GAME_ACTIVITY_URL` (posée par `compose.yaml`) et `RPG_SANTE_TOKEN` (déjà présent) permettent à media de lire les
+  parties en cours du hub ; sans eux, les morceaux attendent en file (aucune autre génération n'est retardée). Rien à
+  ajouter au `.env` ; `MEDIA_MUSIC_GAME_IDLE_MINUTES` (60) et `MEDIA_LOCAL_GPU_MUSIC_TIMEOUT` (1800) sont facultatives.
 
 ### 7. Bascule de `compose.override.yaml` de production (media, table) : sans conflit, sans coupure imprévue
 

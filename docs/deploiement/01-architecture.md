@@ -9,7 +9,7 @@
 | `rpg-rules` | Règles SRD 5.2.1 FR/EN en lecture seule : web, REST, MCP. Public par conception | `rules.` |
 | `rpg-codex` | Univers, lore, scénarios, PNJ, préparation | `codex.` |
 | `rpg-characters` | Fiches et état des personnages, validés contre les règles | `characters.` |
-| `rpg-media` | Images et voix (fournisseurs distants ou PC à GTX 1080), assets, visibilité | `media.` |
+| `rpg-media` | Images, voix et musique générée (fournisseurs distants ou PC à GTX 1080), assets, visibilité | `media.` |
 | `rpg-gm-agents` | MJ IA (arbitre, narrateur, directeur de scène) et passerelle MCP « Claude comme MJ » | `gm-agents.` |
 | `rpg-table` | Table en temps réel : WebSocket, battlemap, dés, tours, jets cachés | `table.` |
 

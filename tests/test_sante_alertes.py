@@ -284,3 +284,14 @@ def test_commande_alerte_test(monkeypatch, capsys):
     cli.main(['alerte-test'])
     assert envois == [('a', 'u', ('Test des alertes JDR 4.0', 'Les alertes de la page santé arrivent bien.', 0))]
     assert 'clé' not in capsys.readouterr().out
+
+
+def test_un_lot_de_musique_de_nuit_ne_sature_pas_la_carte(stockage):
+    """Musique générée (rpg-media docs/music.md) : 40 morceaux en file, en dernière priorité, n'alertent pas."""
+    media = corps_sante('rpg-media', metrics={
+        'jobs': {'queued': {'image': 0, 'speech': 1, 'sound': 0, 'music': 40}},
+        'gpu': {'configured': True, 'reachable': True, 'busy': True, 'memory_used_bytes': 2, 'memory_total_bytes': 12},
+        'storage': {'free_bytes': 80, 'total_bytes': 100}})
+    c, reseau, horloge, pushover, corps = pile(stockage, {'rpg-media': media}, disque=lambda: (900, 1000))
+    passer(c, horloge, 150)
+    assert 'Carte graphique saturée' not in [e['titre'] for e in pushover.envois]
