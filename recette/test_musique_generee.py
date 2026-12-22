@@ -178,17 +178,22 @@ def wav_info(data):
 
 
 def seam(data):
-    """Jointure de la boucle rejouée de la fin vers le début, mesurée indépendamment du serveur : écart de niveau sur
-    0,5 s de part et d'autre (dB) et saut du dernier au premier échantillon rapporté au plus grand pas du morceau."""
+    """Jointure de la boucle rejouée de la fin vers le début, mesurée indépendamment du serveur, comme la démo de recette
+    (scripts/recette-demo.py, `loop_seam`) : niveau sur 0,5 s de part et d'autre (écart en dB, plus faible des deux en
+    dBFS) et saut du dernier au premier échantillon, rapporté au plus grand pas entre voisins dans la seconde autour."""
     rate, channels, _, samples = wav_info(data)
-    mono = [sum(samples[i:i + channels]) / channels for i in range(0, len(samples), channels)]
-    win = rate // 2
+    half = rate // 2 * channels
+    tail, head = samples[-half:], samples[:half]
+    mono = [sum(tail[i:i + channels]) / channels for i in range(0, len(tail), channels)] + \
+        [sum(head[i:i + channels]) / channels for i in range(0, len(head), channels)]
 
     def level(part):
-        return 20 * math.log10(max(math.sqrt(sum(x * x for x in part) / len(part)), 1e-9))
-    largest = max(abs(b - a) for a, b in zip(mono, mono[1:])) or 1e-9
-    return {"jump_db": round(abs(level(mono[-win:]) - level(mono[:win])), 2),
-            "sample_step": round(abs(mono[0] - mono[-1]) / largest, 3)}
+        return 20 * math.log10(max(math.sqrt(sum(x * x for x in part) / len(part)), 1e-9) / 32768)
+    middle = len(mono) // 2
+    largest = max(abs(b - a) for i, (a, b) in enumerate(zip(mono, mono[1:])) if i != middle - 1) or 1e-9
+    return {"jump_db": round(abs(level(mono[:middle]) - level(mono[middle:])), 2),
+            "floor_dbfs": round(min(level(mono[:middle]), level(mono[middle:])), 1),
+            "sample_step": round(abs(mono[middle] - mono[middle - 1]) / largest, 3)}
 
 
 # ---------------------------------------------------------------- critère 1 : la préparation demande un morceau
@@ -302,8 +307,9 @@ def test_4_le_morceau_garde_se_joue_en_boucle_sans_coupure_au_pupitre(stack):
     assert (rate, channels) == (32000, 2) and 120 <= seconds <= 160, (rate, channels, seconds)
     junction = seam(file.content)
     measure("jointure du morceau gardé", junction)
-    # MG-8 : même niveau de part et d'autre de la jointure, et pas de saut plus grand qu'un pas ordinaire du morceau.
-    assert junction["jump_db"] <= 6 and junction["sample_step"] <= 1.0, junction
+    # MG-8 : même niveau de part et d'autre de la jointure (3 dB, le serveur en admet 6), pas de silence aux bords, et pas
+    # de saut plus grand qu'un pas ordinaire du morceau.
+    assert junction["jump_db"] <= 3 and junction["floor_dbfs"] >= -40 and junction["sample_step"] <= 1.0, junction
     other = [t for t in offered if t["status"] == "to_review"][0]["id"]
     assert table(stack, "alice", "GET", f"/ambiance/universe-music/{other.removeprefix('music/')}", expect=None).status_code == 404
     close_game(stack)

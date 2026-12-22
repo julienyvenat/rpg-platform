@@ -3184,13 +3184,14 @@ class FakeMusicCodex:
 
     def __init__(self, status=202, generate=True):
         self.status, self.generate, self.tracks, self.requests, self.wav = status, generate, [], [], music_wav()
+        self.calls = []  # journal du PC de calcul simulé
 
     def api(self, method, service, path, body=None, headers=None):
         if method == 'GET':  # univers déjà semé (mise en place du passage)
             return 200, {'id': 'universe/cote-des-brumes'}
         assert (method, service) == ('POST', 'codex') and path.endswith('/music/requests'), path
         if self.status != 202:
-            return self.status, {'error': {'code': 'service_unavailable'}}
+            return self.status, {'error': {'code': {503: 'service_unavailable', 409: 'conflict'}.get(self.status, 'forbidden')}}
         request = {'id': f'music-request/{len(self.requests)}', 'status': 'pending'}
         self.requests.append(request)
         if self.generate:
@@ -3216,7 +3217,7 @@ class FakeMusicCodex:
 
 
 def music_demo(codex, music_pc=True):
-    d = demo(music_pc=music_pc)
+    d = demo(music_pc=(lambda: codex.calls) if music_pc else None)
     d.slugs, d.team, d.call = {'mj': 'cote-des-brumes'}, {'mj': codex}, codex.call
     return d
 
@@ -3245,6 +3246,10 @@ def test_sans_pc_de_calcul_la_musique_est_a_cocher_a_la_main_en_preprod():
         rd.check_music_listen(music_demo(FakeMusicCodex(generate=False), music_pc=False))
     with pytest.raises(rd.Failed, match='HTTP 503'):
         rd.check_music_listen(music_demo(FakeMusicCodex(status=503)))
+    with pytest.raises(rd.Failed, match='HTTP 403'):  # une autre réponse est une panne, même en préprod
+        rd.check_music_listen(music_demo(FakeMusicCodex(status=403), music_pc=False))
+    assert 'file pleine' in str(pytest.raises(rd.Manual, rd.check_music_listen,
+                                              music_demo(FakeMusicCodex(status=409), music_pc=False)).value)
     d = music_demo(FakeMusicCodex(status=503), music_pc=False)
     d.run_steps([s for s in STEPS if s['id'] == 'musique-generee-ecoute'], {'musique-generee': True})
     assert d.results[0]['status'] == 'manuel' and 'PC de calcul absent' in d.results[0]['observed']
@@ -3257,18 +3262,22 @@ def test_pendant_la_partie_la_nouvelle_demande_attend():
     codex.generate = True
     with pytest.raises(rd.Failed, match='pendant la partie'):
         rd.check_music_during_game(d)
+    codex.generate, codex.tracks = False, []  # job commencé mais pas fini : seul le journal du PC le voit
+    d.sleep = lambda s: codex.calls.append({'at': 0, 'seed': 1, 'prompt': 'x'})
+    with pytest.raises(rd.Failed, match='PC de calcul a généré'):
+        rd.check_music_during_game(d)
 
 
 def test_le_morceau_garde_joue_en_boucle_sans_coupure_au_pupitre():
     d = demo()
-    d.games.update(musique={'kept': 'music/02'}, mj={'gm': 'mj', 'players': ['joueur1']})
+    d.games.update(musique={'kept': 'music/02', 'rejected': ['music/01']}, mj={'gm': 'mj', 'players': ['joueur1']})
     sent, offered, state = [], [{'id': 'music/02', 'status': 'kept'}], {'mode': 'narration', 'ambiance': {}}
     wav = {'raw': music_wav()}
 
     def table(game, role, method, path, body=None, **kw):
         if path == '/ambiance/universe-music':
             return {'items': offered}
-        if path.startswith('/ambiance/universe-music/'):
+        if path == '/ambiance/universe-music/02':  # sans « music/ », comme le lecteur de la table
             return wav['raw']
         return state
     d.table = table
@@ -3284,6 +3293,10 @@ def test_le_morceau_garde_joue_en_boucle_sans_coupure_au_pupitre():
     wav['raw'] = music_wav(cut=True)
     with pytest.raises(rd.Failed, match='jointure de la boucle'):
         rd.check_music_console(d)
-    offered.append({'id': 'music/01', 'status': 'rejected'})
+    wav['raw'] = music_wav().replace(music_wav()[44:], bytes(len(music_wav()) - 44))  # bords silencieux
+    with pytest.raises(rd.Failed, match='silence à la jointure'):
+        rd.check_music_console(d)
+    wav['raw'] = music_wav()
+    offered.append({'id': 'music/01', 'status': 'to_review'})
     with pytest.raises(rd.Failed, match='pupitre'):
         rd.check_music_console(d)

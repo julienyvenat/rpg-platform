@@ -238,8 +238,10 @@ morceau gardé (pas la version rejetée) et le joue ; joueur1 le reçoit, et la 
 fichier relayé : même niveau de part et d'autre, pas de saut d'échantillon (`musique-generee-pupitre`) ; un changement
 de mode rend ensuite l'ambiance automatique pour les étapes suivantes. Pile locale : PC de calcul simulé
 (`recette/support/pc_calcul.py`, vrai fournisseur `local-music` de rpg-media). **Préprod** : la génération dépend du vrai
-PC de calcul ; s'il est absent, éteint ou occupé (ou une partie en cours), ces étapes sont « à vérifier à la main »,
-jamais échouées, avec la raison. Préparation qui demande le morceau, repli sur la bibliothèque libre et PC éteint :
+PC de calcul ; s'il est absent (503 `service_unavailable`), si la file de l'univers est pleine (409 `conflict`, 10
+demandes en attente) ou si les versions n'arrivent pas en 30 s (une vraie version prend environ 40 s, jamais pendant une
+partie : c'est le cas habituel), ces étapes sont « à vérifier à la main », avec la raison ; toute autre réponse est un
+échec. Chaque démo en préprod avec PC laisse ainsi deux demandes, générées à la fin des parties. Préparation qui demande le morceau, repli sur la bibliothèque libre et PC éteint :
 [recette-musique-generee.md](recette-musique-generee.md).
 
 ## Nouvel hôte de bout en bout (lot 7)
