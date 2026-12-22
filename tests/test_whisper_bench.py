@@ -9,7 +9,7 @@ import pytest
 BENCH = Path(__file__).resolve().parents[1] / "bench" / "gpu"
 sys.path.insert(0, str(BENCH))
 
-from gpubench import wer, whisper_config as wc, whisper_report as report, whisper_run  # noqa: E402
+from gpubench import wer, whisper_case, whisper_config as wc, whisper_report as report, whisper_run  # noqa: E402
 
 AUDIO_SUFFIXES = {".wav", ".m4a", ".mp3", ".ogg", ".flac", ".opus", ".webm"}
 
@@ -152,3 +152,32 @@ def test_corpus_is_reused_when_phrases_do_not_change(tmp_path):
     assert whisper_run.main(args) == 0
     corpus = json.loads((tmp_path / "out" / "cases" / "corpus.json").read_text(encoding="utf-8"))
     assert corpus["reused"] is True
+
+
+class _SpillingEngine(whisper_case.SimEngine):
+    """Windows (WDDM) : la carte pleine déborde en mémoire partagée sans erreur ; nvidia-smi plafonne au total."""
+
+    def _alloc(self, mib: int) -> None:
+        self.used += mib
+
+    def vram(self) -> int:
+        return min(self.used, self.CARD_MIB)
+
+
+def _fr_clips():
+    return [{"clip": "fr-01-a", "phrase": "fr-01", "voice": "a", "source": "synthese", "file": None, "audio_s": 4.0}]
+
+
+def test_cohabitation_that_fills_the_card_does_not_coexist():
+    engine = _SpillingEngine()
+    engine.used = 1500  # bureau : la voix (5 000) tient seule, pas avec Whisper medium float32 (2 200)
+    result = whisper_case.run_cohab(engine, {"model": "medium", "other": "voice"}, _fr_clips(), "float32")
+    assert result["overflow"] is True and result["coexist"] is False
+    assert report.cohab_metrics({**result, "id": "x", "case": {"model": "medium", "other": "voice"}})["coexist"] is False
+
+
+def test_neighbour_that_fills_the_card_alone_is_an_error():
+    engine = _SpillingEngine()
+    engine.used = 3500  # bureau gourmand : la voix seule remplit déjà la carte
+    result = whisper_case.run_cohab(engine, {"model": "small", "other": "voice"}, _fr_clips(), "int8")
+    assert result["status"] == "error" and "déborde" in result["error"]

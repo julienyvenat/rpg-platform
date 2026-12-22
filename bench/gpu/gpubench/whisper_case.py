@@ -21,9 +21,13 @@ from pathlib import Path
 
 from . import whisper_config as wc
 from . import wer
-from .vram import PeakSampler, query_used_mib
+from .vram import PeakSampler, gpu_info, query_used_mib
 
 MANIFEST = "manifest.json"
+# Sous Windows (WDDM), une carte pleine déborde en mémoire partagée sans erreur et tout devient très lent (banc
+# musique du 22/12 : 3 h perdues). nvidia-smi plafonne alors au total de la carte : à moins de cette marge du
+# total, on compte un débordement.
+OVERFLOW_MARGIN_MIB = 256
 
 
 def corpus_key() -> str:
@@ -55,6 +59,21 @@ class RealEngine:
 
     def __init__(self) -> None:
         self._noise_rng = None
+        self._capped = False
+
+    def total_mib(self) -> int | None:
+        return gpu_info().get("memory_total_mib")
+
+    def _cap_torch(self) -> None:
+        """Limite PyTorch à la VRAM libre au premier chargement du voisin : un manque de mémoire redevient une
+        erreur au lieu d'un débordement silencieux. CTranslate2 n'a pas ce réglage : voir OVERFLOW_MARGIN_MIB."""
+        if self._capped:
+            return
+        import torch
+
+        free, total = torch.cuda.mem_get_info()
+        torch.cuda.set_per_process_memory_fraction(max(free - OVERFLOW_MARGIN_MIB * 1024 * 1024, 0) / total)
+        self._capped = True
 
     # Audio : décodé en mémoire, bruit ajouté en mémoire.
     def load_audio(self, path: str):
@@ -123,6 +142,7 @@ class RealEngine:
     def load_other(self, other: str, ref: dict | None):
         import torch
 
+        self._cap_torch()
         repo = wc.OTHERS[other]["model"]
         if other == "image":
             from diffusers import StableDiffusionPipeline
@@ -216,6 +236,9 @@ class SimEngine:
 
     def vram(self) -> int:
         return self.used
+
+    def total_mib(self) -> int:
+        return self.CARD_MIB
 
     def silence(self):
         return None
@@ -411,11 +434,21 @@ def run_cohab(engine, case: dict, clips: list[dict], compute_type: str) -> dict:
     engine.download_other(other)
     steps["vram_initial"] = {"status": "ok", "vram_mib": engine.vram()}
 
+    total = engine.total_mib()
+
+    def full(*names: str) -> bool:
+        used = [steps.get(name, {}).get("vram_mib") for name in names]
+        return bool(total) and any(u is not None and u >= total - OVERFLOW_MARGIN_MIB for u in used)
+
     handle, ok = step("other_load", engine.load_other, other, ref, sim_s=SIM_STEP_S["other_load"][other])
     if not ok:
         return {"status": "error", "error": "le modèle voisin ne se charge pas seul", "steps": steps,
                 "compute_type": compute_type}
     step("other_run", engine.run_other, other, handle, sim_s=SIM_STEP_S["other_run"][other])
+    if full("other_load", "other_run"):
+        engine.unload_other(handle)
+        return {"status": "error", "error": "le modèle voisin déborde seul de la carte (mémoire partagée)",
+                "steps": steps, "compute_type": compute_type, "overflow": True}
 
     # 1. Les deux ensemble.
     model, loaded = step("whisper_load", engine.load_whisper, path, "cuda", compute_type,
@@ -426,7 +459,9 @@ def run_cohab(engine, case: dict, clips: list[dict], compute_type: str) -> dict:
         step("other_run_after", engine.run_other, other, handle, sim_s=SIM_STEP_S["other_run"][other])
         step("whisper_unload", engine.unload_whisper, model, sim_s=SIM_STEP_S["unload"])
         model = None
-    coexist = all(steps.get(name, {}).get("status") == "ok" for name in ("whisper_load", "whisper_run", "other_run_after"))
+    together_steps = ("whisper_load", "whisper_run", "other_run_after")
+    overflow = full(*together_steps)
+    coexist = not overflow and all(steps.get(name, {}).get("status") == "ok" for name in together_steps)
 
     # 2. Permutation : décharger le voisin, charger Whisper, transcrire une phrase, puis recharger le voisin.
     step("swap_other_unload", engine.unload_other, handle, sim_s=SIM_STEP_S["unload"])
@@ -438,7 +473,8 @@ def run_cohab(engine, case: dict, clips: list[dict], compute_type: str) -> dict:
         step("swap_whisper_unload", engine.unload_whisper, model, sim_s=SIM_STEP_S["unload"])
         model = None
     step("swap_other_reload", engine.load_other, other, ref, sim_s=SIM_STEP_S["other_load"][other])
-    return {"status": "ok", "compute_type": compute_type, "coexist": coexist, "together_s": together,
+    return {"status": "ok", "compute_type": compute_type, "coexist": coexist, "overflow": overflow,
+            "together_s": together,
             "allocator": os.environ.get("CT2_CUDA_ALLOCATOR", "cub_caching"), "steps": steps}
 
 
