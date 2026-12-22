@@ -73,12 +73,17 @@ class Stack:
     env: dict = field(default_factory=dict)  # variables propres à une recette, par service (ex. passerelle Claude)
     spawned: dict = field(default_factory=dict)  # lancement de chaque service, pour restart()
     commands: threading.Lock = field(default_factory=threading.Lock)  # une commande à la fois sur stdin d'un service
+    # Musique générée (recette du lot 4) : PC de calcul simulé (support/pc_calcul.py) derrière le vrai fournisseur
+    # `local-music` de rpg-media, qui lit les parties en cours dans le /healthz du hub (jamais pendant une partie).
+    music_pc: bool = False
 
     # ---- cycle de vie ----
     def start(self) -> "Stack":
         self.ports = {name: free_port() for name in SERVICES}
         self.urls = {name: f"http://127.0.0.1:{port}" for name, port in self.ports.items()}
         try:
+            if self.music_pc:
+                self._start_music_pc()
             self._start_hub()
             self._start_services()
         except BaseException:
@@ -169,6 +174,43 @@ class Stack:
                 pass
             time.sleep(0.3)
         raise RuntimeError(f"{name} n'a pas démarré : {self.log_tail(name)}")
+
+    def _start_music_pc(self) -> None:
+        token = "recette-sante-musique"  # gitleaks:allow (jeton de la pile locale, sans valeur)
+        self.ports["pc"] = free_port()
+        self.urls["pc"] = f"http://127.0.0.1:{self.ports['pc']}"
+        self.music_calls = self.tmp / "pc-musique.jsonl"
+        self.music_calls.touch()
+        for name, extra in (("hub", {"RPG_SANTE_TOKEN": token}), ("media", {
+                "RPG_SANTE_TOKEN": token, "MEDIA_LOCAL_GPU_URL": self.urls["pc"],
+                "MEDIA_GAME_ACTIVITY_URL": self.urls["hub"] + "/healthz"})):
+            self.env[name] = self.env.get(name, {}) | extra
+        self.start_music_pc()
+
+    def start_music_pc(self) -> None:
+        """PC de calcul allumé (de nouveau) sur son port ; `stop_music_pc` l'éteint (génération indisponible)."""
+        self.logs["pc"] = self.tmp / "pc.log"
+        log = open(self.logs["pc"], "a")
+        self.files.append(log)
+        self.procs["pc"] = subprocess.Popen(
+            [str(python("table")), str(SUPPORT / "pc_calcul.py"), str(self.ports["pc"]), str(self.music_calls)],
+            env={k: v for k, v in os.environ.items() if not k.startswith(("PYTHONPATH", "VIRTUAL_ENV"))},
+            stdout=log, stderr=log, stdin=subprocess.DEVNULL, start_new_session=True)
+        end = time.monotonic() + 30
+        while time.monotonic() < end:
+            try:
+                if httpx.get(self.urls["pc"] + "/health", timeout=2, trust_env=False).status_code == 200:
+                    return
+            except httpx.HTTPError:
+                time.sleep(0.3)
+        raise RuntimeError("PC de calcul simulé : " + self.log_tail("pc"))
+
+    def stop_music_pc(self) -> None:
+        self.kill("pc")
+
+    def music_generations(self) -> list[dict]:
+        """Appels `/music` reçus par le PC de calcul simulé : `{at, seed, prompt}`."""
+        return [json.loads(line) for line in self.music_calls.read_text(encoding="utf-8").splitlines() if line]
 
     def _start_hub(self) -> None:
         (self.tmp / "hub").mkdir()
