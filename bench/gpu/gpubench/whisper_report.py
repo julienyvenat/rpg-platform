@@ -116,7 +116,7 @@ def choose(stt: list[dict], cohab: list[dict]) -> dict:
         return choice
     for other in wc.OTHERS:
         m = next((c for c in cohab if c["model"] == gpu["model"] and c["other"] == other
-                  and c["compute_type"] == gpu["compute_type"]), None)
+                  and c["compute_type"] == gpu["compute_type"] and c["status"] == "ok"), None)
         if m:
             choice["others"][other] = {"coexist": m["coexist"], "swap_in_s": m["swap_in_s"],
                                        "swap_back_s": m["swap_back_s"], "case": m["id"]}

@@ -155,7 +155,12 @@ def test_corpus_is_reused_when_phrases_do_not_change(tmp_path):
 
 
 class _SpillingEngine(whisper_case.SimEngine):
-    """Windows (WDDM) : la carte pleine déborde en mémoire partagée sans erreur ; nvidia-smi plafonne au total."""
+    """Windows (WDDM) : la carte pleine déborde en mémoire partagée sans erreur ; nvidia-smi plafonne au total.
+    Seul le plafond de PyTorch (voisin) fait échouer ; CTranslate2 (Whisper) déborde toujours."""
+
+    def __init__(self, used: int, recap: bool = True) -> None:
+        super().__init__()
+        self.used, self.torch_used, self.budget, self.recap = used, 0, None, recap
 
     def _alloc(self, mib: int) -> None:
         self.used += mib
@@ -163,21 +168,59 @@ class _SpillingEngine(whisper_case.SimEngine):
     def vram(self) -> int:
         return min(self.used, self.CARD_MIB)
 
+    def cap_torch(self) -> None:
+        if self.recap or self.budget is None:
+            self.budget = self.torch_used + self.CARD_MIB - self.used - whisper_case.CAP_MARGIN_MIB
+
+    def _torch(self, mib: int) -> None:
+        if self.budget is not None and self.torch_used + mib > self.budget:
+            raise RuntimeError("CUDA out of memory (plafond simulé)")
+
+    def load_other(self, other, ref):
+        self.cap_torch()
+        self._torch(self.OTHER_VRAM[other][0])
+        self.torch_used += self.OTHER_VRAM[other][0]
+        return super().load_other(other, ref)
+
+    def run_other(self, other, handle):
+        self._torch(self.OTHER_VRAM[other][1])
+        super().run_other(other, handle)  # le pic est rendu avant la lecture de nvidia-smi
+
+    def unload_other(self, handle):
+        self.torch_used -= self.OTHER_VRAM[handle["other"]][0]
+        super().unload_other(handle)
+
 
 def _fr_clips():
     return [{"clip": "fr-01-a", "phrase": "fr-01", "voice": "a", "source": "synthese", "file": None, "audio_s": 4.0}]
 
 
 def test_cohabitation_that_fills_the_card_does_not_coexist():
-    engine = _SpillingEngine()
-    engine.used = 1500  # bureau : la voix (5 000) tient seule, pas avec Whisper medium float32 (2 200)
+    engine = _SpillingEngine(used=1500)  # bureau : la voix (5 000) tient seule, pas avec Whisper medium float32
     result = whisper_case.run_cohab(engine, {"model": "medium", "other": "voice"}, _fr_clips(), "float32")
     assert result["overflow"] is True and result["coexist"] is False
     assert report.cohab_metrics({**result, "id": "x", "case": {"model": "medium", "other": "voice"}})["coexist"] is False
 
 
 def test_neighbour_that_fills_the_card_alone_is_an_error():
-    engine = _SpillingEngine()
-    engine.used = 3500  # bureau gourmand : la voix seule remplit déjà la carte
+    engine = _SpillingEngine(used=3000, recap=False)  # sans plafond utile : la voix seule remplit la carte
+    engine.budget = 10**6
     result = whisper_case.run_cohab(engine, {"model": "small", "other": "voice"}, _fr_clips(), "int8")
     assert result["status"] == "error" and "déborde" in result["error"]
+
+
+@pytest.mark.parametrize("recap, coexist", [(True, False), (False, True)])
+def test_neighbour_peak_beside_whisper_is_capped_not_spilled(recap, coexist):
+    """Voix (5 000 + pic 1 300) seule : tient. Avec Whisper small (500), son pic déborderait sans être vu
+    (rendu avant la lecture) : le plafond recalculé après Whisper en fait une erreur."""
+    engine = _SpillingEngine(used=1200, recap=recap)
+    result = whisper_case.run_cohab(engine, {"model": "small", "other": "voice"}, _fr_clips(), "int8")
+    assert result["status"] == "ok" and result["overflow"] is False
+    assert result["coexist"] is coexist
+
+
+def test_cohabitation_error_makes_the_strategy_unknown():
+    stt = [_stt("medium-gpu-int8", 1.0, 0.05)]
+    cohab = [{**_cohab("medium", "voice", False), "status": "error", "swap_in_s": None},
+             _cohab("medium", "image", True)]
+    assert report.choose(stt, cohab)["strategy"] == "inconnue"

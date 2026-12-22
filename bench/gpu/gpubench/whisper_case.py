@@ -26,8 +26,10 @@ from .vram import PeakSampler, gpu_info, query_used_mib
 MANIFEST = "manifest.json"
 # Sous Windows (WDDM), une carte pleine déborde en mémoire partagée sans erreur et tout devient très lent (banc
 # musique du 22/12 : 3 h perdues). nvidia-smi plafonne alors au total de la carte : à moins de cette marge du
-# total, on compte un débordement.
+# total, on compte un débordement. Le plafond de PyTorch laisse une marge plus large, pour qu'un voisin qui tient
+# juste ne soit pas pris pour un débordement.
 OVERFLOW_MARGIN_MIB = 256
+CAP_MARGIN_MIB = 512
 
 
 def corpus_key() -> str:
@@ -59,21 +61,19 @@ class RealEngine:
 
     def __init__(self) -> None:
         self._noise_rng = None
-        self._capped = False
 
     def total_mib(self) -> int | None:
         return gpu_info().get("memory_total_mib")
 
-    def _cap_torch(self) -> None:
-        """Limite PyTorch à la VRAM libre au premier chargement du voisin : un manque de mémoire redevient une
-        erreur au lieu d'un débordement silencieux. CTranslate2 n'a pas ce réglage : voir OVERFLOW_MARGIN_MIB."""
-        if self._capped:
-            return
+    def cap_torch(self) -> None:
+        """Limite PyTorch à ce qu'il tient déjà plus la VRAM libre : un manque de mémoire du voisin redevient une
+        erreur au lieu d'un débordement silencieux. À refaire quand Whisper prend sa place sur la carte.
+        CTranslate2 n'a pas ce réglage : voir OVERFLOW_MARGIN_MIB."""
         import torch
 
         free, total = torch.cuda.mem_get_info()
-        torch.cuda.set_per_process_memory_fraction(max(free - OVERFLOW_MARGIN_MIB * 1024 * 1024, 0) / total)
-        self._capped = True
+        budget = torch.cuda.memory_reserved() + free - CAP_MARGIN_MIB * 1024 * 1024
+        torch.cuda.set_per_process_memory_fraction(min(max(budget, 0) / total, 1.0))
 
     # Audio : décodé en mémoire, bruit ajouté en mémoire.
     def load_audio(self, path: str):
@@ -142,7 +142,7 @@ class RealEngine:
     def load_other(self, other: str, ref: dict | None):
         import torch
 
-        self._cap_torch()
+        self.cap_torch()
         repo = wc.OTHERS[other]["model"]
         if other == "image":
             from diffusers import StableDiffusionPipeline
@@ -239,6 +239,9 @@ class SimEngine:
 
     def total_mib(self) -> int:
         return self.CARD_MIB
+
+    def cap_torch(self) -> None:
+        return None
 
     def silence(self):
         return None
@@ -455,6 +458,7 @@ def run_cohab(engine, case: dict, clips: list[dict], compute_type: str) -> dict:
                          sim_s=SIM_STEP_S["whisper_load"][case["model"]])
     together: list[float] = []
     if loaded:
+        engine.cap_torch()  # Whisper a pris sa part : le voisin ne doit plus compter dessus
         together = transcribe_step("whisper_run", model, audios)
         step("other_run_after", engine.run_other, other, handle, sim_s=SIM_STEP_S["other_run"][other])
         step("whisper_unload", engine.unload_whisper, model, sim_s=SIM_STEP_S["unload"])
