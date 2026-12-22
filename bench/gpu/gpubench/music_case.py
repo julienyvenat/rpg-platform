@@ -36,6 +36,7 @@ def _failure(exc: BaseException) -> dict:
 
 
 DOWNLOAD_ATTEMPTS = 4
+VRAM_MARGIN_BYTES = 256 * 1024 * 1024
 
 
 def _timed(fn, *args, **kwargs):
@@ -53,18 +54,21 @@ class RealEngine:
     def __init__(self, cache: Path, device: str = "cuda") -> None:
         self.cache = cache
         self.device = device
-        if device == "cuda":
-            self._cap_vram()
+        self._capped = False
 
-    @staticmethod
-    def _cap_vram() -> None:
+    def _cap_vram(self) -> None:
         """Sous Windows (WDDM), un dépassement de la carte ne lève pas d'erreur : il déborde en mémoire partagée et
         tout devient des centaines de fois plus lent (cohabitation du 22/12 : 12,6 Go alloués sur 8, 3 h perdues).
-        On limite le processus à la VRAM libre au départ : un manque de mémoire redevient une erreur mesurée."""
+        On limite le processus à la VRAM libre au premier chargement, moins une marge pour la mémoire CUDA hors de
+        l'allocateur de PyTorch : un manque de mémoire redevient une erreur mesurée. Flash tourne dans sa propre
+        commande : ce processus n'y ouvre pas de contexte CUDA."""
+        if self.device != "cuda" or self._capped:
+            return
         import torch
 
         free, total = torch.cuda.mem_get_info()
-        torch.cuda.set_per_process_memory_fraction(free / total)
+        torch.cuda.set_per_process_memory_fraction(max(free - VRAM_MARGIN_BYTES, 0) / total)
+        self._capped = True
 
     def vram(self) -> int | None:
         return query_used_mib()
@@ -111,9 +115,12 @@ class RealEngine:
     def load(self, case: dict, path: Path):
         if case["engine"] == "flash":
             return {"engine": "flash", "path": path}
+        self._cap_vram()
         os.environ["ACESTEP_CHECKPOINTS_DIR"] = str(path)
         if case.get("dtype") == "bfloat16":
             # ACE-Step choisit le fp16 sous la capacité 8.0 ; le bf16 y est émulé par PyTorch (plus lent, sans NaN).
+            # Seuls le DiT et l'encodeur de texte passent en bf16 : le décodeur audio garde le fp16 (memory_utils
+            # importe la fonction par son nom), qui n'a pas produit de NaN au banc du 22/12.
             from acestep import gpu_config
 
             gpu_config.cuda_supports_bfloat16 = lambda *args, **kwargs: True
@@ -207,6 +214,7 @@ class RealEngine:
         import torch
         from qwen_tts import Qwen3TTSModel
 
+        self._cap_vram()
         model = Qwen3TTSModel.from_pretrained(self._voice_path, device_map="cuda:0" if self.device == "cuda" else "cpu",
                                               dtype=torch.float32)
         self._sync()
