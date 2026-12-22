@@ -62,10 +62,12 @@ DEFAULT_SEED = 1
 MAX_PAUSED = 100  # parties d'exécutions précédentes mises en pause au plus, au démarrage d'une partie au MJ humain
 PREGENS = ('magicien-humain', 'guerriere-naine')  # personnages prêts proposés par le hub au siège d'un joueur
 LOCAL_USERS = {'hote': 'admin', 'mj': 'admin', 'joueur1': 'alice', 'joueur2': 'bob',
-               'joueur3': 'carol', 'joueur4': 'dave'}
+               'joueur3': 'carol', 'joueur4': 'dave', 'observateur1': 'carol', 'observateur2': 'dave'}
 # Quatre joueurs pour le parcours du nouvel hôte : la préprod n'a que trois comptes de joueur, le MJ fait le quatrième.
+# Observateurs (passage observateur) : deux comptes du hub qui ne sont pas de la partie de l'hôte qu'ils regardent.
 PREPROD_USERS = {'hote': preprod.HOTE, 'mj': preprod.MJ, 'joueur1': preprod.JOUEURS[0], 'joueur2': preprod.JOUEURS[1],
-                 'joueur3': preprod.JOUEURS[2], 'joueur4': preprod.MJ}
+                 'joueur3': preprod.JOUEURS[2], 'joueur4': preprod.MJ,
+                 'observateur1': preprod.JOUEURS[2], 'observateur2': preprod.MJ}
 NEW_HOST_PLAYERS = ('joueur1', 'joueur2', 'joueur3', 'joueur4')
 NEW_HOST_LIMIT = 15 * 60  # CDC § 7 et § 13 : du compte au lancement de la partie avec 4 joueurs
 LOCAL_PASSWORD = 'A-private-long-password'  # comptes de la pile locale (recette/support/hub.py)
@@ -121,6 +123,12 @@ TV_ALPHABET, TV_PAIRING_S, TV_SWITCH_S = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', 60, 
 TV_LETTER, TV_PAUSE = 'Lettre du phare', 'Brume sur le quai'
 TV_NOTE, TV_HIDDEN = 'Noircombe paie le guetteur', 'Guetteur de Noircombe'
 TV_COOKIES = ('__Host-rpg-tv', 'rpg-table-dev-tv')  # cookie de télé en préprod, puis sur la pile locale (développement)
+# Rôle observateur (passage observateur) : marqueurs des secrets qu'un observateur ne doit jamais recevoir, message
+# public qui doit lui arriver, et ce qu'il écrit (chat des observateurs, actions refusées).
+OBS_NOTE, OBS_HIDDEN, OBS_REASON = 'Le passeur trahira le groupe au phare', 'Guetteur du quai', 'Le guetteur les suit'
+OBS_WHISPER, OBS_ANSWER = 'Je vole discrètement la bourse de Yann', 'Ta main ne trouve que du sable'
+OBS_NOTEBOOK, OBS_LIMIT, OBS_DC = 'Je soupçonne Maëlle de mentir', 'Jamais de requins dans la baie', 17
+OBS_PUBLIC, OBS_CHAT, OBS_ACTION = 'Les mouettes crient sur le quai.', 'Qui est ce passeur ?', 'Attention derrière vous !'
 FINAL = ('completed', 'failed', 'cancelled', 'uncertain')
 # Partie au MJ IA : ce que disent les joueurs simulés (le quai, la taverne, le phare), dans l'ordre.
 AI_ACTIONS = {
@@ -190,6 +198,179 @@ class Tele:
         return found[1], None
 
 
+class Navigateur:
+    """Navigateur d'un compte du hub, sans jeton (CDC Rôle observateur) : connexion au hub par mot de passe, puis session
+    de la table par la connexion unique (`/auth/login` → `/oauth/authorize` du hub → `/auth/callback`), comme le lien
+    `table_url` qu'ouvre un observateur. Un pot de cookies par origine ; les redirections sont suivies à la main."""
+
+    def __init__(self, hub, table, username, password, sleep=time.sleep):
+        self.origins, self.username, self.password, self.sleep = {'hub': hub, 'table': table}, username, password, sleep
+        self.jars, self.csrf = {hub: {}, table: {}}, {}
+
+    def raw(self, method, url, body=None, headers=None):
+        """(statut, corps lu en JSON si possible, sinon en texte, en-têtes) ; cookies de l'origine envoyés et gardés."""
+        origin = '/'.join(url.split('/', 3)[:3])
+        jar = self.jars.setdefault(origin, {})
+        sent = {**({'Cookie': '; '.join(f'{k}={v}' for k, v in jar.items())} if jar else {}), **(headers or {})}
+        data = None
+        if body is not None:
+            data, sent['Content-Type'] = json.dumps(body).encode(), 'application/json'
+        request = urllib.request.Request(url, data=data, method=method, headers=sent)
+        try:
+            with urllib.request.build_opener(NoRedirect).open(request, timeout=30) as response:
+                status, raw, got = response.status, response.read(), response.headers
+        except urllib.error.HTTPError as error:
+            status, raw, got = error.code, error.read(), error.headers
+        for value in got.get_all('Set-Cookie') or []:
+            name, _, rest = value.split(';', 1)[0].strip().partition('=')
+            if rest and 'max-age=0' not in value.lower():
+                jar[name] = rest
+            else:
+                jar.pop(name, None)
+        text = raw.decode('utf-8', 'replace')
+        try:
+            return status, json.loads(text), got
+        except ValueError:
+            return status, text, got
+
+    def call(self, service, method, path, body=None):
+        """(statut, corps) d'une requête du navigateur ; une écriture porte le jeton CSRF de la session."""
+        origin = self.origins[service]
+        headers = {'Origin': origin}
+        if method not in ('GET', 'HEAD'):
+            headers['X-CSRF-Token'] = self.csrf.get(service, '')
+        status, value, _ = self.raw(method, origin + path, body, headers)
+        return status, value
+
+    def login(self):
+        """Session du hub : 429 de Traefik attendu comme preprod.Member (10 connexions par minute)."""
+        for _ in range(6):
+            status, value, headers = self.raw('POST', self.origins['hub'] + '/api/v1/auth/login',
+                                              {'username': self.username, 'password': self.password},
+                                              {'Origin': self.origins['hub']})
+            if status != 429:
+                break
+            self.sleep(float(headers.get('Retry-After') or 15) + 1)
+        if status != 200:
+            raise Failed(f'connexion de {self.username} au hub : HTTP {status}')
+        self.csrf['hub'] = value['csrf_token']
+        return self
+
+    def enter(self, session):
+        """Ouvre la partie à la table par la connexion unique ; rend le statut de `/auth/me` (200 : session ouverte)."""
+        url = f"{self.origins['table']}/auth/login?{urlencode({'return_to': f'/sessions/{session}'})}"
+        for _ in range(6):
+            status, _, headers = self.raw('GET', url, headers={'Accept': 'text/html'})
+            if status not in (302, 303) or not headers.get('Location'):
+                break
+            location = headers['Location']
+            url = location if '://' in location else '/'.join(url.split('/', 3)[:3]) + location
+            if url.startswith(self.origins['table'] + f'/sessions/{session}'):
+                break
+        status, me = self.call('table', 'GET', '/auth/me')
+        if status == 200:
+            self.csrf['table'] = me.get('csrf_token', '')
+        return status
+
+    def socket(self, session, after=0, lang='fr'):
+        """WebSocket de la table ouverte par ce navigateur (cookie et Origin), après `resume`."""
+        jar = self.jars[self.origins['table']]
+        sock = Prise(self.origins['table'], f'/api/v1/sessions/{session}/ws', '; '.join(f'{k}={v}' for k, v in jar.items()))
+        sock.send('resume', {'after_seq': after, 'lang': lang})
+        return sock
+
+
+class Prise:
+    """WebSocket minimale (RFC 6455, bibliothèque standard) : sous-protocole `rpg-table.v1`, trames texte masquées,
+    réponse aux ping ; `frames(secondes)` rend les messages JSON reçus pendant ce temps."""
+
+    def __init__(self, origin, path, cookie):
+        import socket
+        import ssl
+        scheme, host = origin.split('://', 1)
+        name, _, port = host.partition(':')
+        raw = socket.create_connection((name, int(port or (443 if scheme == 'https' else 80))), timeout=10)
+        if scheme == 'https':
+            raw = ssl.create_default_context().wrap_socket(raw, server_hostname=name)
+        key = base64.b64encode(os.urandom(16)).decode()
+        raw.sendall((f'GET {path} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'
+                     f'Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: rpg-table.v1\r\n'
+                     f'Origin: {origin}\r\nCookie: {cookie}\r\n\r\n').encode())
+        head = b''
+        while b'\r\n\r\n' not in head:
+            chunk = raw.recv(1)
+            if not chunk:
+                break
+            head += chunk
+        status = head.split(b' ', 2)[1:2]
+        if status != [b'101']:
+            raw.close()
+            raise Failed(f"WebSocket de la table refusée : HTTP {(status or [b'?'])[0].decode()}")
+        self.sock, self.buffer, self.closed = raw, b'', None
+
+    def write(self, opcode, data):
+        mask = os.urandom(4)
+        size = len(data)
+        head = bytes([0x80 | opcode]) + (bytes([0x80 | size]) if size < 126 else
+                                         bytes([0x80 | 126]) + size.to_bytes(2, 'big') if size < 65536 else
+                                         bytes([0x80 | 127]) + size.to_bytes(8, 'big'))
+        self.sock.sendall(head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+
+    def send(self, kind, payload):
+        rid = str(uuid4())
+        self.write(1, json.dumps({'v': 1, 'type': kind, 'request_id': rid, 'payload': payload}).encode())
+        return rid
+
+    def frame(self):
+        """(opcode, données) de la première trame complète du tampon, retirée ; None s'il manque des octets."""
+        if len(self.buffer) < 2:
+            return None
+        size, start = self.buffer[1] & 0x7F, 2
+        if size >= 126:
+            start = 4 if size == 126 else 10
+            if len(self.buffer) < start:
+                return None
+            size = int.from_bytes(self.buffer[2:start], 'big')
+        if len(self.buffer) < start + size:
+            return None
+        opcode, data, self.buffer = self.buffer[0] & 0x0F, self.buffer[start:start + size], self.buffer[start + size:]
+        return opcode, data
+
+    def frames(self, seconds=2.0):
+        found, end = [], time.monotonic() + seconds
+        while self.closed is None:
+            got = self.frame()
+            if got is None:
+                if time.monotonic() >= end:
+                    break
+                self.sock.settimeout(max(0.05, end - time.monotonic()))
+                try:
+                    chunk = self.sock.recv(65536)
+                except TimeoutError:
+                    continue
+                except OSError:
+                    chunk = b''
+                if not chunk:
+                    self.closed = 1006
+                self.buffer += chunk
+                continue
+            opcode, data = got
+            if opcode == 9:
+                self.write(10, data)
+            elif opcode == 8:
+                self.closed = int.from_bytes(data[:2], 'big') if len(data) >= 2 else 1005
+            elif opcode == 1:
+                found.append(json.loads(data))
+        return found
+
+    def close(self):
+        try:
+            self.write(8, (1000).to_bytes(2, 'big'))
+        except OSError:
+            pass
+        self.sock.close()
+
+
 def expect(status, accepted, what):
     if status not in accepted:
         raise Failed(f'{what} : HTTP {status}')
@@ -214,6 +395,15 @@ def reason(value):
     return f' ({json.dumps(detail, ensure_ascii=False)[:200]})' if detail else ''
 
 
+def error_code(value):
+    """Code précis d'une erreur : celui du détail (hub : `error.details[0].code`), sinon celui de l'enveloppe."""
+    error = value.get('error') if isinstance(value, dict) else None
+    if not isinstance(error, dict):
+        return None
+    details = [x for x in error.get('details') or [] if isinstance(x, dict) and x.get('code')]
+    return details[0]['code'] if details else error.get('code')
+
+
 def wav(seconds=1.0, rate=8000):
     """Un son WAV mono 16 bits (voix de référence de Corentin)."""
     import struct
@@ -227,8 +417,9 @@ class Demo:
     """Une exécution : équipe (hôte, MJ, deux joueurs), paquet de démo, dés de la graine, déroulé et résultats."""
 
     def __init__(self, team, demo, seed, *, slugs, prepare, broken=None, capture=None, sleep=time.sleep,
-                 clock=time.monotonic, tele=None):
+                 clock=time.monotonic, tele=None, navigateur=None):
         self.team, self.demo, self.seed, self.slugs, self.tele = team, demo, seed, slugs, tele
+        self.navigateur = navigateur  # rôle -> Navigateur du compte (observateurs)
         self.rng, self.prepare, self.broken, self.capture = random.Random(seed), prepare, broken, capture
         self.sleep, self.clock = sleep, clock
         self.games, self.log, self.results, self.step = {}, [], [], None
@@ -316,7 +507,10 @@ class Demo:
 
     def create_game(self, game, owner, gm_type, players):
         self.games[game] = self.open_game(owner, gm_type, players, self.slugs[game])
-        session = self.games[game]['session']
+        return self.start_game(game, gm_type)
+
+    def start_game(self, game, gm_type):
+        owner, session = self.games[game]['gm'], self.games[game]['session']
         paused = set()
         while True:
             status, started = self.team[owner].api('POST', 'hub', f'/api/v1/games/{session}/start')
@@ -330,7 +524,7 @@ class Demo:
             paused.add(other)
         if status not in (200, 201):
             raise Failed(f'démarrage de la partie : HTTP {status}{reason(started)}')
-        self.note('partie', game=game, gm_type=gm_type, players=len(players))
+        self.note('partie', game=game, gm_type=gm_type, players=len(self.games[game]['players']))
         return started
 
     def character_id(self, game, role):
@@ -366,6 +560,8 @@ class Demo:
                     raise Failed(done_setups[setup])
                 if setup == 'mj':  # écrans des joueurs ouverts : sans présence depuis 90 s, la table les refuse (YVE-378)
                     self.present('mj')
+                if setup == 'observateur' and (self.games['obs'].get('observers') or {}).get('admitted'):
+                    self.present('obs')  # séance observée démarrée : mêmes écrans de joueurs ouverts
                 observed = func(self)
                 if self.broken == item['id']:
                     raise Failed('étape volontairement cassée (--casser) ; constaté : ' + observed)
@@ -1692,6 +1888,17 @@ def all_keys(value):
     if isinstance(value, dict):
         return set(value) | {k for item in value.values() for k in all_keys(item)}
     return {k for item in value for k in all_keys(item)} if isinstance(value, list) else set()
+
+
+def key_paths(value, keys, path=''):
+    """Chemins (et valeurs abrégées) des clés `keys` dans `value`, pour dire où un secret a été vu. Seule exception : le
+    drapeau booléen `secret` d'un jet caché (JU-3, « seul le MJ voit le résultat »), public, télé comprise."""
+    if isinstance(value, dict):
+        roll = 'kind' in value and 'status' in value
+        return [f'{path}.{k}={json.dumps(v, ensure_ascii=False)[:60]}' for k, v in value.items()
+                if k in keys and not (roll and k == 'secret' and isinstance(v, bool))] + \
+            [p for k, v in value.items() for p in key_paths(v, keys, f'{path}.{k}')]
+    return [p for i, v in enumerate(value) for p in key_paths(v, keys, f'{path}[{i}]')] if isinstance(value, list) else []
 
 
 def creature(state, token):
@@ -3106,6 +3313,367 @@ def check_combat_ambiance(d):
     return "musique de combat pendant l'embuscade, ambiance d'exploration à la fin du combat"
 
 
+# ------------------------------------------------------------------------------------------------ rôle observateur
+def setup_observers(d):
+    """Partie de l'hôte au MJ humain dans son univers, ouverte au salon et pas encore démarrée : les observateurs sont
+    invités avant la séance, seul moment où un joueur peut s'y opposer (CDC Rôle observateur, OB-5)."""
+    d.games['obs'] = d.open_game('hote', 'human', ['joueur1', 'joueur2'], d.slugs['ia'])
+    d.games['obs']['observers'] = {}
+
+
+def obs_ready(d, admitted=True):
+    g = d.games['obs']
+    if admitted and 'admitted' not in g['observers']:
+        raise Failed('aucun observateur admis : l’étape observateur-invitation a échoué')
+    return g
+
+
+def host_observers(d, method='GET', suffix='', body=None, accepted=(200, 201), what=None):
+    """Liste ou geste de l'hôte sur les observateurs de la partie (navigateur du hub : cookie et CSRF)."""
+    status, value = d.team['hote'].browser(method, f"/api/v1/games/{d.games['obs']['session']}/observers{suffix}", body)
+    if status not in accepted:
+        raise Failed(f'{what or "observateurs de l’hôte"} : HTTP {status}{reason(value)}')
+    return value
+
+
+def observing(nav, place):
+    """Place de l'observateur vue de son compte (`GET /observing`), None si elle n'y est plus."""
+    status, value = nav.call('hub', 'GET', '/api/v1/observing')
+    expect(status, (200,), f'places d’observateur de {nav.username}')
+    return next((i for i in value.get('items') or [] if i.get('id') == place), None)
+
+
+def check_observer_invite(d):
+    """OB-3 à OB-7, OB-12 : l'hôte invite deux comptes du hub par code ; les joueurs les voient au salon ; joueur2
+    s'oppose à l'un, anonymement ; une 6ᵉ invitation est refusée ; au début de la séance, seul l'autre est admis."""
+    g = d.games['obs']
+    navs = {role: d.navigateur(role).login() for role in ('observateur1', 'observateur2')}
+    places = {}
+    for role, nav in navs.items():
+        invited = host_observers(d, 'POST', what='invitation d’un observateur')
+        if invited.get('status') != 'invited' or not invited.get('code') or '/observe/' not in invited.get('invite_url', ''):
+            raise Failed(f'invitation sans code ni lien : statut {invited.get("status")}, clés {sorted(invited)}')
+        status, value = nav.call('hub', 'POST', '/api/v1/observe', {'code': invited['code']})
+        expect(status, (200,), f'{role} accepte l’invitation{reason(value)}')
+        places[role] = invited['id']
+    g['observers'] = {'navs': navs, 'places': places}
+    names = {role: nav.username for role, nav in navs.items()}
+    seen = d.call('joueur1', 'GET', 'hub', f"/api/v1/games/{g['session']}/observers", what='observateurs vus par joueur1')
+    listed = {i.get('username'): i for i in seen.get('items') or []}
+    if set(names.values()) - set(listed) or not all(listed[n].get('can_oppose') for n in names.values()):
+        raise Failed(f'joueur1 n’est pas prévenu des deux observateurs : {json.dumps(seen, ensure_ascii=False)[:200]}')
+    opposed = d.team['joueur2'].browser('POST', f"/api/v1/games/{g['session']}/observers/"
+                                                f"{places['observateur2'].split('/')[-1]}/opposition")
+    expect(opposed[0], (200,), 'opposition de joueur2')
+    host = host_observers(d)
+    statuses = {i['id']: i.get('status') for i in host.get('items') or []}
+    if statuses.get(places['observateur2']) != 'refused' or statuses.get(places['observateur1']) != 'invited':
+        raise Failed(f'après l’opposition, statuts vus par l’hôte : {statuses}')
+    opponent = d.team['joueur2']
+    for what, value in (('liste de l’hôte', host), ('liste de joueur1', d.call('joueur1', 'GET', 'hub', f"/api/v1/games/"
+                        f"{g['session']}/observers")), ('place de l’observateur refusé', observing(navs['observateur2'],
+                                                                                                  places['observateur2']))):
+        raw = json.dumps(value, ensure_ascii=False)
+        if opponent.sub in raw or f'"{LOCAL_USERS["joueur2"]}"' in raw or f'"{PREPROD_USERS["joueur2"]}"' in raw:
+            raise Failed(f'l’opposant est désigné dans la {what}')
+    pending = []
+    for _ in range(6):  # observateur1 et des invitations en attente jusqu'au plafond ; le refus ne compte plus
+        status, value = d.team['hote'].browser('POST', f"/api/v1/games/{g['session']}/observers")
+        if status != 201:
+            break
+        pending.append(value['id'])
+    active = 1 + len(pending)
+    if status != 409 or error_code(value) != 'observer_limit' or active != 5:
+        raise Failed(f'{active + 1}ᵉ invitation : HTTP {status}{reason(value)} (409 observer_limit attendu à la 6ᵉ)')
+    for place in pending:
+        host_observers(d, 'DELETE', '/' + place.split('/')[-1], what='retrait d’une invitation en attente')
+    d.start_game('obs', 'human')
+    d.note('début de la séance observée')
+    first, second = (observing(navs[r], places[r]) or {} for r in ('observateur1', 'observateur2'))
+    if first.get('status') != 'admitted' or not first.get('table_url'):
+        raise Failed(f"observateur1 non admis au début de la séance : {json.dumps(first, ensure_ascii=False)[:200]}")
+    if second.get('status') != 'refused' or second.get('table_url'):
+        raise Failed(f"observateur refusé encore admis : {json.dumps(second, ensure_ascii=False)[:200]}")
+    g['observers']['admitted'] = first
+    return ('deux observateurs invités par code et acceptés, vus par les joueurs au salon ; joueur2 s’oppose à l’un, '
+            'jamais désigné ; 6ᵉ invitation refusée (409 observer_limit) ; au début de la séance, l’autre est admis')
+
+
+def obs_state(d):
+    return d.table('obs', 'hote', 'GET', '/state')
+
+
+def snapshot(frames):
+    found = next((f for f in frames if f.get('type') == 'state.snapshot'), None)
+    if not found:
+        raise Failed(f"WebSocket sans instantané : {[f.get('type') for f in frames][:10]}")
+    payload = found.get('payload') or {}
+    return payload.get('state') if isinstance(payload.get('state'), dict) else payload
+
+
+def check_observer_view(d):
+    """OB-1 : l'observateur admis entre à la table par la connexion unique et reçoit exactement l'état de la télé (même
+    projection, même version) ; il reçoit en direct le chat public ; l'observateur refusé n'entre pas."""
+    g = obs_ready(d)
+    session, navs = g['session'], g['observers']['navs']
+    d.present('obs')
+    d.table('obs', 'hote', 'POST', '/prepare', {'operation_id': str(uuid4()), 'lang': 'fr'}, what='préparation de la table')
+    d.gm_write('obs', 'PATCH', '/map', {'map': {'width': 20, 'height': 10}})
+    for index, role in enumerate(g['players']):
+        d.gm_write('obs', 'POST', '/tokens', {'source_ref': g['characters'][role], 'name': {'fr': role}, 'x': 2,
+                                              'y': 3 + index, 'visibility': 'public'})
+    status = navs['observateur2'].enter(session)
+    refused = navs['observateur2'].call('table', 'GET', f'/api/v1/sessions/{session}/browser-context')[0]
+    if refused == 200:
+        raise Failed(f'observateur refusé admis à la table (connexion {status}, contexte {refused})')
+    expect(navs['observateur1'].enter(session), (200,), 'connexion unique de l’observateur à la table')
+    status, context = navs['observateur1'].call('table', 'GET', f'/api/v1/sessions/{session}/browser-context')
+    if status != 200 or context.get('observer') is not True:
+        raise Failed(f'contexte de l’observateur : HTTP {status}, observer={context.get("observer") if isinstance(context, dict) else None}')
+    tv = d.tele()
+    code, _ = tv.open()
+    pairing = d.table('obs', 'hote', 'POST', '/tv-pairings', {'code': code}, accepted=(201,), what='appairage de la télé')
+    screen = sock = None
+    try:
+        screen = Prise(tv.origin, f'/api/v1/sessions/{session}/ws', tv.cookie)
+        sock = navs['observateur1'].socket(session)
+        screen.send('resume', {'after_seq': 0, 'lang': 'fr', 'view': 'tv'})
+        seen, shown = snapshot(sock.frames(3)), snapshot(screen.frames(3))
+        if json.dumps(seen, sort_keys=True) != json.dumps(shown, sort_keys=True):
+            differ = sorted(k for k in set(seen) | set(shown) if seen.get(k) != shown.get(k))
+            raise Failed(f'l’observateur ne reçoit pas l’état de la télé : clés différentes {differ[:8]}')
+        party = [navs['observateur1'].call('table', 'GET', f'/api/v1/sessions/{session}/party?view=tv')[1],
+                 tv_get(tv, f'/api/v1/sessions/{session}/party?view=tv', 'groupe lu par la télé')]
+        if party[0] != party[1]:
+            raise Failed('le groupe lu par l’observateur diffère de celui de la télé')
+        d.table('obs', 'joueur1', 'POST', '/chat', {'operation_id': str(uuid4()), 'text': OBS_PUBLIC},
+                what='message public de joueur1')
+        live = [f for f in sock.frames(3) if f.get('type') == 'chat.message']
+        if not any(OBS_PUBLIC in json.dumps(f, ensure_ascii=False) for f in live):
+            raise Failed('le message public de joueur1 n’arrive pas à l’observateur')
+    finally:
+        for opened in (sock, screen):
+            if opened:
+                opened.close()
+        d.table('obs', 'hote', 'DELETE', f"/tv-pairings/{pairing['id'].split('/')[-1]}", accepted=(204,),
+                what='détachement de la télé')
+    return (f'observateur1 entre par la connexion unique (vue observateur) et reçoit l’état de la télé à l’identique '
+            f'(version {seen.get("version")}) et le même groupe ; le chat public lui arrive en direct ; '
+            f'l’observateur refusé n’entre pas (HTTP {refused}) ; télé détachée')
+
+
+def check_observer_secrets(d):
+    """OB-10 : notes du MJ, pion caché, jet secret du MJ et DD d'un jet demandé, messages privés, carnet privé et
+    limites d'un joueur existent, mais l'observateur n'en reçoit rien : ni par la WebSocket rejouée depuis le début, ni
+    par les lectures de la télé ; le carnet, le contexte et le journal de la séance lui sont fermés."""
+    g = obs_ready(d)
+    session, nav = g['session'], g['observers']['navs']['observateur1']
+    d.gm_write('obs', 'PATCH', '/notes', {'notes': {'scenario': OBS_NOTE}})
+    placed = d.gm_write('obs', 'POST', '/tokens', {'source_ref': 'codex:' + GWEN, 'name': {'fr': OBS_HIDDEN},
+                                                   'x': 15, 'y': 5, 'visibility': 'public'})
+    hidden = token_id(placed, 'codex:' + GWEN, d, 'obs')
+    sock = nav.socket(session)
+    try:  # témoin : public, le pion arrive à l'observateur ; seule sa visibilité le cache ensuite
+        if hidden not in json.dumps(snapshot(sock.frames(3))):
+            raise Failed('pion public absent chez l’observateur : le contrôle du pion caché ne prouverait rien')
+    finally:
+        sock.close()
+    d.gm_write('obs', 'PATCH', f"/tokens/{hidden.split('/', 1)[1]}", {'visibility': 'gm'})
+    hidden_at = max([0] + [e.get('seq', 0) for e in d.events('obs', 'hote')])  # rejeu antérieur : le pion était public
+    d.table('obs', 'hote', 'POST', '/hidden-rolls', {'operation_id': str(uuid4()), 'kind': 'secret', 'expression': '1d20+4',
+                                                     'label': 'Discrétion', 'reason': OBS_REASON, 'lang': 'fr'},
+            what='jet secret du MJ')
+    asked = d.table('obs', 'hote', 'POST', '/hidden-rolls', {
+        'operation_id': str(uuid4()), 'kind': 'requested', 'expression': '1d20+2', 'difficulty': OBS_DC,
+        'label': 'Perception', 'reason': OBS_REASON, 'target': g['characters']['joueur1'], 'lang': 'fr'}, what='jet demandé')
+    d.table('obs', 'joueur1', 'POST', f"/hidden-rolls/{str(asked.get('hidden_roll_id')).split('/')[-1]}/roll",
+            {'operation_id': str(uuid4())}, what='jet caché de joueur1')
+    d.table('obs', 'joueur1', 'POST', '/chat', {'operation_id': str(uuid4()), 'text': OBS_WHISPER, 'to': 'gm'},
+            what='message privé de joueur1 au MJ')
+    d.table('obs', 'hote', 'POST', '/chat', {'operation_id': str(uuid4()), 'text': OBS_ANSWER,
+                                             'to': g['characters']['joueur1']}, what='réponse privée du MJ')
+    d.table('obs', 'joueur1', 'POST', '/notebook', {'operation_id': str(uuid4()), 'kind': 'note', 'title': 'Secret',
+                                                    'content': OBS_NOTEBOOK}, what='note privée du carnet de joueur1')
+    limits = f"/api/v1/me/campaigns/{g['campaign'].removeprefix('campaign/')}/limits"
+    status, _ = d.team['joueur1'].browser('PUT', limits, {'items': [{'type': 'veil', 'text': OBS_LIMIT}]})
+    expect(status, (200,), 'limites de joueur1 dans la campagne observée')
+    gm_view = json.dumps(obs_state(d), ensure_ascii=False)
+    mine = json.dumps(d.events('obs', 'joueur1'), ensure_ascii=False)
+    if OBS_NOTE not in gm_view or hidden not in gm_view or OBS_ANSWER not in mine:
+        raise Failed('notes, pion caché ou réponse privée absents chez leurs destinataires : le contrôle ne prouverait rien')
+    markers = [OBS_NOTE, OBS_REASON, OBS_WHISPER, OBS_ANSWER, OBS_NOTEBOOK, OBS_LIMIT, *SECRETS]
+    sock = nav.socket(session)
+    try:
+        frames = sock.frames(4)
+    finally:
+        sock.close()
+    if not any(f.get('type') == 'state.snapshot' for f in frames):
+        raise Failed('WebSocket de l’observateur sans instantané : le contrôle ne prouverait rien')
+    after = [f for f in frames if not isinstance(f.get('seq'), int) or f['seq'] > hidden_at]
+    if any(hidden in json.dumps(f) for f in after):
+        raise Failed('pion caché par le MJ chez l’observateur (instantané ou trame postérieure)')
+    reads = {f"WebSocket[{i}] {f.get('type')}": f for i, f in enumerate(frames)}
+    for path in ('party?view=tv', 'media?view=tv', 'hidden-rolls?view=tv'):
+        status, value = nav.call('table', 'GET', f'/api/v1/sessions/{session}/{path}')
+        expect(status, (200,), f'lecture {path.split("?")[0]} de l’observateur')
+        reads[path.split('?')[0]] = value
+    for what, value in reads.items():
+        raw = json.dumps(value, ensure_ascii=False)
+        leaked = [m for m in markers if m in raw]
+        if leaked or key_paths(value, GM_ONLY) or f'"difficulty": {OBS_DC}' in raw:
+            raise Failed(f'secret chez l’observateur ({what}) : {len(leaked)} marqueur(s), clés {key_paths(value, GM_ONLY)[:4]}')
+    closed = {'carnet': ('table', f'/api/v1/sessions/{session}/notebook'),
+              'événements': ('table', f'/api/v1/sessions/{session}/events?after_seq=0'),
+              'contexte': ('hub', f'/api/v1/sessions/{session}/context'),
+              'limites': ('hub', f"/api/v1/campaigns/{g['campaign'].removeprefix('campaign/')}/limits/table")}
+    for what, (service, path) in closed.items():
+        status, value = nav.call(service, 'GET', path)
+        if status not in (401, 403, 404) or any(m in json.dumps(value, ensure_ascii=False) for m in markers):
+            raise Failed(f'{what} ouvert à l’observateur : HTTP {status}')
+    rolls = sum(f.get('type', '').startswith('hidden_roll') for f in frames)
+    return (f'pion vu public puis caché ; notes du MJ, jet secret, DD caché, messages privés, carnet privé et limites existent ; '
+            f'l’observateur n’en reçoit rien ({len(frames)} trames rejouées, dont {rolls} de jets cachés réduits, et '
+            f'3 lectures de la télé) ; carnet, événements, contexte et limites lui sont fermés')
+
+
+def check_observer_actions(d):
+    """OB-2 : l'observateur ne fait rien à la table : jet, dessin, carte X, chat de la table, déplacement de pion,
+    message au MJ refusés par la WebSocket (forbidden, socket ouverte) et par REST (403) ; son jeton du hub n'ouvre rien."""
+    g = obs_ready(d)
+    session, nav = g['session'], g['observers']['navs']['observateur1']
+    before = obs_state(d)
+    token = next(iter(before.get('tokens') or {}), None)
+    commands = {'roll.request': {'operation_id': str(uuid4()), 'expression': '1d20', 'visibility': 'public', 'reason': 'test'},
+                'drawing.stroke': {'stroke_id': str(uuid4()), 'points': [[1, 1], [2, 2]]},
+                'x_card.play': {'operation_id': str(uuid4())},
+                'chat.send': {'operation_id': str(uuid4()), 'text': OBS_ACTION},
+                'token.move': {'operation_id': str(uuid4()), 'expected_version': before['version'], 'token_id': token,
+                               'x': 3, 'y': 3}}
+    sock = nav.socket(session)
+    try:
+        sock.frames(2)
+        sent = {sock.send(kind, payload): kind for kind, payload in commands.items()}
+        answers = {f.get('request_id'): f for f in sock.frames(4) if f.get('request_id') in sent}
+        if sock.closed is not None:
+            raise Failed(f'la WebSocket de l’observateur s’est fermée ({sock.closed}) au lieu de refuser')
+    finally:
+        sock.close()
+    allowed = [sent[r] for r, f in answers.items() if f.get('type') != 'error'
+               or error_code(f.get('payload')) != 'forbidden']
+    if allowed or len(answers) != len(sent):
+        raise Failed(f'commandes de l’observateur non refusées : {allowed or sorted(set(sent.values()) - {sent[r] for r in answers})}')
+    rest = {'chat': ('POST', '/chat', {'operation_id': str(uuid4()), 'text': OBS_ACTION}),
+            'jet': ('POST', '/rolls', {'operation_id': str(uuid4()), 'expression': '1d20', 'visibility': 'public'}),
+            'écran': ('PUT', '/screen', {'operation_id': str(uuid4()), 'expected_version': before['version'], 'mode': 'pause'}),
+            'corriger': ('POST', '/corrections', {'operation_id': str(uuid4()), 'text': OBS_ACTION, 'lang': 'fr',
+                                                  'character_ref': g['characters']['joueur1']}),
+            'pointeur': ('POST', '/pointer', {'x': 1, 'y': 1})}
+    # Témoin : son seul geste permis (le chat des observateurs) passe avec le même jeton CSRF ; un refus 403 des
+    # écritures ci-dessous ne vient donc pas d'un CSRF manquant.
+    status, value = nav.call('table', 'POST', f'/api/v1/sessions/{session}/observer-chat',
+                             {'operation_id': str(uuid4()), 'text': OBS_CHAT})
+    expect(status, (200, 201), f'chat des observateurs, témoin du jeton CSRF{reason(value)}')
+    for what, (method, path, body) in rest.items():
+        status, _ = nav.call('table', method, f'/api/v1/sessions/{session}{path}', body)
+        if status != 403:
+            raise Failed(f'{what} de l’observateur par REST : HTTP {status} (403 attendu)')
+    status, _ = d.team['observateur1'].api('GET', 'table', f'/api/v1/sessions/{session}/hidden-rolls?view=tv')
+    if status != 403:
+        raise Failed(f'jeton de l’observateur accepté par la table : HTTP {status} (403 attendu)')
+    after = json.dumps(d.events('obs', 'joueur1'), ensure_ascii=False)
+    if OBS_ACTION in after or obs_state(d)['version'] != before['version']:
+        raise Failed('une action refusée de l’observateur a changé la table')
+    return (f'{len(commands)} commandes WebSocket refusées (forbidden, socket ouverte) : jet, dessin, carte X, chat, pion ; '
+            f'{len(rest)} écritures REST refusées (403) ; son jeton en Bearer refusé ; table inchangée')
+
+
+def check_observer_summary(d):
+    """OB-11 : le résumé de la campagne reste fermé à l'observateur admis (403 summary_closed) tant que l'hôte ne le lui
+    ouvre pas ; ouvert, il le lit ; refermé, il ne le lit plus."""
+    g = obs_ready(d)
+    nav, place = g['observers']['navs']['observateur1'], g['observers']['places']['observateur1']
+    path, share = f"/api/v1/observing/{place.split('/')[-1]}/summary", f"/{place.split('/')[-1]}/summary"
+    seen = []
+    for opened in (None, True, False):
+        if opened is not None:
+            items = host_observers(d, 'PUT', share, {'open': opened}, what='résumé ouvert ou fermé par l’hôte')
+            mine = next((i for i in items.get('items') or [] if i.get('id') == place), {})
+            if mine.get('summary_access') is not opened:
+                raise Failed(f"accès au résumé vu par l’hôte : {mine.get('summary_access')} ({opened} attendu)")
+        status, value = nav.call('hub', 'GET', path)
+        seen.append(status)
+        if opened and (status != 200 or set(value) - {'session_ref', 'lang', 'text', 'created_at'}):
+            raise Failed(f'résumé ouvert illisible par l’observateur : HTTP {status}{reason(value)}')
+        if not opened and (status != 403 or error_code(value) != 'summary_closed'):
+            raise Failed(f'résumé fermé lu par l’observateur : HTTP {status} (403 summary_closed attendu)')
+        if opened:
+            g['observers']['summary'] = value
+            if any(m in json.dumps(value, ensure_ascii=False) for m in (*SECRETS, OBS_NOTE)):
+                raise Failed('le résumé ouvert à l’observateur contient un secret du MJ')
+    text = 'sans texte (partie au MJ humain : pas de mémoire du MJ IA)' if not g['observers']['summary'].get('text') else 'avec son texte'
+    return f'résumé fermé (403), ouvert par l’hôte puis lu {text}, refermé (403) : {seen}'
+
+
+def check_observer_chat(d):
+    """OB-8, OB-9 : l'observateur écrit dans son chat ; pendant la séance ni joueur ni MJ ne le lisent (403
+    observer_chat_closed) et rien n'en arrive dans leurs événements ; la séance terminée, joueur1 le lit, sans le compte
+    de l'observateur, et l'observateur ne peut plus écrire."""
+    g = obs_ready(d)
+    session, nav = g['session'], g['observers']['navs']['observateur1']
+    status, said = nav.call('table', 'POST', f'/api/v1/sessions/{session}/observer-chat',
+                            {'operation_id': str(uuid4()), 'text': OBS_CHAT})
+    expect(status, (200, 201), f'message de l’observateur{reason(said)}')
+    status, mine = nav.call('table', 'GET', f'/api/v1/sessions/{session}/observer-chat')
+    if status != 200 or OBS_CHAT not in json.dumps(mine, ensure_ascii=False):
+        raise Failed(f'l’observateur ne relit pas son message : HTTP {status}')
+    for role in ('joueur1', 'hote'):
+        status, value = d.team[role].api('GET', 'table', f'/api/v1/sessions/{session}/observer-chat')
+        if status != 403 or OBS_CHAT in json.dumps(value, ensure_ascii=False):
+            raise Failed(f'chat des observateurs lu par {role} pendant la séance : HTTP {status}')
+        if OBS_CHAT in json.dumps(d.events('obs', role), ensure_ascii=False):
+            raise Failed(f'message de l’observateur dans les événements de {role}')
+    lifecycle = d.table('obs', 'hote', 'GET', '/lifecycle', what='cycle de la séance')
+    d.table('obs', 'hote', 'POST', '/end', {'operation_id': str(uuid4()), 'expected_version': lifecycle['version']},
+            what='fin de la séance')
+    d.note('fin de la séance observée')
+    read = d.wait('chat des observateurs lisible par joueur1', lambda: (lambda s, v: v if s == 200 else None)(
+        *d.team['joueur1'].api('GET', 'table', f'/api/v1/sessions/{session}/observer-chat')), timeout=10, every=1)
+    lines = [i for i in read.get('items') or [] if OBS_CHAT in json.dumps(i, ensure_ascii=False)]
+    if not lines or read.get('readable') is not True:
+        raise Failed(f'séance terminée, joueur1 ne lit pas le chat des observateurs : {json.dumps(read, ensure_ascii=False)[:200]}')
+    if 'actor_sub' in all_keys(lines) or d.team['observateur1'].sub in json.dumps(read):
+        raise Failed('le compte de l’observateur est donné aux joueurs')
+    status, _ = nav.call('table', 'POST', f'/api/v1/sessions/{session}/observer-chat', {'operation_id': str(uuid4()),
+                                                                                       'text': OBS_CHAT + ' (après)'})
+    if status != 409:
+        raise Failed(f'l’observateur écrit après la fin de la séance : HTTP {status} (409 attendu)')
+    return ('message de l’observateur refusé à joueur1 et au MJ pendant la séance (403), absent de leurs événements ; '
+            'séance terminée, joueur1 le lit sans le compte de l’observateur ; plus d’écriture (409)')
+
+
+def check_observer_removal(d):
+    """OB-6 : l'hôte retire l'observateur admis : sa place disparaît et la table le refuse ; le refus de l'autre reste
+    définitif (409 observer_refused)."""
+    g = obs_ready(d)
+    nav, places = g['observers']['navs']['observateur1'], g['observers']['places']
+    before = nav.call('table', 'GET', f"/api/v1/sessions/{g['session']}/browser-context")[0]
+    if before != 200:
+        raise Failed(f'observateur admis refusé par la table avant son retrait (HTTP {before}) : le retrait ne prouverait rien')
+    host_observers(d, 'DELETE', '/' + places['observateur1'].split('/')[-1], what='retrait de l’observateur')
+    if observing(nav, places['observateur1']):
+        raise Failed('place de l’observateur retiré encore listée sur son compte')
+    table = nav.call('table', 'GET', f"/api/v1/sessions/{g['session']}/browser-context")[0]
+    if table == 200:
+        raise Failed('observateur retiré encore admis à la table')
+    status, value = d.team['hote'].browser('DELETE', f"/api/v1/games/{g['session']}/observers/"
+                                                     f"{places['observateur2'].split('/')[-1]}")
+    if status != 409 or error_code(value) != 'observer_refused':
+        raise Failed(f'refus d’un joueur effacé par l’hôte : HTTP {status} (409 observer_refused attendu)')
+    return f'observateur retiré : plus de place, table refusée (HTTP {table}) ; refus de l’autre gardé (409)'
+
+
+SETUPS['observateur'] = setup_observers
+
 # Étape de la liste de contrôle -> (mise en place, partie dont l'écran est capturé, vérification).
 CHECKS = {
     'arrivee-nouvel-hote': ('parcours', 'parcours', check_new_host),
@@ -3177,6 +3745,13 @@ CHECKS = {
     'ecran-salle-deux-ecrans': ('mj', 'mj', check_tv_two_screens),
     'ecran-salle-coupure': ('mj', 'mj', check_tv_network_cut),
     'ecran-salle-secrets': ('mj', 'mj', check_tv_secrets),
+    'observateur-invitation': ('observateur', 'obs', check_observer_invite),
+    'observateur-vue-tele': ('observateur', 'obs', check_observer_view),
+    'observateur-secrets': ('observateur', 'obs', check_observer_secrets),
+    'observateur-actions': ('observateur', 'obs', check_observer_actions),
+    'observateur-resume': ('observateur', 'obs', check_observer_summary),
+    'observateur-chat': ('observateur', 'obs', check_observer_chat),
+    'observateur-retrait': ('observateur', 'obs', check_observer_removal),
 }
 
 
@@ -3225,7 +3800,8 @@ def redact(text):
     """Aucun secret MJ de la démo ni lien d'invitation dans le rapport (sécurité du CDC, DOC-19)."""
     for secret in SECRETS:
         text = text.replace(secret, '[secret MJ retiré]')
-    return re.sub(r'https?://\S*/join/\S+', '[lien d’invitation retiré]', text)
+    text = re.sub(r'https?://\S*/(?:join|observe)/\S+', '[lien d’invitation retiré]', text)
+    return re.sub(r'\b[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}\b', '[code d’invitation retiré]', text)
 
 
 def write(path, data, mode=0o600):
@@ -3323,9 +3899,9 @@ def local_capture(stack, folder):
 
 # ------------------------------------------------------------------------------------------------ exécutions
 def play(team, demo, seed, *, slugs, prepare, broken=None, capture=None, sleep=time.sleep, clock=time.monotonic,
-         tele=None):
+         tele=None, navigateur=None):
     d = Demo(team, demo, seed, slugs=slugs, prepare=prepare, broken=broken, capture=capture, sleep=sleep, clock=clock,
-             tele=tele)
+             tele=tele, navigateur=navigateur)
     enabled = {p['id']: p['enabled'] for p in demo['passages']}
     d.run_steps(checklist(), enabled)
     return d
@@ -3366,7 +3942,9 @@ def run_preprod(root, project, domain, seed, broken, captures, runner, paid=None
     costs = None
     with gm:
         d = play(team, demo, seed, slugs=slugs, prepare=prepare, broken=broken, capture=capture,
-                 tele=lambda: Tele(platform.origin('table')))
+                 tele=lambda: Tele(platform.origin('table')),
+                 navigateur=lambda role: Navigateur(platform.origin('hub'), platform.origin('table'), PREPROD_USERS[role],
+                                                    accounts[PREPROD_USERS[role]]['password']))
         if paid:
             costs = json.loads(runner(['docker', 'exec', container, 'rpg-gm-agents', 'costs', '--run', paid[3], '--json']))
     return d, claude.commits(root), costs
@@ -3398,7 +3976,8 @@ def run_local(seed, broken, captures, out, paid=None):
         demo = preprod.demo_package(team['mj'])
         slugs = {'ia': 'cote-des-brumes-ia', 'mj': 'cote-des-brumes'}
         d = play(team, demo, seed, slugs=slugs, prepare=stack.prepare, broken=broken,
-                 capture=local_capture(stack, captures), tele=lambda: Tele(stack.urls['table']))
+                 capture=local_capture(stack, captures), tele=lambda: Tele(stack.urls['table']),
+                 navigateur=lambda role: Navigateur(stack.urls['hub'], stack.urls['table'], LOCAL_USERS[role], LOCAL_PASSWORD))
         if paid:
             costs = json.loads(subprocess.run(
                 [str(python('gm-agents')), '-m', 'rpg_gm_agents.cli', 'costs', '--run', paid[3], '--json'],
