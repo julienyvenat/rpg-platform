@@ -29,7 +29,7 @@ DEMO = {'scenario': 'scenario/phare-des-brumes',
         'passages': [{'id': p, 'enabled': p != 'pupitre', 'title': {'fr': p.title(), 'en': p}}
                      for p in ('arrivee', 'garde-fous', 'taverne', 'sentier', 'porte', 'combat', 'effets-de-combat', 'butin',
                                'inventaire-de-groupe', 'vision', 'hauteur', 'xp', 'fin', 'tables-aleatoires', 'carnet',
-                               'exports-pdf', 'jets-un-clic', 'carte-du-monde', 'ecran-salle', 'pupitre')]}
+                               'exports-pdf', 'jets-un-clic', 'carte-du-monde', 'ecran-salle', 'observateur', 'pupitre')]}
 
 
 def demo(**kw):
@@ -2773,3 +2773,275 @@ def test_la_tele_ne_garde_que_son_cookie_et_ne_suit_pas_les_redirections(monkeyp
     assert again.open() == (None, '/sessions/s/tv')
     assert 'Cookie' not in sent[0] and sent[1]['Cookie'] == f'{cookie}=v1'
     assert not any('Authorization' in h for h in sent)
+
+
+# ------------------------------------------------------------------------------------------------ rôle observateur
+class FakeObserved:
+    """Hub et table d'une partie observée (contrats rpg-hub docs/observers.md et rpg-table docs/observers.md), avec des
+    défauts à la demande : `leak` (note du MJ dans la WebSocket de l'observateur), `named` (l'opposant dans la liste de
+    l'hôte), `unlimited` (pas de plafond), `open_chat` (chat des observateurs lu par un joueur en séance), `obeys`
+    (l'observateur jette les dés)."""
+
+    SUBS = {'hote': 'user/h', 'joueur1': 'user/j1', 'joueur2': 'user/j2', 'observateur1': 'user/o1', 'observateur2': 'user/o2'}
+
+    def __init__(self, **faults):
+        self.faults, self.rows, self.started, self.ended = faults, [], False, False
+        self.state = {'version': 3, 'tokens': {'token/a': {'id': 'token/a', 'x': 1, 'y': 1}}, 'notes': {}}
+        self.chat, self.private, self.observer_chat, self.summary_open = [], [], [], False
+
+    # ---- hub ----
+    def place(self, ident):
+        return next(r for r in self.rows if r['id'].endswith(ident))
+
+    def hub(self, who, method, path, body):
+        if path == '/api/v1/games/s/observers' and method == 'POST':
+            if len([r for r in self.rows if r['status'] in ('invited', 'admitted')]) >= 5 and not self.faults.get('unlimited'):
+                return 409, {'error': {'code': 'conflict', 'details': [{'code': 'observer_limit'}]}}
+            row = {'id': f'observer/o{len(self.rows)}', 'code': f'CODE{len(self.rows):08d}', 'user': None, 'status': 'invited',
+                   'summary_access': False}
+            self.rows.append(row)
+            return 201, {**row, 'invite_url': 'https://hub.x/observe/' + row['code']}
+        if path == '/api/v1/games/s/observers':
+            rows = [r for r in self.rows if r['status'] != 'removed']
+            if who == 'hote':
+                named = {'opposed_by': 'user/j2'} if self.faults.get('named') else {}
+                return 200, {'items': [r | named for r in rows], 'limit': 5}
+            return 200, {'items': [{'id': r['id'], 'username': r['user'], 'status': r['status'], 'can_oppose': r['status'] == 'invited'}
+                                   for r in rows if r['user']], 'limit': 5}
+        if path == '/api/v1/observe':
+            row = next(r for r in self.rows if r['code'] == body['code'])
+            row['user'] = who
+            return 200, {'items': []}
+        if path.endswith('/opposition'):
+            self.place(path.split('/')[-2])['status'] = 'refused'
+            return 200, {'items': []}
+        if path.endswith('/summary') and method == 'PUT':
+            self.summary_open = body['open']
+            return 200, {'items': [{'id': r['id'], 'summary_access': self.summary_open} for r in self.rows]}
+        if path.startswith('/api/v1/observing/') and path.endswith('/summary'):
+            if not self.summary_open:
+                return 403, {'error': {'code': 'forbidden', 'details': [{'code': 'summary_closed'}]}}
+            return 200, {'session_ref': None, 'lang': None, 'text': None, 'created_at': None}
+        if path == '/api/v1/observing':
+            return 200, {'items': [{'id': r['id'], 'status': r['status'],
+                                    'table_url': 'https://table.x/sessions/s' if r['status'] == 'admitted' else None}
+                                   for r in self.rows if r['user'] == who and r['status'] != 'removed']}
+        if method == 'DELETE':
+            row = self.place(path.split('/')[-1])
+            if row['status'] == 'refused':
+                return 409, {'error': {'code': 'conflict', 'details': [{'code': 'observer_refused'}]}}
+            row['status'] = 'removed'
+            return 200, {'items': []}
+        if path.endswith('/limits'):
+            return 200, {'items': body['items']}
+        return 403, {'error': {'code': 'forbidden'}}
+
+    def start(self, *args):
+        self.started = True
+        for row in self.rows:
+            if row['status'] == 'invited' and row['user']:
+                row['status'] = 'admitted'
+        return {}
+
+    def admitted(self, who):
+        return any(r['user'] == who and r['status'] == 'admitted' for r in self.rows)
+
+    # ---- table ----
+    def table(self, game, role, method, path, body=None, accepted=(200, 201), **kw):
+        if path == '/state' and method == 'GET':
+            return self.state if role == 'hote' else {k: v for k, v in self.state.items() if k != 'notes'}
+        if path == '/notes':
+            self.state['notes'] = body['notes']
+        elif path == '/tokens' and method == 'POST':
+            ident = f"token/t{len(self.state['tokens'])}"
+            self.state['tokens'][ident] = {'id': ident, **{k: v for k, v in body.items() if k not in ('operation_id', 'expected_version')}}
+            return {'token': self.state['tokens'][ident]}
+        elif path.startswith('/tokens/'):
+            self.state['tokens']['token/' + path.split('/')[-1]].update(visibility=body['visibility'])
+        elif path == '/chat':
+            (self.private if body.get('to') else self.chat).append(body['text'])
+            return {}
+        elif path == '/hidden-rolls':
+            return {'hidden_roll_id': 'hidden-roll/h1'}
+        elif path == '/tv-pairings':
+            return {'id': 'tv-pairing/p0'}
+        elif path == '/lifecycle':
+            return {'version': 9}
+        elif path == '/end':
+            self.ended = True
+        return {'version': self.state['version']} if method != 'DELETE' else None
+
+    def events(self, game, role, after=0):
+        return [{'type': 'chat.message', 'payload': {'text': t}} for t in self.chat + (self.private if role == 'joueur1' else [])]
+
+    def tv_view(self):
+        tokens = {k: v for k, v in self.state['tokens'].items() if v.get('visibility') != 'gm'}
+        return {'version': self.state['version'], 'tokens': tokens}
+
+    def table_rest(self, who, method, path, body):
+        if who.startswith('observateur') and not self.admitted(who):
+            return 404, {'error': {'code': 'not_found'}}
+        if path.endswith('/browser-context'):
+            return 200, {'observer': True}
+        if path.endswith('/observer-chat'):
+            if method == 'POST':
+                if self.ended:
+                    return 409, {'error': {'code': 'session_ended'}}
+                self.observer_chat.append({'text': body['text'], 'actor_sub': self.SUBS[who]})
+                return 201, {'seq': 1}
+            return 200, {'items': self.observer_chat, 'readable': self.ended}
+        if method == 'GET' and any(r in path for r in ('party?view=tv', 'media?view=tv', 'hidden-rolls?view=tv')):
+            return 200, {'items': [{'kind': 'secret', 'secret': False}]}
+        return 403, {'error': {'code': 'forbidden'}}
+
+    # ---- comptes, navigateurs, télé ----
+    def member(self, role):
+        fake = self
+
+        class Member:
+            sub = self.SUBS[role]
+
+            def api(self, method, service, path, body=None, headers=None):
+                if service == 'hub':
+                    return fake.hub(role, method, path, body)
+                if path.endswith('/observer-chat') and (fake.ended or fake.faults.get('open_chat')):
+                    return 200, {'items': [{'text': m['text']} for m in fake.observer_chat], 'readable': True}
+                return 403, {'error': {'code': 'forbidden', 'details': [{'code': 'observer_chat_closed'}]}}
+
+            def browser(self, method, path, body=None):
+                return fake.hub(role, method, path, body)
+        return Member()
+
+    def nav(self, role):
+        fake = self
+
+        class Nav:
+            username = role
+
+            def login(self):
+                return self
+
+            def call(self, service, method, path, body=None):
+                return fake.hub(role, method, path, body) if service == 'hub' else fake.table_rest(role, method, path, body)
+
+            def enter(self, session):
+                return 200 if fake.admitted(role) else 401
+
+            def socket(self, session):
+                return FakeSocket(fake, role)
+        return Nav()
+
+    def tele(self):
+        fake = self
+
+        class Tv:
+            origin, cookie = 'https://table.x', 'rpg-table-dev-tv=v'
+
+            def open(self):
+                return 'ABC234', None
+
+            def call(self, method, path, body=None, headers=None):
+                return 200, {'items': [{'kind': 'secret', 'secret': False}]}, {}
+        return Tv()
+
+
+class FakeSocket:
+    def __init__(self, world, who, path=None, cookie=None):
+        self.world, self.who, self.closed, self.sent, self.seen, self.told = world, who, None, {}, 0, 0
+
+    def send(self, kind, payload):
+        rid = f'r{len(self.sent)}'
+        self.sent[rid] = kind
+        return rid
+
+    def frames(self, seconds=2.0):
+        w = self.world
+        found = [{'type': 'state.snapshot', 'payload': {'state': w.tv_view()}}] if not self.seen else []
+        found += [{'type': 'chat.message', 'payload': {'text': t}} for t in w.chat[self.told:]]
+        self.told = len(w.chat)
+        if w.faults.get('leak'):
+            found.append({'type': 'state.updated', 'payload': {'notes': w.state['notes']}})
+        for rid, kind in self.sent.items():
+            obeyed = w.faults.get('obeys') and kind == 'roll.request'
+            found.append({'type': 'ack' if obeyed else 'error', 'request_id': rid,
+                          'payload': {'error': {'code': 'forbidden'}}})
+        self.sent, self.seen = {}, self.seen + 1
+        return found
+
+    def close(self):
+        pass
+
+
+def observed_demo(monkeypatch, **faults):
+    world = FakeObserved(**faults)
+    d = demo()
+    d.team = {role: world.member(role) for role in FakeObserved.SUBS}
+    d.table, d.events, d.tele, d.navigateur = world.table, world.events, world.tele, world.nav
+    d.present, d.start_game = (lambda game: None), world.start
+    d.games['obs'] = {'gm': 'hote', 'players': ['joueur1', 'joueur2'], 'session': 's', 'campaign': 'campaign/c',
+                      'characters': {'joueur1': 'characters:character/1', 'joueur2': 'characters:character/2'},
+                      'observers': {}}
+    monkeypatch.setattr(rd, 'Prise', lambda origin, path, cookie: FakeSocket(world, 'tv'))
+    return d, world
+
+
+def test_l_observateur_est_admis_ne_voit_que_la_tele_ne_fait_rien_et_son_chat_attend_la_fin_de_la_seance(monkeypatch):
+    d, world = observed_demo(monkeypatch)
+    assert '6ᵉ invitation refusée (409 observer_limit)' in rd.check_observer_invite(d)
+    assert [r['status'] for r in world.rows] == ['admitted', 'refused', 'removed', 'removed', 'removed', 'removed']
+    assert 'à l’identique' in rd.check_observer_view(d)
+    assert 'l’observateur n’en reçoit rien' in rd.check_observer_secrets(d)
+    hidden = [t for t in world.state['tokens'].values() if t.get('name') == {'fr': rd.OBS_HIDDEN}]
+    assert [t['visibility'] for t in hidden] == ['gm']  # le pion du MJ est posé public, puis caché
+    assert '5 commandes WebSocket refusées' in rd.check_observer_actions(d)
+    assert '[403, 200, 403]' in rd.check_observer_summary(d)
+    assert 'joueur1 le lit sans le compte' in rd.check_observer_chat(d) and world.ended
+    assert 'refus de l’autre gardé (409)' in rd.check_observer_removal(d)
+    assert world.rows[0]['status'] == 'removed'
+
+
+def test_l_opposant_designe_dans_la_liste_de_l_hote_fait_echouer_l_invitation(monkeypatch):
+    with pytest.raises(rd.Failed, match='l’opposant est désigné'):
+        rd.check_observer_invite(observed_demo(monkeypatch, named=True)[0])
+
+
+def test_une_sixieme_invitation_acceptee_fait_echouer_l_invitation(monkeypatch):
+    with pytest.raises(rd.Failed, match='409 observer_limit attendu'):
+        rd.check_observer_invite(observed_demo(monkeypatch, unlimited=True)[0])
+
+
+def test_une_note_du_mj_chez_l_observateur_fait_echouer_l_etape_des_secrets(monkeypatch):
+    d, _ = observed_demo(monkeypatch, leak=True)
+    rd.check_observer_invite(d)
+    with pytest.raises(rd.Failed, match=r'secret chez l’observateur \(WebSocket state.updated\) : 1 marqueur'):
+        rd.check_observer_secrets(d)
+
+
+def test_un_jet_accepte_de_l_observateur_fait_echouer_l_etape_des_actions(monkeypatch):
+    d, _ = observed_demo(monkeypatch, obeys=True)
+    rd.check_observer_invite(d)
+    with pytest.raises(rd.Failed, match=r"non refusées : \['roll.request'\]"):
+        rd.check_observer_actions(d)
+
+
+def test_un_chat_des_observateurs_lu_par_un_joueur_en_seance_fait_echouer_l_etape(monkeypatch):
+    d, _ = observed_demo(monkeypatch, open_chat=True)
+    rd.check_observer_invite(d)
+    with pytest.raises(rd.Failed, match='lu par joueur1 pendant la séance'):
+        rd.check_observer_chat(d)
+
+
+def test_une_etape_d_observateur_sans_admission_le_dit(monkeypatch):
+    with pytest.raises(rd.Failed, match='observateur-invitation a échoué'):
+        rd.check_observer_view(observed_demo(monkeypatch)[0])
+
+
+def test_le_drapeau_secret_d_un_jet_demande_n_est_pas_un_secret_mais_sa_valeur_l_est():
+    assert rd.key_paths({'items': [{'secret': False, 'dc': None}]}, rd.GM_ONLY) == []
+    assert rd.key_paths({'items': [{'dc': 17}]}, rd.GM_ONLY) == ['.items[0].dc=17']
+
+
+def test_le_code_d_erreur_vient_du_detail_du_hub_sinon_de_l_enveloppe():
+    assert rd.error_code({'error': {'code': 'conflict', 'details': [{'code': 'observer_limit'}]}}) == 'observer_limit'
+    assert rd.error_code({'error': {'code': 'forbidden'}}) == 'forbidden'
+    assert rd.error_code('texte') is None

@@ -201,11 +201,32 @@ même image et la même version de l'état (`ecran-salle-deux-ecrans`). Pendant 
 pause ; une nouvelle connexion avec le seul cookie revient sur la partie sans nouveau code et lit la pause ; le
 vidéoprojecteur détaché reçoit 401 et un nouveau code (`ecran-salle-coupure`). Enfin les notes du MJ, un pion posé à côté
 d'un héros (vu par la télé tant qu'il est public, puis caché par le MJ) et la lettre non montrée, présents dans la vue du MJ, n'apparaissent ni dans l'état, ni dans les médias, ni dans
-le groupe lus par la télé ; la télé ne pilote pas l'écran et le MJ la détache (`ecran-salle-secrets`). La démo n'a pas de
-WebSocket (bibliothèque standard) : la reprise automatique du WebSocket après une coupure, l'affichage dans le navigateur
+le groupe lus par la télé ; la télé ne pilote pas l'écran et le MJ la détache (`ecran-salle-secrets`). Ce passage n'ouvre
+pas de WebSocket : la reprise automatique du WebSocket après une coupure, l'affichage dans le navigateur
 de la télé (lisibilité à 3 m, FR + EN) et le panneau « Écran salle » du téléphone du MJ sont couverts par les tests
 navigateur de rpg-table (`tests/test_tv_browser.py`, `tests/test_tv_screen_browser.py`) et se cochent à la main sur une
 vraie télé.
+
+**Observateur** (passage `observateur`, YVE-456, CDC Rôle observateur). Une partie à part : l'hôte (`preprod-hote`) ouvre
+au salon une partie au MJ humain dans son univers, avec joueur1 et joueur2, sans la démarrer, car l'opposition n'est
+possible qu'avant la séance. Ce passage est le dernier de la liste : en local, l'hôte et le MJ sont le même compte, et
+démarrer cette partie met en pause la partie au MJ humain (ART-10). Deux comptes du hub qui ne sont pas de la partie
+jouent les observateurs (`preprod-joueur3` et `preprod-mj` ; carol et dave en local), chacun par un « navigateur »
+simulé : connexion au hub par mot de passe, puis session de la table par la connexion unique (`/auth/login` →
+`/oauth/authorize` → `/auth/callback`), sans jeton, comme le lien `table_url` du hub. L'hôte les invite par code, ils
+acceptent, les joueurs les voient au salon, joueur2 s'oppose à l'un sans être désigné nulle part ; avec l'admis et
+trois invitations en attente, la sixième est refusée (`observer_limit`) ; au démarrage, seul l'autre est admis
+(`observateur-invitation`). L'admis reçoit par sa WebSocket le même instantané que la WebSocket d'une télé appairée et
+le chat public en direct ; le refusé n'entre pas (`observateur-vue-tele`). Notes du MJ, pion caché, jet secret, DD
+caché, messages privés, carnet privé et limites d'un joueur n'arrivent jamais à l'observateur, ni par la WebSocket
+rejouée depuis le début, ni par les lectures de la télé (`observateur-secrets`). Jet, dessin, carte X, chat et pion sont
+refusés par la WebSocket, les écritures REST et son jeton en Bearer aussi (`observateur-actions`). L'hôte ouvre puis
+referme le résumé (`observateur-resume`) : une partie au MJ humain n'a pas de mémoire du MJ IA, le résumé ouvert est
+donc vide ; son texte est celui de rpg-gm-agents, couvert par les tests du hub. Le chat des observateurs reste fermé aux
+joueurs et au MJ jusqu'à la fin de la séance à la table, puis joueur1 le lit sans le compte de l'observateur
+(`observateur-chat`). Enfin l'hôte retire l'observateur, et le refus de l'autre reste définitif (`observateur-retrait`).
+La WebSocket de la démo est un petit client de la bibliothèque standard (`Prise`). L'écran de l'observateur dans le
+navigateur (bandeau, FR + EN) et les boutons du salon sont couverts par les tests navigateur de rpg-table et du hub.
 
 ## Nouvel hôte de bout en bout (lot 7)
 
