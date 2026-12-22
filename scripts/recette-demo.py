@@ -395,6 +395,15 @@ def reason(value):
     return f' ({json.dumps(detail, ensure_ascii=False)[:200]})' if detail else ''
 
 
+def error_code(value):
+    """Code précis d'une erreur : celui du détail (hub : `error.details[0].code`), sinon celui de l'enveloppe."""
+    error = value.get('error') if isinstance(value, dict) else None
+    if not isinstance(error, dict):
+        return None
+    details = [x for x in error.get('details') or [] if isinstance(x, dict) and x.get('code')]
+    return details[0]['code'] if details else error.get('code')
+
+
 def wav(seconds=1.0, rate=8000):
     """Un son WAV mono 16 bits (voix de référence de Corentin)."""
     import struct
@@ -1879,6 +1888,16 @@ def all_keys(value):
     return {k for item in value for k in all_keys(item)} if isinstance(value, list) else set()
 
 
+def key_paths(value, keys, path=''):
+    """Chemins (et valeurs abrégées) des clés `keys` dans `value` qui portent une valeur, pour dire où un secret a été
+    vu ; un drapeau (booléen ou nul) n'en dit rien : `secret: false` d'un jet demandé (JU-3) est public, télé comprise."""
+    if isinstance(value, dict):
+        return [f'{path}.{k}={json.dumps(v, ensure_ascii=False)[:60]}' for k, v in value.items()
+                if k in keys and v is not None and not isinstance(v, bool)] + \
+            [p for k, v in value.items() for p in key_paths(v, keys, f'{path}.{k}')]
+    return [p for i, v in enumerate(value) for p in key_paths(v, keys, f'{path}[{i}]')] if isinstance(value, list) else []
+
+
 def creature(state, token):
     """Pion `token/<uuid>` dans la vue d'un joueur. Un PNJ que le codex ne lui a pas révélé y arrive en « Créature
     inconnue » (`codex:npc/unknown`), même vu : seul l'identifiant du pion dit lequel c'est."""
@@ -3361,7 +3380,7 @@ def check_observer_invite(d):
             break
         pending.append(value['id'])
     active = 1 + len(pending)
-    if status != 409 or (value.get('error') or {}).get('code') != 'observer_limit' or active != 5:
+    if status != 409 or error_code(value) != 'observer_limit' or active != 5:
         raise Failed(f'{active + 1}ᵉ invitation : HTTP {status}{reason(value)} (409 observer_limit attendu à la 6ᵉ)')
     for place in pending:
         host_observers(d, 'DELETE', '/' + place.split('/')[-1], what='retrait d’une invitation en attente')
@@ -3411,11 +3430,11 @@ def check_observer_view(d):
     tv = d.tele()
     code, _ = tv.open()
     pairing = d.table('obs', 'hote', 'POST', '/tv-pairings', {'code': code}, accepted=(201,), what='appairage de la télé')
-    g['observers']['tv'] = (tv, pairing['id'])
+    screen = Prise(tv.origin, f'/api/v1/sessions/{session}/ws', tv.cookie)
     sock = navs['observateur1'].socket(session)
     try:
-        seen = snapshot(sock.frames(3))
-        shown = tv_get(tv, f'/api/v1/sessions/{session}/state', 'état lu par la télé')
+        screen.send('resume', {'after_seq': 0, 'lang': 'fr', 'view': 'tv'})
+        seen, shown = snapshot(sock.frames(3)), snapshot(screen.frames(3))
         if json.dumps(seen, sort_keys=True) != json.dumps(shown, sort_keys=True):
             differ = sorted(k for k in set(seen) | set(shown) if seen.get(k) != shown.get(k))
             raise Failed(f'l’observateur ne reçoit pas l’état de la télé : clés différentes {differ[:8]}')
@@ -3430,9 +3449,12 @@ def check_observer_view(d):
             raise Failed('le message public de joueur1 n’arrive pas à l’observateur')
     finally:
         sock.close()
+        screen.close()
+        d.table('obs', 'hote', 'DELETE', f"/tv-pairings/{pairing['id'].split('/')[-1]}", accepted=(204,),
+                what='détachement de la télé')
     return (f'observateur1 entre par la connexion unique (vue observateur) et reçoit l’état de la télé à l’identique '
             f'(version {seen.get("version")}) et le même groupe ; le chat public lui arrive en direct ; '
-            f'l’observateur refusé n’entre pas (HTTP {refused})')
+            f'l’observateur refusé n’entre pas (HTTP {refused}) ; télé détachée')
 
 
 def check_observer_secrets(d):
@@ -3442,8 +3464,10 @@ def check_observer_secrets(d):
     g = obs_ready(d)
     session, nav = g['session'], g['observers']['navs']['observateur1']
     d.gm_write('obs', 'PATCH', '/notes', {'notes': {'scenario': OBS_NOTE}})
-    d.gm_write('obs', 'POST', '/tokens', {'source_ref': 'codex:' + BANDITS[0], 'name': {'fr': OBS_HIDDEN},
-                                          'x': 15, 'y': 5, 'visibility': 'gm'})
+    placed = d.gm_write('obs', 'POST', '/tokens', {'source_ref': 'codex:' + GWEN, 'name': {'fr': OBS_HIDDEN},
+                                                   'x': 15, 'y': 5, 'visibility': 'public'})
+    d.gm_write('obs', 'PATCH', f"/tokens/{token_id(placed, 'codex:' + GWEN, d, 'obs').split('/', 1)[1]}",
+               {'visibility': 'gm'})
     d.table('obs', 'hote', 'POST', '/hidden-rolls', {'operation_id': str(uuid4()), 'kind': 'secret', 'expression': '1d20+4',
                                                      'label': 'Discrétion', 'reason': OBS_REASON, 'lang': 'fr'},
             what='jet secret du MJ')
@@ -3473,7 +3497,7 @@ def check_observer_secrets(d):
         sock.close()
     if not any(f.get('type') == 'state.snapshot' for f in frames):
         raise Failed('WebSocket de l’observateur sans instantané : le contrôle ne prouverait rien')
-    reads = {'WebSocket': frames}
+    reads = {f"WebSocket {f.get('type')}": f for f in frames}
     for path in ('party?view=tv', 'media?view=tv', 'hidden-rolls?view=tv'):
         status, value = nav.call('table', 'GET', f'/api/v1/sessions/{session}/{path}')
         expect(status, (200,), f'lecture {path.split("?")[0]} de l’observateur')
@@ -3481,8 +3505,8 @@ def check_observer_secrets(d):
     for what, value in reads.items():
         raw = json.dumps(value, ensure_ascii=False)
         leaked = [m for m in markers if m in raw]
-        if leaked or GM_ONLY & all_keys(value) or f'"difficulty": {OBS_DC}' in raw:
-            raise Failed(f'secret chez l’observateur ({what}) : {len(leaked)} marqueur(s), clés {sorted(GM_ONLY & all_keys(value))}')
+        if leaked or key_paths(value, GM_ONLY) or f'"difficulty": {OBS_DC}' in raw:
+            raise Failed(f'secret chez l’observateur ({what}) : {len(leaked)} marqueur(s), clés {key_paths(value, GM_ONLY)[:4]}')
     closed = {'carnet': ('table', f'/api/v1/sessions/{session}/notebook'),
               'événements': ('table', f'/api/v1/sessions/{session}/events?after_seq=0'),
               'contexte': ('hub', f'/api/v1/sessions/{session}/context'),
@@ -3493,7 +3517,7 @@ def check_observer_secrets(d):
             raise Failed(f'{what} ouvert à l’observateur : HTTP {status}')
     rolls = sum(f.get('type', '').startswith('hidden_roll') for f in frames)
     return (f'notes du MJ, pion caché, jet secret, DD caché, messages privés, carnet privé et limites existent ; '
-            f'l’observateur n’en reçoit rien ({len(frames)} trames rejouées, dont {rolls} de jet caché réduites, et '
+            f'l’observateur n’en reçoit rien ({len(frames)} trames rejouées, dont {rolls} de jets cachés réduits, et '
             f'3 lectures de la télé) ; carnet, événements, contexte et limites lui sont fermés')
 
 
@@ -3520,13 +3544,14 @@ def check_observer_actions(d):
     finally:
         sock.close()
     allowed = [sent[r] for r, f in answers.items() if f.get('type') != 'error'
-               or ((f.get('payload') or {}).get('error') or {}).get('code') != 'forbidden']
+               or error_code(f.get('payload')) != 'forbidden']
     if allowed or len(answers) != len(sent):
         raise Failed(f'commandes de l’observateur non refusées : {allowed or sorted(set(sent.values()) - {sent[r] for r in answers})}')
     rest = {'chat': ('POST', '/chat', {'operation_id': str(uuid4()), 'text': OBS_ACTION}),
             'jet': ('POST', '/rolls', {'operation_id': str(uuid4()), 'expression': '1d20', 'visibility': 'public'}),
             'écran': ('PUT', '/screen', {'operation_id': str(uuid4()), 'expected_version': before['version'], 'mode': 'pause'}),
-            'corriger': ('POST', '/corrections', {'operation_id': str(uuid4()), 'text': OBS_ACTION}),
+            'corriger': ('POST', '/corrections', {'operation_id': str(uuid4()), 'text': OBS_ACTION, 'lang': 'fr',
+                                                  'character_ref': g['characters']['joueur1']}),
             'pointeur': ('POST', '/pointer', {'x': 1, 'y': 1})}
     for what, (method, path, body) in rest.items():
         status, _ = nav.call('table', method, f'/api/v1/sessions/{session}{path}', body)
@@ -3559,7 +3584,7 @@ def check_observer_summary(d):
         seen.append(status)
         if opened and (status != 200 or set(value) - {'session_ref', 'lang', 'text', 'created_at'}):
             raise Failed(f'résumé ouvert illisible par l’observateur : HTTP {status}{reason(value)}')
-        if not opened and (status != 403 or (value.get('error') or {}).get('code') != 'summary_closed'):
+        if not opened and (status != 403 or error_code(value) != 'summary_closed'):
             raise Failed(f'résumé fermé lu par l’observateur : HTTP {status} (403 summary_closed attendu)')
         if opened:
             g['observers']['summary'] = value
@@ -3608,7 +3633,7 @@ def check_observer_chat(d):
 
 def check_observer_removal(d):
     """OB-6 : l'hôte retire l'observateur admis : sa place disparaît et la table le refuse ; le refus de l'autre reste
-    définitif (409 observer_refused) ; la télé est détachée."""
+    définitif (409 observer_refused)."""
     g = obs_ready(d)
     nav, places = g['observers']['navs']['observateur1'], g['observers']['places']
     host_observers(d, 'DELETE', '/' + places['observateur1'].split('/')[-1], what='retrait de l’observateur')
@@ -3619,12 +3644,9 @@ def check_observer_removal(d):
         raise Failed('observateur retiré encore admis à la table')
     status, value = d.team['hote'].browser('DELETE', f"/api/v1/games/{g['session']}/observers/"
                                                      f"{places['observateur2'].split('/')[-1]}")
-    if status != 409 or (value.get('error') or {}).get('code') != 'observer_refused':
+    if status != 409 or error_code(value) != 'observer_refused':
         raise Failed(f'refus d’un joueur effacé par l’hôte : HTTP {status} (409 observer_refused attendu)')
-    if 'tv' in g['observers']:
-        d.table('obs', 'hote', 'DELETE', f"/tv-pairings/{g['observers']['tv'][1].split('/')[-1]}", accepted=(204,),
-                what='détachement de la télé')
-    return f'observateur retiré : plus de place, table refusée (HTTP {table}) ; refus de l’autre gardé (409) ; télé détachée'
+    return f'observateur retiré : plus de place, table refusée (HTTP {table}) ; refus de l’autre gardé (409)'
 
 
 SETUPS['observateur'] = setup_observers
