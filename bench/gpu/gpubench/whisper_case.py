@@ -458,8 +458,8 @@ def run_cohab(engine, case: dict, clips: list[dict], compute_type: str) -> dict:
                          sim_s=SIM_STEP_S["whisper_load"][case["model"]])
     together: list[float] = []
     if loaded:
-        engine.cap_torch()  # Whisper a pris sa part : le voisin ne doit plus compter dessus
         together = transcribe_step("whisper_run", model, audios)
+        engine.cap_torch()  # Whisper (poids et cache de calcul) a pris sa part : le voisin ne doit plus compter dessus
         step("other_run_after", engine.run_other, other, handle, sim_s=SIM_STEP_S["other_run"][other])
         step("whisper_unload", engine.unload_whisper, model, sim_s=SIM_STEP_S["unload"])
         model = None
