@@ -237,7 +237,7 @@ def test_2_aucune_generation_pendant_la_partie_puis_trois_versions_a_ecouter(sta
     assert all("Côte des Brumes" in c["prompt"] and "instrumental" in c["prompt"] for c in calls), calls
     assert sorted(t["version"] for t in tracks) == [1, 2, 3], tracks
     for track in tracks:
-        assert track["status"] == "to_review" and track["license"] == "MIT", track
+        assert track["status"] == "to_review" and track["license"]["license"] == "MIT", track
         assert track["model"] == "ace-step-1.5-turbo" and track["provider"] == "local-music", track
         assert 120 <= track["duration_seconds"] <= 160, track
         assert track["request_id"] == state["request"] and track["scene_id"] == ELVES, track
