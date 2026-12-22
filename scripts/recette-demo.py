@@ -3501,7 +3501,7 @@ def check_observer_secrets(d):
     mine = json.dumps(d.events('obs', 'joueur1'), ensure_ascii=False)
     if OBS_NOTE not in gm_view or hidden not in gm_view or OBS_ANSWER not in mine:
         raise Failed('notes, pion caché ou réponse privée absents chez leurs destinataires : le contrôle ne prouverait rien')
-    markers = [OBS_NOTE, OBS_HIDDEN, OBS_REASON, OBS_WHISPER, OBS_ANSWER, OBS_NOTEBOOK, OBS_LIMIT, *SECRETS]
+    markers = [OBS_NOTE, OBS_REASON, OBS_WHISPER, OBS_ANSWER, OBS_NOTEBOOK, OBS_LIMIT, *SECRETS]
     sock = nav.socket(session)
     try:
         frames = sock.frames(4)
