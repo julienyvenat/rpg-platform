@@ -71,6 +71,13 @@ le collecteur, les sept services et le hub), `alertes` (sortie vers `api.pushove
   (`media:generate media:prepare media:read`, lot 4 : rpg-media refuse une soumission sans `media:generate`) ; la table relaie au pupitre le morceau choisi depuis le codex (WAV de 20 Mo au plus). Aucun
   service, secret ni variable obligatoire nouveaux : `CODEX_MUSIC_PROVIDER` (`default`, ou `fake-music` sur une pile de
   test sans carte graphique) reste à sa valeur par défaut en préprod et en production.
+- **Chansons du monde du jeu** (musique générée, lot 5) : table `codex_song` et colonnes `song_id` / `song` des tables
+  de la bibliothèque musicale (migration **25** du codex, aucune donnée existante touchée). gm-agents écrit les paroles
+  pendant la préparation (outils MCP du codex sous `codex:prepare`, déjà accordé) ; le créateur les valide dans le Studio,
+  et seule cette validation fait soumettre le job chanté à rpg-media, qui refuse toute chanson sans paroles validées.
+  Aucun service, secret ni variable nouveaux. Pour chanter, le serveur du **PC à GTX 1080** doit être reconstruit depuis
+  rpg-media (`docker/gpu-worker`, route `/music` avec paroles) ; un serveur plus ancien refuse la chanson
+  (`provider_unavailable`), les morceaux instrumentaux continuent.
 - **Temps réel** : WebSocket de la table `/api/v1/sessions/{id}/ws`.
 - **Chat vocal** (CDC Chat vocal, lot 0) : le son passe directement d'un navigateur à l'autre (WebRTC, chiffré
   DTLS-SRTP) ; la table ne fait que relayer la signalisation par sa WebSocket et n'enregistre rien. Quand la connexion
@@ -95,7 +102,7 @@ celui du conteneur, jamais publié (Traefik seul y accède).
 |---|---|---|---|---|
 | hub | Postgres (`hub`) ; Alembic, dernière révision **0019** ; `rpg-hub db-upgrade` lancé par `rpg-hub-init` (et au démarrage) | `GET /healthz` (HEALTHCHECK Docker), port 8000 | `hub_data` → `/var/hub` : clés privées JWT, clé de chiffrement des secrets | `docker-smoke.md`, `identity.md`, `service-tokens.md` |
 | rules | Aucune : SQLite en lecture seule reconstruite depuis `data/` au démarrage | `GET /healthz` ; HEALTHCHECK Docker sur `/api/v1/editions`, port 8000 | `rules_data` → `/var/lib/rpg-rules` (`RULES_STATE_DIR` : file de traduction `translations.sqlite`, sessions SSO `sso.sqlite`) ; jetons vérifiés contre `hub.<domaine>` (`RULES_ISSUER`) | `spec-v1.md`, `translations.md` |
-| codex | Postgres (`codex`, extension `vector`) ; schéma maison, version **24** ; `rpg-codex migrate` lancé par `rpg-codex-migrate`, contrôle `rpg-codex db-status` | `GET /healthz` (HEALTHCHECK Docker ; ne teste pas Postgres), port 8000 | `codex_data` → `/var/lib/rpg-codex` : sessions SSO | `docker.md`, `storage.md`, `migration-7-universe-ids.md` |
+| codex | Postgres (`codex`, extension `vector`) ; schéma maison, version **25** ; `rpg-codex migrate` lancé par `rpg-codex-migrate`, contrôle `rpg-codex db-status` | `GET /healthz` (HEALTHCHECK Docker ; ne teste pas Postgres), port 8000 | `codex_data` → `/var/lib/rpg-codex` : sessions SSO | `docker.md`, `storage.md`, `migration-7-universe-ids.md` |
 | characters | SQLite (`characters.sqlite`, `rules-cache.sqlite`) ; tables créées au démarrage, pas de version | `GET /healthz` (HEALTHCHECK Docker), port **8002** | `characters_data` → `/var/lib/characters` | `docker.md`, `service-tokens.md` |
 | media | SQLite (`media.sqlite`) ; tables et colonnes ajoutées au démarrage, pas de version | `GET /healthz` (HEALTHCHECK Docker), port 8000 | `media_data` → `/var/media` : assets | `docker.md`, `local-gpu.md`, `image-providers.md` |
 | gm-agents | SQLite (`gm-agents.sqlite`) ; tables créées au démarrage, migration de données `migrate_universe_refs` au démarrage | `GET /healthz` (HEALTHCHECK Docker), port 8000 | `gm_agents_data` → `/var/gm-agents` | `docker.md`, `budget.md`, `claude-gm.md` |
