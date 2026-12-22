@@ -10,7 +10,7 @@ en cours dans le /healthz du hub.
 1. Une scène dont l'ambiance n'est dans aucune banque libre (« Bosquet des elfes ») : la préparation demande un morceau
    sur mesure (3 versions, style de l'univers) et joue en attendant le morceau le plus proche de la bibliothèque libre ;
    une scène que la banque couvre ne demande rien (critère 1, MG-1, MG-2, MG-6, MG-7).
-2. Une partie est en cours : aucune génération ; la partie en pause, les 3 versions arrivent « à écouter » (MG-3, §13).
+2. Une partie est en cours : aucune génération ; la partie finie, les 3 versions arrivent « à écouter » (MG-3, §13).
 3. Le créateur les écoute, garde la deuxième (les autres sont rejetées), en redemande ; la préparation place le
    morceau gardé dans la scène (critère 2, MG-4, MG-5, MG-10).
 4. Au pupitre, le MJ joue le morceau gardé : le joueur le reçoit, la jointure de la boucle est sans coupure ; un morceau
@@ -126,7 +126,7 @@ def wait(what, probe, timeout, every=3.0):
 def present(stack):
     """Écrans ouverts de la partie : présence renouvelée au hub, comme un navigateur."""
     while not state.get("stop"):
-        if not state.get("paused"):
+        if not state.get("closed"):
             hub(stack, "alice", "PUT", f"/api/v1/sessions/{state['session']}/presence",
                 json={"character_ref": state["character"]}, expect=None)
             hub(stack, "admin", "PUT", f"/api/v1/sessions/{state['session']}/presence", json={}, expect=None)
@@ -136,14 +136,25 @@ def present(stack):
             time.sleep(1)
 
 
-def pause(stack):
-    hub(stack, "admin", "POST", f"/api/v1/games/{state['session']}/pause")
-    state["paused"] = time.time()
+def start_game(stack):
+    """Une partie au MJ humain (admin) avec alice, lancée et suivie par la présence de leurs écrans."""
+    lobby = hub(stack, "admin", "POST", "/api/v1/games", json={
+        "universe_ref": "codex:" + UNIVERSE, "edition_id": EDITION, "gm_type": "human", "expected_players": 1,
+        "scenario": {"id": "codex:" + SCENARIO, "name": "Le Phare des Brumes"}, "lang": "fr"}).json()
+    state.update(session=lobby["session_id"].removeprefix("session/"), closed=None)
+    stack.refresh_membership_tokens()
+    hub(stack, "alice", "POST", "/api/v1/join", json={"token": lobby["join_url"].rsplit("/", 1)[1]})
+    state["character"] = hub(stack, "alice", "PUT", f"/api/v1/games/{state['session']}/seat",
+                             json={"pregen": "magicien-humain"}).json()["character_ref"]
+    hub(stack, "admin", "POST", f"/api/v1/games/{state['session']}/start")
 
 
-def resume(stack):
-    hub(stack, "admin", "POST", f"/api/v1/games/{state['session']}/resume")
-    state["paused"] = None
+def close_game(stack):
+    """Fin de la séance au hub : elle n'est plus une partie en cours (une table en pause le reste, MG-3)."""
+    session = hub(stack, "admin", "GET", f"/api/v1/sessions/{state['session']}/context").json()["session"]
+    hub(stack, "admin", "PATCH", f"/api/v1/sessions/{state['session']}",
+        json={"expected_version": session["version"], "state": "closed"})
+    state["closed"] = time.time()
 
 
 def measure(name, value):
@@ -187,16 +198,7 @@ def test_0_univers_et_partie_en_cours(stack):
         **{key: DATA["universe"][key] for key in ("name", "description")}})
     for entity in DATA["entities"] + PLACES:
         codex(stack, "POST", "/entities", json={"universe_id": UNIVERSE, "visibility": "gm", **{"data": {}, **entity}})
-    lobby = hub(stack, "admin", "POST", "/api/v1/games", json={
-        "universe_ref": "codex:" + UNIVERSE, "edition_id": EDITION, "gm_type": "human", "expected_players": 1,
-        "scenario": {"id": "codex:" + SCENARIO, "name": "Le Phare des Brumes"}, "lang": "fr"}).json()
-    state["session"] = lobby["session_id"].removeprefix("session/")
-    stack.refresh_membership_tokens()
-    hub(stack, "alice", "POST", "/api/v1/join", json={"token": lobby["join_url"].rsplit("/", 1)[1]})
-    state["character"] = hub(stack, "alice", "PUT", f"/api/v1/games/{state['session']}/seat",
-                             json={"pregen": "magicien-humain"}).json()["character_ref"]
-    hub(stack, "admin", "POST", f"/api/v1/games/{state['session']}/start")
-    state["started"] = time.time()
+    start_game(stack)
     threading.Thread(target=present, args=(stack,), daemon=True).start()
 
 
@@ -221,16 +223,16 @@ def test_1_rien_ne_colle_la_preparation_demande_un_morceau_et_joue_la_bibliotheq
 # ---------------------------------------------------------------- MG-3 : jamais pendant une partie
 def test_2_aucune_generation_pendant_la_partie_puis_trois_versions_a_ecouter(stack):
     # rpg-media relit le hub au plus toutes les 30 s et, partie en cours, n'essaie plus la musique pendant 60 s :
-    # 100 s couvrent deux essais refusés.
-    time.sleep(100)
+    # 75 s couvrent deux essais refusés.
+    time.sleep(75)
     assert stack.music_generations() == [], "génération pendant une partie"
     assert [r["status"] for r in library(stack, ELVES)["requests"]] == ["pending"]
-    pause(stack)
-    tracks = wait("versions générées après la pause", lambda: (lambda m: m["items"] if len(m["items"]) == 3 else None)(
+    close_game(stack)
+    tracks = wait("versions générées après la fin de la partie", lambda: (lambda m: m["items"] if len(m["items"]) == 3 else None)(
         library(stack, ELVES)), timeout=300)
     calls = stack.music_generations()
-    assert calls and min(c["at"] for c in calls) >= state["paused"], (calls, state["paused"])
-    measure("première version après la pause (s)", round(min(c["at"] for c in calls) - state["paused"], 1))
+    assert calls and min(c["at"] for c in calls) >= state["closed"], (calls, state["closed"])
+    measure("première version après la fin de la partie (s)", round(min(c["at"] for c in calls) - state["closed"], 1))
     # MG-7 : le modèle reçoit la description et le style de l'univers.
     assert all("Côte des Brumes" in c["prompt"] and "instrumental" in c["prompt"] for c in calls), calls
     assert sorted(t["version"] for t in tracks) == [1, 2, 3], tracks
@@ -280,7 +282,7 @@ def test_3_le_createur_ecoute_garde_la_deuxieme_et_en_redemande(stack):
 
 # ---------------------------------------------------------------- critère 3 : au pupitre, en boucle sans coupure
 def test_4_le_morceau_garde_se_joue_en_boucle_sans_coupure_au_pupitre(stack):
-    resume(stack)
+    start_game(stack)
     offered = table(stack, "admin", "GET", "/ambiance/universe-music").json()
     offered = offered.get("items", offered)
     ids = {t["id"]: t["status"] for t in offered}
@@ -304,7 +306,7 @@ def test_4_le_morceau_garde_se_joue_en_boucle_sans_coupure_au_pupitre(stack):
     assert junction["jump_db"] <= 6 and junction["sample_step"] <= 1.0, junction
     other = [t for t in offered if t["status"] == "to_review"][0]["id"]
     assert table(stack, "alice", "GET", f"/ambiance/universe-music/{other}", expect=None).status_code == 404
-    pause(stack)
+    close_game(stack)
 
 
 # ---------------------------------------------------------------- §7, §13 : génération indisponible
