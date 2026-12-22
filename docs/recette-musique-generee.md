@@ -52,3 +52,21 @@ parties en cours dans le `/healthz` du hub (`MEDIA_GAME_ACTIVITY_URL`, `RPG_SANT
 ```
 
 Les tests forment un seul parcours : ne jamais en lancer un seul avec `-k`.
+
+## Résultat (22/12/2026, `main` de chaque dépôt plus le correctif du codex ci-dessous)
+
+`6 passed in 286.75s`. Première version 19 s après la fin de la partie, aucune pendant (75 s). Jointure du morceau gardé
+mesurée sur le fichier relayé à alice : 1,4 dB, saut de 0,10 fois le plus grand pas du morceau. PC éteint : demande en
+échec `provider_unavailable`, scène prête avec la bibliothèque libre.
+
+## Écarts et limites constatés
+
+- **Jeton du codex sans `media:generate`** (rpg-codex, corrigé par la PR du lot 4) : rpg-media refuse toute soumission
+  de job sans `media:generate` (403), même avec `media:prepare`. Le codex ne demandait que `media:read media:prepare` :
+  chaque demande de morceau finissait en `service_unavailable` et la préparation restait sur la bibliothèque libre. Le
+  hub accorde déjà `media:generate` au codex (cartes générées) : rien à changer au déploiement.
+- **Une table en pause reste une partie en cours** pour rpg-media tant que sa dernière présence a moins de 60 min
+  (`MEDIA_MUSIC_GAME_IDLE_MINUTES`) : la musique attend la clôture de la séance au hub, ou une heure sans personne.
+  C'est le choix du lot 1 (MG-3 : jamais pendant une partie), noté ici parce qu'il surprend en recette.
+- **Modèle simulé** : la qualité musicale et le temps de génération réels (37 s de calcul pour 150 s, banc du 22/12) ne
+  sont pas mesurés ici ; seule l'écoute du créateur sur le vrai PC les juge (MG-5).
