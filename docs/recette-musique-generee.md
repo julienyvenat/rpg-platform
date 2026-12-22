@@ -55,9 +55,10 @@ Les tests forment un seul parcours : ne jamais en lancer un seul avec `-k`.
 
 ## Résultat (22/12/2026, `main` de chaque dépôt plus le correctif du codex ci-dessous)
 
-`6 passed in 286.75s`. Première version 19 s après la fin de la partie, aucune pendant (75 s). Jointure du morceau gardé
-mesurée sur le fichier relayé à alice : 1,4 dB, saut de 0,10 fois le plus grand pas du morceau. PC éteint : demande en
-échec `provider_unavailable`, scène prête avec la bibliothèque libre.
+`6 passed in 257.16s`. Première version 22 s après la fin de la partie, aucune pendant (75 s). Jointure du morceau gardé
+mesurée sur le fichier relayé à alice : 0,01 dB d'écart, −19 dBFS au plus faible, saut de 0,08 fois le plus grand pas
+voisin. PC éteint : demande en échec `provider_unavailable`, scène prête avec la bibliothèque libre. Démo de recette
+locale complète, avec le passage `musique-generee` : 79 étapes réussies sur 79 en 8,3 min.
 
 ## Écarts et limites constatés
 
