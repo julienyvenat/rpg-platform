@@ -148,7 +148,7 @@ class Http:
         except urllib.error.HTTPError as error:
             status, raw, retry = error.code, error.read(), error.headers.get('Retry-After')
             kind = error.headers.get_content_type()
-        if kind == 'application/pdf' or kind.startswith('image/'):  # exports PDF, images de cartes : les octets tels quels
+        if kind == 'application/pdf' or kind.startswith(('image/', 'audio/')):  # PDF, images, morceaux : les octets tels quels
             return status, raw, retry
         try:
             value = json.loads(raw) if raw else None

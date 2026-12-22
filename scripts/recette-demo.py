@@ -30,6 +30,7 @@ import argparse
 import base64
 import hashlib
 import json
+import math
 import os
 import random
 import re
@@ -145,6 +146,10 @@ class Failed(Exception):
 
 class Refused(Exception):
     """Lancement refusé avant toute action (code 2)."""
+
+
+class Manual(Exception):
+    """Étape impossible à vérifier sur cette pile (ex. pas de PC de calcul en préprod) : à cocher à la main, raison donnée."""
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -417,8 +422,11 @@ class Demo:
     """Une exécution : équipe (hôte, MJ, deux joueurs), paquet de démo, dés de la graine, déroulé et résultats."""
 
     def __init__(self, team, demo, seed, *, slugs, prepare, broken=None, capture=None, sleep=time.sleep,
-                 clock=time.monotonic, tele=None, navigateur=None):
+                 clock=time.monotonic, tele=None, navigateur=None, music_pc=None):
         self.team, self.demo, self.seed, self.slugs, self.tele = team, demo, seed, slugs, tele
+        # Appels reçus par le PC de calcul simulé de la pile locale (musique générée) : `music_pc()` rend
+        # `[{at, seed, prompt}]` ; None en préprod, où la génération dépend du vrai PC.
+        self.music_pc = music_pc
         self.navigateur = navigateur  # rôle -> Navigateur du compte (observateurs)
         self.rng, self.prepare, self.broken, self.capture = random.Random(seed), prepare, broken, capture
         self.sleep, self.clock = sleep, clock
@@ -567,6 +575,9 @@ class Demo:
                     raise Failed('étape volontairement cassée (--casser) ; constaté : ' + observed)
                 result.update(status='réussie', observed=observed)
                 self.note('verdict', status='réussie')
+            except Manual as reason:
+                result.update(status='manuel', observed=f'à vérifier à la main : {reason}')
+                self.note('verdict', status='manuel')
             except Failed as error:
                 result.update(status='échouée', observed=str(error))
                 self.note('verdict', status='échouée')
@@ -3313,6 +3324,164 @@ def check_combat_ambiance(d):
     return "musique de combat pendant l'embuscade, ambiance d'exploration à la fin du combat"
 
 
+# ------------------------------------------------------------------------------------------------ musique générée
+# CDC « Musique générée en local », lot 4 : la veille, le créateur fait générer un morceau pour la scène du phare (la
+# bibliothèque libre n'a pas de complainte elfique), l'écoute et le garde ; en partie, sa nouvelle demande attend la
+# fin de la partie (MG-3) et le pupitre joue le morceau gardé en boucle. Pile locale : PC de calcul simulé
+# (recette/support/pc_calcul.py) ; en préprod, la génération dépend du vrai PC : sans lui, étapes à cocher à la main.
+MUSIC_ASK = {'description': 'complainte elfique mélancolique', 'style': 'harpe celtique, brume marine, lent',
+             'scene_id': 'scene/le-phare', 'versions': 2}
+MUSIC_SECONDS = (120, 160)  # MG-8 : boucles de 2 à 3 min, 160 s au plus sous le plafond des assets
+MUSIC_WAIT = 240  # 2 versions sur le PC simulé, file reprise au plus une minute après une partie (rpg-media)
+MUSIC_IDLE = 60  # une génération faite pendant une partie arriverait bien avant (rpg-media relit le hub toutes les 30 s)
+MUSIC_SEAM_DB = 3.0  # écart de niveau admis à la jointure (le serveur en admet 6 ; mesuré : moins de 1,5 dB)
+MUSIC_FLOOR_DB = -40.0  # niveau minimal de part et d'autre de la jointure, en dBFS : pas de silence aux bords
+
+
+def music_path(d, suffix=''):
+    return f"/api/v1/universes/{d.slugs['mj']}/music{suffix}"
+
+
+def music_tracks(d, request_id, rejected=False):
+    found = d.call('mj', 'GET', 'codex', music_path(d, '?include_rejected=true' if rejected else ''),
+                   what='bibliothèque musicale de l’univers')
+    return [t for t in found['items'] if t['request_id'] == request_id]
+
+
+def ask_music(d):
+    """Demande du créateur dans le Studio ; PC de calcul absent ou file pleine sur cette pile : à cocher à la main."""
+    status, value = d.team['mj'].api('POST', 'codex', music_path(d, '/requests'), MUSIC_ASK)
+    if status == 202:
+        d.note('morceau demandé', versions=MUSIC_ASK['versions'])
+        return value
+    # Seulement l'absence du PC de calcul (503 service_unavailable) ou la file pleine (409 conflict) : toute autre
+    # réponse est une panne. Le codex rend aussi service_unavailable pour un refus de rpg-media (jeton) : la recette
+    # locale, avec son PC simulé, l'attrape (recette/test_musique_generee.py).
+    if (status, error_code(value)) in ((503, 'service_unavailable'), (409, 'conflict')) and not d.music_pc:
+        raise Manual(f'génération refusée par cette pile ({error_code(value) or status}) : PC de calcul absent ou file '
+                     'pleine ; demander, écouter et garder un morceau dans le Studio quand le PC est allumé')
+    raise Failed(f'demande de morceau : HTTP {status}{reason(value)}')
+
+
+def wav_frames(raw, what):
+    """(fréquence, canaux, durée, échantillons 16 bits entrelacés) d'un WAV PCM, bibliothèque standard seulement."""
+    import array
+    import io
+    import wave
+    if not isinstance(raw, bytes):
+        raise Failed(f'{what} : pas un fichier audio')
+    with wave.open(io.BytesIO(raw)) as file:
+        rate, channels, count = file.getframerate(), file.getnchannels(), file.getnframes()
+        if file.getsampwidth() != 2:
+            raise Failed(f'{what} : WAV de {file.getsampwidth() * 8} bits')
+        return rate, channels, count / rate, array.array('h', file.readframes(count))
+
+
+def loop_seam(raw, what):
+    """Jointure de la boucle rejouée de la fin vers le début (MG-8) : niveau sur 0,5 s de part et d'autre (écart en dB)
+    et saut du dernier au premier échantillon, rapporté au plus grand pas entre voisins dans la seconde qui l'entoure."""
+    rate, channels, seconds, samples = wav_frames(raw, what)
+    half = rate // 2 * channels
+    tail, head = samples[-half:], samples[:half]
+    mono = [sum(tail[i:i + channels]) / channels for i in range(0, len(tail), channels)] + \
+        [sum(head[i:i + channels]) / channels for i in range(0, len(head), channels)]
+
+    def level(part):
+        return 20 * math.log10(max(math.sqrt(sum(x * x for x in part) / len(part)), 1e-9))
+    middle = len(mono) // 2
+    quietest = min(level(mono[:middle]), level(mono[middle:])) - 20 * math.log10(32768)
+    if quietest < MUSIC_FLOOR_DB:
+        raise Failed(f'{what} : silence à la jointure ({quietest:.0f} dBFS)')
+    steps = [abs(b - a) for i, (a, b) in enumerate(zip(mono, mono[1:])) if i != middle - 1]
+    return seconds, abs(level(mono[:middle]) - level(mono[middle:])), abs(mono[middle] - mono[middle - 1]) / (max(steps) or 1)
+
+
+def setup_music(d):
+    """Univers de la partie au MJ humain, semé sur la pile locale ; aucune partie encore en cours (MG-3)."""
+    status, _ = d.team['mj'].api('GET', 'codex', f"/api/v1/universes/{d.slugs['mj']}")
+    if status == 404:
+        preprod.seed_universe(d.team['mj'], d.slugs['mj'], d.demo)
+    d.games['musique'] = {}
+
+
+def check_music_listen(d):
+    """Critères 1 et 2 (MG-5, MG-6, MG-10) : 2 versions « à écouter » arrivent ; le créateur les écoute (WAV de 2 à
+    3 min), garde la deuxième, l'autre est rejetée et sort de la bibliothèque de l'univers."""
+    asked = ask_music(d)
+    try:
+        tracks = d.wait('versions du morceau demandé', lambda: (lambda t: t if len(t) == MUSIC_ASK['versions'] else None)(
+            music_tracks(d, asked['id'])), timeout=MUSIC_WAIT if d.music_pc else 30, every=3)
+    except Failed as error:
+        if d.music_pc or 'rien après' not in str(error):  # une erreur HTTP de la bibliothèque reste une panne
+            raise
+        raise Manual('versions pas encore générées (génération par lot, jamais pendant une partie) : les écouter et en '
+                     'garder une dans le Studio le lendemain') from None
+    for track in tracks:
+        if track['status'] != 'to_review' or not (track.get('license') or {}).get('license') or not track.get('model'):
+            raise Failed(f"version {track['version']} : {track['status']}, licence {track.get('license')}")
+        rate, channels, seconds, _ = wav_frames(d.call('mj', 'GET', 'codex', music_path(d, f"/{track['id'].split('/', 1)[1]}/file"),
+                                                       what='écoute d’une version'), f"version {track['version']}")
+        if not MUSIC_SECONDS[0] <= seconds <= MUSIC_SECONDS[1]:
+            raise Failed(f"version {track['version']} : {seconds:.0f} s au lieu de 2 à 3 min")
+    kept = next(t for t in tracks if t['version'] == 2)
+    d.call('mj', 'POST', 'codex', music_path(d, f"/{kept['id'].split('/', 1)[1]}/decision"),
+           {'expected_revision': kept['revision'], 'status': 'kept'}, what='version gardée')
+    statuses = {t['version']: t['status'] for t in music_tracks(d, asked['id'], rejected=True)}
+    if statuses != {1: 'rejected', 2: 'kept'}:
+        raise Failed(f'après le choix du créateur : {statuses}')
+    if [t['id'] for t in music_tracks(d, asked['id'])] != [kept['id']]:
+        raise Failed('version rejetée encore dans la bibliothèque de l’univers')
+    d.games['musique'] = {'kept': kept['id'], 'rejected': [t['id'] for t in tracks if t['id'] != kept['id']]}
+    d.note('morceau gardé', version=2)
+    return (f"2 versions « à écouter » ({kept['model']}, licence {kept['license']['license']}, {seconds:.0f} s) écoutées ; "
+            'la deuxième gardée, la première rejetée et retirée de la bibliothèque de l’univers')
+
+
+def check_music_during_game(d):
+    """MG-3 : pendant la partie, le créateur redemande une version ; elle attend la fin de la partie, rien n'arrive.
+    Pile locale : le journal du PC de calcul simulé prouve qu'aucune génération n'a même commencé."""
+    before = len(d.music_pc()) if d.music_pc else 0
+    asked = ask_music(d)
+    d.sleep(MUSIC_IDLE)
+    pending = [r for r in d.call('mj', 'GET', 'codex', music_path(d))['requests'] if r['id'] == asked['id']]
+    if music_tracks(d, asked['id']) or not pending or pending[0]['status'] != 'pending':
+        raise Failed(f'version générée pendant la partie : {pending}')
+    if d.music_pc and len(d.music_pc()) != before:
+        raise Failed(f'le PC de calcul a généré pendant la partie : {len(d.music_pc()) - before} appel(s)')
+    return (f'autre version demandée pendant la partie : toujours en attente après {MUSIC_IDLE} s, aucun morceau '
+            'généré' + (', aucun appel au PC de calcul' if d.music_pc else ''))
+
+
+def check_music_console(d):
+    """Critère 3 (§13) : le morceau gardé est proposé au pupitre, pas la version rejetée ; joué par le MJ, le joueur le
+    reçoit et sa boucle se rejoint sans coupure ; puis l'ambiance revient au mode de la partie."""
+    kept = (d.games.get('musique') or {}).get('kept')
+    if not kept:
+        if d.music_pc:
+            raise Failed('aucun morceau gardé : l’étape musique-generee-ecoute a échoué')
+        raise Manual('aucun morceau gardé sur cette pile : le choisir au pupitre (groupe « Musique de l’univers »)')
+    g = d.games['mj']
+    offered = d.table('mj', g['gm'], 'GET', '/ambiance/universe-music', what='musique de l’univers au pupitre')
+    offered = {t['id']: t['status'] for t in offered.get('items', offered)}
+    if offered.get(kept) != 'kept' or set(d.games['musique']['rejected']) & set(offered):
+        raise Failed(f'pupitre : {offered}')
+    mode = d.table('mj', g['gm'], 'GET', '/state').get('mode') or 'narration'
+    d.gm_write('mj', 'POST', '/ambiance/audio', {'track': kept})
+    player = g['players'][0]
+    heard = d.table('mj', player, 'GET', '/state').get('ambiance') or {}
+    if heard.get('track') != kept:
+        raise Failed(f"le joueur n'entend pas le morceau gardé : {json.dumps(heard, ensure_ascii=False)[:200]}")
+    raw = d.table('mj', player, 'GET', f'/ambiance/universe-music/{kept.removeprefix("music/")}', what='morceau relayé au joueur')
+    seconds, jump, step = loop_seam(raw, 'morceau gardé')
+    if jump > MUSIC_SEAM_DB or step > 1:
+        raise Failed(f'jointure de la boucle : écart {jump:.1f} dB, saut {step:.2f} fois le plus grand pas voisin')
+    d.gm_write('mj', 'POST', '/mode', {'mode': 'exploration' if mode != 'exploration' else 'narration'})
+    d.gm_write('mj', 'POST', '/mode', {'mode': mode})
+    return (f'morceau gardé proposé au pupitre (sans la version rejetée), joué par le MJ et relayé au joueur : boucle de '
+            f'{seconds:.0f} s, jointure à {jump:.1f} dB, saut {step:.2f} fois le plus grand pas voisin ; ambiance '
+            f'rendue au mode {mode}')
+
+
 # ------------------------------------------------------------------------------------------------ rôle observateur
 def setup_observers(d):
     """Partie de l'hôte au MJ humain dans son univers, ouverte au salon et pas encore démarrée : les observateurs sont
@@ -3673,9 +3842,13 @@ def check_observer_removal(d):
 
 
 SETUPS['observateur'] = setup_observers
+SETUPS['musique'] = setup_music
 
 # Étape de la liste de contrôle -> (mise en place, partie dont l'écran est capturé, vérification).
 CHECKS = {
+    'musique-generee-ecoute': ('musique', 'musique', check_music_listen),
+    'musique-generee-partie': ('mj', 'mj', check_music_during_game),
+    'musique-generee-pupitre': ('mj', 'mj', check_music_console),
     'arrivee-nouvel-hote': ('parcours', 'parcours', check_new_host),
     'arrivee-deux-clics': ('ia', 'demo', check_two_clicks),
     'arrivee-faux-fournisseur': ('ia', 'demo', check_fake_provider),
@@ -3899,9 +4072,9 @@ def local_capture(stack, folder):
 
 # ------------------------------------------------------------------------------------------------ exécutions
 def play(team, demo, seed, *, slugs, prepare, broken=None, capture=None, sleep=time.sleep, clock=time.monotonic,
-         tele=None, navigateur=None):
+         tele=None, navigateur=None, music_pc=None):
     d = Demo(team, demo, seed, slugs=slugs, prepare=prepare, broken=broken, capture=capture, sleep=sleep, clock=clock,
-             tele=tele, navigateur=navigateur)
+             tele=tele, navigateur=navigateur, music_pc=music_pc)
     enabled = {p['id']: p['enabled'] for p in demo['passages']}
     d.run_steps(checklist(), enabled)
     return d
@@ -3968,7 +4141,8 @@ def run_local(seed, broken, captures, out, paid=None):
     # Banque de sons de la pile (catalogue de l'opérateur) : celle de la démo d'origine, dont les ambiances sont celles
     # que la préparation du scénario choisit.
     sounds = json.loads(preprod.DEMO.read_text(encoding='utf-8'))['sounds']
-    stack = Stack(tmp, sounds, env={'gm-agents': env})
+    # PC de calcul simulé derrière le vrai fournisseur de musique de rpg-media (passage musique générée).
+    stack = Stack(tmp, sounds, env={'gm-agents': env}, music_pc=True)
     costs = None
     try:
         stack.start()
@@ -3977,7 +4151,8 @@ def run_local(seed, broken, captures, out, paid=None):
         slugs = {'ia': 'cote-des-brumes-ia', 'mj': 'cote-des-brumes'}
         d = play(team, demo, seed, slugs=slugs, prepare=stack.prepare, broken=broken,
                  capture=local_capture(stack, captures), tele=lambda: Tele(stack.urls['table']),
-                 navigateur=lambda role: Navigateur(stack.urls['hub'], stack.urls['table'], LOCAL_USERS[role], LOCAL_PASSWORD))
+                 navigateur=lambda role: Navigateur(stack.urls['hub'], stack.urls['table'], LOCAL_USERS[role], LOCAL_PASSWORD),
+                 music_pc=stack.music_generations)
         if paid:
             costs = json.loads(subprocess.run(
                 [str(python('gm-agents')), '-m', 'rpg_gm_agents.cli', 'costs', '--run', paid[3], '--json'],

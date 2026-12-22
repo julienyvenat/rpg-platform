@@ -228,6 +228,22 @@ joueurs et au MJ jusqu'à la fin de la séance à la table, puis joueur1 le lit 
 La WebSocket de la démo est un petit client de la bibliothèque standard (`Prise`). L'écran de l'observateur dans le
 navigateur (bandeau, FR + EN) et les boutons du salon sont couverts par les tests navigateur de rpg-table et du hub.
 
+**Musique générée** (passage `musique-generee`, YVE-445, CDC Musique générée en local). Première étape de la démo, avant
+toute partie : la génération n'a jamais lieu pendant une partie (MG-3). Le créateur (`preprod-mj`, admin en local)
+demande dans le Studio une « complainte elfique mélancolique » pour la scène du phare, en 2 versions : elles arrivent
+« à écouter » avec leur modèle et leur licence, il écoute chaque WAV (2 à 3 min), garde la deuxième ; l'autre est rejetée
+et sort de la bibliothèque de l'univers (`musique-generee-ecoute`). Pendant la partie au MJ humain, il redemande une
+version : elle reste en attente une minute, rien n'est généré (`musique-generee-partie`). Au pupitre, le MJ trouve le
+morceau gardé (pas la version rejetée) et le joue ; joueur1 le reçoit, et la jointure de la boucle est mesurée sur le
+fichier relayé : même niveau de part et d'autre, pas de saut d'échantillon (`musique-generee-pupitre`) ; un changement
+de mode rend ensuite l'ambiance automatique pour les étapes suivantes. Pile locale : PC de calcul simulé
+(`recette/support/pc_calcul.py`, vrai fournisseur `local-music` de rpg-media). **Préprod** : la génération dépend du vrai
+PC de calcul ; s'il est absent (503 `service_unavailable`), si la file de l'univers est pleine (409 `conflict`, 10
+demandes en attente) ou si les versions n'arrivent pas en 30 s (une vraie version prend environ 40 s, jamais pendant une
+partie : c'est le cas habituel), ces étapes sont « à vérifier à la main », avec la raison ; toute autre réponse est un
+échec. Chaque démo en préprod avec PC laisse ainsi deux demandes, générées à la fin des parties. Préparation qui demande le morceau, repli sur la bibliothèque libre et PC éteint :
+[recette-musique-generee.md](recette-musique-generee.md).
+
 ## Nouvel hôte de bout en bout (lot 7)
 
 L'étape `arrivee-nouvel-hote` joue le parcours de l'hôte du hub (`docs/onboarding.md` du hub, lots 3 et 6) avant la
