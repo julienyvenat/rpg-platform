@@ -1,9 +1,9 @@
 ﻿# Banc Whisper GTX 1080 (lot 0, saisie vocale) : à lancer dans PowerShell depuis ce dossier.
 #   .\run-whisper.ps1               banc complet (corpus, GPU, CPU, cohabitation)
-#   .\run-whisper.ps1 -Only gpu     transcription sur la carte seulement (ou -Only cpu)
+#   .\run-whisper.ps1 -Only gpu     transcription sur la carte seulement (ou -Only cpu, ou -Only cohab)
 # Si PowerShell refuse le script : powershell -ExecutionPolicy Bypass -File .\run-whisper.ps1
 param(
-    [ValidateSet("all", "gpu", "cpu")]
+    [ValidateSet("all", "gpu", "cpu", "cohab")]
     [string]$Only = "all"
 )
 
@@ -20,6 +20,9 @@ Write-Host "== Vérifications" -ForegroundColor Cyan
 if (-not (Get-Command docker -ErrorAction SilentlyContinue)) { Fail "Docker Desktop est introuvable." }
 docker info *> $null
 if ($LASTEXITCODE -ne 0) { Fail "Docker Desktop n'est pas démarré." }
+# Un autre banc sur la même carte fausse la mémoire et les temps mesurés (YVE-415, 22/12 : banc du modèle local en même temps).
+$running = docker ps -q --filter "label=com.docker.compose.project=rpg-gpu-bench"
+if ($running) { Fail "un autre banc tourne déjà sur la carte (docker ps). Attends qu'il finisse, puis relance." }
 docker run --rm --gpus all nvidia/cuda:12.4.1-base-ubuntu22.04 nvidia-smi
 if ($LASTEXITCODE -ne 0) { Fail "la carte n'est pas visible depuis Docker (--gpus all)." }
 

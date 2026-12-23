@@ -70,7 +70,7 @@ Mêmes prérequis que le banc des PNJ ci-dessus. Dans PowerShell, depuis ce doss
 .\run-whisper.ps1
 ```
 
-Si PowerShell refuse le script : `powershell -ExecutionPolicy Bypass -File .\run-whisper.ps1`. Compter ~30 min de corpus et de téléchargement (~4 Go de modèles Whisper) au premier lancement, puis 1 à 2 h de mesures. Le script se termine par un fichier `resultats-whisper-AAAAMMJJ-HHMM.zip` (rapport et mesures, **sans audio**) à joindre à la tâche YVE-415.
+Si PowerShell refuse le script : `powershell -ExecutionPolicy Bypass -File .\run-whisper.ps1`. Pour ne mesurer qu'une partie : `-Only gpu`, `-Only cpu` ou `-Only cohab` (cohabitation seule, en int8, ~20 min une fois le corpus en cache). Le script refuse de démarrer si un autre banc tourne déjà : deux bancs sur la même carte faussent la mémoire et les temps. Compter ~30 min de corpus et de téléchargement (~4 Go de modèles Whisper) au premier lancement, puis 1 à 2 h de mesures. Le script se termine par un fichier `resultats-whisper-AAAAMMJJ-HHMM.zip` (rapport et mesures, **sans audio**) à joindre à la tâche YVE-415.
 
 Sous Linux : `docker compose build && docker compose run --rm --entrypoint python3 bench -m gpubench.whisper_run`.
 

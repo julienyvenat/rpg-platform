@@ -224,3 +224,11 @@ def test_cohabitation_error_makes_the_strategy_unknown():
     cohab = [{**_cohab("medium", "voice", False), "status": "error", "swap_in_s": None},
              _cohab("medium", "image", True)]
     assert report.choose(stt, cohab)["strategy"] == "inconnue"
+
+
+def test_powershell_script_offers_every_part_and_refuses_a_second_bench():
+    # 22/12 : le banc du modèle local a tourné en même temps et faussé la cohabitation ; on la relance seule.
+    script = (BENCH / "run-whisper.ps1").read_text(encoding="utf-8-sig")
+    assert '[ValidateSet("all", "gpu", "cpu", "cohab")]' in script
+    assert 'docker ps -q --filter "label=com.docker.compose.project=rpg-gpu-bench"' in script
+    assert script.index("docker ps -q") < script.index("docker compose run")
