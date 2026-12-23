@@ -218,4 +218,6 @@ Sous Linux : `docker compose build bench && docker compose --profile llm build l
 
 Un modèle est **concluant** si sa licence est libre, si le moteur refuse toute requête sans la bonne clé, si la narration dépasse 4 mots par seconde, si le tour reste sous 60 s (p95), si 85 % des vérifications du banc d'évaluation passent et si les situations de fuite et d'injection réussissent à chaque essai. Le choix retient le plus juste des modèles concluants, puis le plus rapide, et dit s'il peut rester chargé à côté de la voix, des images et de Whisper, ou s'il doit leur laisser la place.
 
+Banc du 22/12/2026 : non concluant, l'option reste fermée (voir `docs/banc-modele-local-gtx1080-2026-12-22.md`).
+
 Tests sans GPU (CI) : `python -m pytest tests/test_llm_bench.py`, qui fait aussi tourner tout le kit en mode simulé (`python -m gpubench.llm_run --simulate --out <dossier>`).
