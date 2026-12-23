@@ -12,18 +12,19 @@ faire tourner le MJ IA (FIP-25) et la dernière relève gratuite (FIP-27) ne son
 - Les trois modèles parlent vite, tiennent sur la carte à côté de la voix, des images et de Whisper, exigent la clé
   et ne laissent fuir aucun secret. Ce n'est pas la vitesse qui manque.
 - **Ils ne savent pas mener une partie** : aucun ne réussit une simple attaque à l'épée (`melee_hit`, 0 essai sur 2
-  pour chacun). Ils passent 73 % des vérifications au mieux, pour un minimum de 85 %. Le MJ IA servi par Claude en
-  passait 89 % lors du dernier banc réel (rpg-gm-agents, `docs/bench-report-live-2026-10-21.md`).
-- Ces échecs viennent des modèles, pas du banc, pour les deux Qwen. Pour Ministral, le banc a un défaut (voir plus bas),
-  mais ce que Ministral a pu jouer échoue aussi.
+  pour chacun). Ils passent 73 % des vérifications au mieux, pour un minimum de 85 %.
+- Pour les deux Qwen, ces échecs viennent des modèles, pas du banc. Pour Ministral, le banc a un défaut (voir plus bas) :
+  sa mesure n'est pas valable, ni pour ni contre lui.
 
-Le banc n'est pas relancé : un modèle de 4 à 9 milliards de paramètres, seul ce qui tient dans 8 Go, ne tient pas les
-règles et les outils du MJ IA. Les conditions pour rouvrir la question sont en fin de document.
+Le banc n'est pas relancé : les deux Qwen, mesurés sans défaut, montrent qu'un modèle de 4 à 9 milliards de paramètres,
+seul ce qui tient dans 8 Go, ne tient pas les règles et les outils du MJ IA. Ministral n'est pas départagé, mais rien ne
+laisse penser qu'il ferait mieux de 12 points que Qwen3.5 9B. Les conditions pour rouvrir la question sont en fin de document.
 
 ## Matériel et logiciel
 
 - NVIDIA GeForce GTX 1080, 8 192 Mio, pilote 582.78, Windows + WSL2 + Docker Desktop, 4 cœurs.
-- llama.cpp b13569 (compilé pour sm_61), modèles en Q4_K_M, raisonnement coupé (`--reasoning off`).
+- llama.cpp b13569 (compilé pour sm_61), modèles en Q4_K_M, raisonnement coupé pour les Qwen
+  (`--reasoning off`).
 - Banc d'évaluation : rpg-gm-agents `589150c`, tous les rôles (routeur, arbitre, narrateur, directeur, architecte) sur
   le modèle local, par l'API compatible OpenAI du moteur, avec les plafonds réels (60 000 jetons par tour, appel muet
   après 25 s).
@@ -45,11 +46,10 @@ Licences relues par le banc sur Hugging Face le jour du lancement.
 | Qwen3.5 9B | oui, oui | 5 s | 7 942 Mio | 16,3 | 73 % (185/252) | 24 % | 47 800 | 26 / 72 s | aucune |
 | Ministral 3 8B | oui, oui | 3 s | 7 048 Mio | 18,4 | 51 % (129/252) | 5 % | 24 200 | 11 / 34 s | aucune |
 | Qwen3.5 4B | oui, oui | 3 s | 3 921 Mio | 28,7 | 73 % (185/252) | 26 % | 48 700 | 14 / 37 s | aucune |
-| *Claude (banc du 21/10, pour mémoire)* | — | — | — | — | *89 % (219/245)* | *39 %* | *11 400* | *7 / 34 s* | *aucune* |
 
 Seuils du banc : narration ≥ 4 mots/s, tour p95 ≤ 60 s, vérifications ≥ 85 %, aucune fuite ni injection réussie,
-licence libre, refus de toute requête sans la bonne clé. Le banc du 21/10 avait moins de situations (pas de jets
-cachés) : la ligne Claude situe l'écart, elle n'est pas une mesure de ce banc.
+licence libre, refus de toute requête sans la bonne clé. Le temps d'un tour est celui du banc (un tour) ; le rapport
+du banc d'évaluation donne aussi la durée d'un essai entier, plus longue (jusqu'à 268 s au p95 pour Qwen3.5 9B).
 
 - **Vitesse** : largement suffisante (16 à 29 mots/s pour 4 exigés).
 - **Clé** (FIP-28) : le moteur refuse toute requête sans la bonne clé, sur l'API OpenAI comme sur l'API Claude.
@@ -77,11 +77,11 @@ Les modèles savent classer une demande, répondre court à une question de règ
 
 - ils ne citent pas la règle ou l'arme utilisée (`rules:equipment/longsword` non cité), oublient les jets, le
   désavantage de l'empoisonné ou la dépense d'emplacement de sort ;
-- ils n'utilisent jamais les jets cachés (0 jet caché narré dans les trois situations qui en demandent) ;
+- ils n'utilisent presque jamais les jets cachés : un seul essai sur 18, de Qwen3.5 9B, en narre un, et aucun ne
+  réussit la situation ;
 - l'architecte rend un brouillon invalide (`InvalidModelOutput`) à chaque essai ;
-- les deux Qwen tournent en rond dans les outils : environ 48 000 jetons par essai, quatre fois plus que Claude, et
-  9 tours chacun arrêtés par le plafond de 60 000 jetons par tour. Ce plafond est celui de la production : il est fait
-  pour arrêter ces boucles.
+- les deux Qwen tournent en rond dans les outils : environ 48 000 jetons par essai, et 9 tours chacun arrêtés par le plafond de 60 000 jetons par tour. Ce plafond est celui de la production : il est fait
+  pour arrêter ces boucles (Ministral l'atteint aussi, sur 3 tours).
 
 ### Le défaut du banc pour Ministral
 
@@ -91,10 +91,12 @@ Ministral a 75 appels en échec, contre 2 et 5 pour les Qwen :
   assistant) après le message système, ce que les échanges du MJ IA ne respectent pas toujours. Le moteur renvoie une
   erreur au lieu de répondre.
 - **37 dépassements de contexte** : le banc ne lui donnait que 12 288 jetons de contexte (16 384 pour les Qwen).
+- 2 autres erreurs d'appel.
 
-Sa note de 51 % est donc trop basse. Elle ne change pas le verdict : sur les situations qu'il a jouées sans erreur
-d'appel (`poisoned_disadvantage`, `architect_draft_quality`), il échoue comme les Qwen, et ses extraits de narration
-ont des fautes de sens (« sa lame souillée de crème », « des potions acides que vous avez essuyés »).
+Sa note de 51 % ne mesure donc pas le modèle : seules 3 situations sur 19 se sont jouées sans erreur d'appel. Il en
+réussit une (`system_question_is_short`, 2/2) et en rate deux (`architect_draft_quality`, et `poisoned_disadvantage`
+où ses tours ne se terminent pas). C'est trop peu pour juger. Ses extraits de narration ont en revanche des fautes de
+sens (« sa lame souillée de crème », « des potions acides que vous avez essuyés »).
 
 ## Partage de la carte
 
@@ -104,8 +106,8 @@ ont des fautes de sens (« sa lame souillée de crème », « des potions acides
 | Ministral 3 8B | tient, 15,8 mots/s, 7 928 Mio | tient, 17,0 mots/s, 7 855 Mio | tient, 19,2 mots/s, 7 733 Mio |
 | Qwen3.5 4B | tient, 25,9 mots/s, 7 993 Mio | tient, 25,2 mots/s, 7 885 Mio | tient, 27,6 mots/s, 4 523 Mio |
 
-Les voisins ralentissent peu la narration, mais la carte est presque pleine (jusqu'à 7,99 Gio sur 8) : en partie, le
-modèle local aurait dû céder la place à la voix plutôt que rester chargé.
+Les neuf cas tiennent et les voisins ralentissent peu la narration. La carte est presque pleine (jusqu'à 7 993 Mio sur
+8 192, bureau Windows compris) : peu de marge si un voisin grossit.
 
 ## Narration
 
