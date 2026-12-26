@@ -84,7 +84,7 @@ le collecteur, les sept services et le hub), `alertes` (sortie vers `api.pushove
   avant les images et les voix en attente. Il faut **reconstruire** le serveur depuis rpg-media (`docker/gpu-worker`,
   faster-whisper et ~1,6 Go de poids au premier démarrage). Un serveur plus ancien répond `transcription_unavailable`,
   et le joueur garde la reconnaissance du navigateur ou le clavier. Aucun service, secret, migration ni variable
-  obligatoire nouveaux. `MEDIA_TRANSCRIPTION_TIMEOUT` (4), `MEDIA_TRANSCRIPTION_WAIT` (1),
+  obligatoire nouveaux. `MEDIA_TRANSCRIPTION_TIMEOUT` (4),
   `MEDIA_TRANSCRIPTION_PER_MINUTE` (20) et `MEDIA_TRANSCRIPTION_PROVIDER` (`local`, ou `fake` sur une pile de test sans
   carte) restent à leur défaut.
 - **Temps réel** : WebSocket de la table `/api/v1/sessions/{id}/ws`.
