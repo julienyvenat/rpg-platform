@@ -4067,6 +4067,103 @@ def check_voice_ai(d):
             'jamais chez joueur2 ; opération rejouée sans nouvelle retranscription ; aucun audio gardé')
 
 
+# ---- saisie vocale (CDC Saisie vocale avec Whisper, lot 4) ----
+# La démo relaie une phrase par la route de la table, comme le bouton micro (contrat rpg-table docs/saisie-vocale.md).
+# Le son de la démo est un bip, pas une voix : en préprod, le vrai Whisper n'y entend pas « Corentin », seule une vraie
+# phrase dite à la table le vérifie. Sur la pile locale, le PC de calcul simulé fait tourner le vrai serveur GPU avec un
+# Whisper simulé (modèle « (simulé) »). L'écran (vérifier, corriger, avertissement), la carte saturée et l'absence de
+# fichier audio : recette/test_saisie_vocale.py (vrai navigateur).
+DICTATED = 'Corentin'
+AUDIO_B64 = re.compile(r'UklGR|T2dnUw|GkXfo|data:audio')
+
+
+def check_dictation_name(d):
+    """SV-1, SV-4, SV-8 : joueur1, qui a noté Corentin dans son carnet, dicte sa phrase ; elle revient en moins de 2 s
+    avec « Corentin » bien orthographié, sans audio gardé dans les événements de la partie."""
+    g = d.games['ia']
+    d.present('ia')
+    d.table('ia', 'joueur1', 'POST', '/notebook', {'operation_id': str(uuid4()), 'kind': 'npc', 'title': DICTATED,
+                                                   'content': 'Le contrebandier de la taverne.', 'visibility': 'private'},
+            what='Corentin noté dans le carnet de joueur1')
+    for _ in range(2):  # une deuxième phrase si la première a traîné : la machine est partagée
+        begin = d.clock()
+        status, value = d.team['joueur1'].api('POST', 'table', f"/api/v1/sessions/{g['session']}/transcription",
+                                              {'lang': 'fr', 'audio': base64.b64encode(wav(1.5)).decode()})
+        seconds = d.clock() - begin
+        if status != 200 or seconds < 2.0:
+            break
+    if status == 503 and d.music_pc:  # pile locale : le PC de calcul simulé est là, une panne est un échec
+        raise Failed(f'dictée : HTTP 503{reason(value)} avec le PC de calcul simulé')
+    if status == 503:
+        raise Manual(f'dictée : {error_code(value)} sur cette pile ; maintenir « Maintenir pour parler » et dire « je '
+                     'demande au tavernier s’il a vu passer Corentin », puis lire la phrase avant l’envoi')
+    if status != 200:
+        raise Failed(f'dictée : HTTP {status}{reason(value)}')
+    text, simulated = value.get('text') or '', '(simulé)' in str(value.get('model'))
+    if value.get('external') is not False:
+        raise Failed(f"dictée partie à l'extérieur sans accord : {value.get('provider')}")
+    if not simulated:  # vrai Whisper sur un bip : rien entendu, ou son invite (le vocabulaire) recopiée
+        raise Manual(f'le vrai Whisper ({value.get("model")}) n’entend pas de voix dans le bip de la démo ; dire la '
+                     'phrase avec « Corentin » à la table, en maintenant le bouton micro')
+    if DICTATED not in text:
+        raise Failed(f'« {DICTATED} » mal orthographié ou absent : « {text[:120]} » (vocabulaire du joueur)')
+    if seconds >= 2.0:
+        raise Failed(f'phrase revenue en {seconds:.2f} s (une à deux secondes attendues)')
+    if AUDIO_B64.search(json.dumps(d.events('ia', 'joueur1'))):
+        raise Failed('un audio est gardé dans les événements de la partie')
+    g['dictated'] = text
+    return f'« {text} » en {seconds:.2f} s ({value.get("provider")}, {value.get("model")}), rien à l’extérieur ; aucun audio gardé'
+
+
+def check_dictation_ai(d):
+    """SV-1, SV-7 : la phrase vérifiée et corrigée part au MJ IA comme un texte tapé (même route, mêmes champs) ; son tour
+    aboutit."""
+    g = d.games['ia']
+    if 'dictated' not in g:
+        raise Manual('pas de phrase dictée sur cette pile (étape saisie-vocale-nom-propre) : la corriger puis « Agir avec '
+                     'le MJ IA » à la table')
+    text = g['dictated'] + ' Discrètement.'
+    status, texts = ai_action(d, 'joueur1', text)
+    if status != 'completed':
+        raise Failed(f'tour du MJ IA {status}')
+    return f'« {text} » reçu par le MJ IA comme une action écrite, tour abouti ({len(texts)} narration(s))'
+
+
+def check_dictation_fallback(d):
+    """SV-5 : seule la table ouvre le secours payant, après l'accord du joueur pour la séance ; un écran contourné ne
+    l'ouvre pas. La bascule sur carte saturée, avec l'avertissement : recette/test_saisie_vocale.py. Joué sur la partie
+    au MJ humain : la table garde un refus pour toute la séance, et l'avertissement doit encore apparaître à la partie
+    au MJ IA, où se fait `saisie-vocale-ecoute`."""
+    g = d.games['mj']
+    path = f"/api/v1/sessions/{g['session']}/transcription"
+    status, value = d.team['joueur2'].api('POST', 'table', path, {'lang': 'fr', 'external_consent': True,
+                                                                   'audio': base64.b64encode(wav(1.0)).decode()})
+    if status != 422:
+        raise Failed(f'accord glissé dans la dictée par l’écran : HTTP {status} (422 attendu)')
+    answers = []
+    try:
+        for role, answer in (('joueur2', False), ('joueur1', True), ('joueur1', False)):
+            answers.append(d.call(role, 'PUT', 'table', path + '/consent', {'external': answer}, what=f'réponse de {role}'))
+    finally:  # jamais un accord au secours payant laissé derrière la démo
+        if len(answers) < 3:
+            d.team['joueur1'].api('PUT', 'table', path + '/consent', {'external': False})
+    if answers != [{'external': False}, {'external': True}, {'external': False}]:
+        raise Failed(f'accord mal gardé : {answers}')
+    status, _ = d.team['joueur2'].api('PUT', 'table', path + '/consent', {'external': 'oui'})
+    if status != 422:
+        raise Failed(f'accord non booléen accepté : HTTP {status}')
+    return ('accord donné ou refusé par chaque joueur pour la séance, gardé par la table ; un accord glissé dans la '
+            'dictée par l’écran est refusé (bascule sur carte saturée : recette/test_saisie_vocale.py)')
+
+
+def check_dictation_listen(d):
+    """SV-4, SV-11 : la vraie voix sur le vrai PC ; seule une écoute le juge."""
+    raise Manual('sur un téléphone, à la partie au MJ IA : maintenir le bouton micro, dire « je demande au tavernier '
+                 's’il a vu passer Corentin » ; la phrase revient en une à deux secondes avec « Corentin » bien écrit ; pendant une image '
+                 'en cours sur le PC, l’avertissement « votre voix peut partir à un service extérieur » apparaît avant tout '
+                 'envoi (mesuré sur la pile locale par recette/test_saisie_vocale.py)')
+
+
 SETUPS['observateur'] = setup_observers
 SETUPS['musique'] = setup_music
 
@@ -4156,6 +4253,10 @@ CHECKS = {
     'chat-vocal-repli': ('mj', 'mj', check_voice_fallback),
     'chat-vocal-ecoute': ('mj', 'mj', check_voice_listen),
     'chat-vocal-mj-ia': ('ia', 'ia', check_voice_ai),
+    'saisie-vocale-nom-propre': ('ia', 'ia', check_dictation_name),
+    'saisie-vocale-mj-ia': ('ia', 'ia', check_dictation_ai),
+    'saisie-vocale-secours': ('mj', 'mj', check_dictation_fallback),
+    'saisie-vocale-ecoute': ('ia', 'ia', check_dictation_listen),
 }
 
 
@@ -4372,9 +4473,10 @@ def run_local(seed, broken, captures, out, paid=None):
     # Banque de sons de la pile (catalogue de l'opérateur) : celle de la démo d'origine, dont les ambiances sont celles
     # que la préparation du scénario choisit.
     sounds = json.loads(preprod.DEMO.read_text(encoding='utf-8'))['sounds']
-    # PC de calcul simulé derrière le vrai fournisseur de musique de rpg-media (passage musique générée) ; retranscription
-    # factice de rpg-media à la place de Whisper (passage chat vocal, échange privé dit au MJ IA).
-    stack = Stack(tmp, sounds, env={'gm-agents': env, 'media': {'MEDIA_TRANSCRIPTION_PROVIDER': 'fake'}}, music_pc=True)
+    # PC de calcul simulé (vrai serveur GPU, modèles simulés) derrière les vrais fournisseurs de musique et de
+    # transcription de rpg-media (passages musique générée, chat vocal et saisie vocale).
+    # Pas de secours payant sur la pile locale : rien ne doit partir à OpenRouter.
+    stack = Stack(tmp, sounds, env={'gm-agents': env, 'media': {'MEDIA_TRANSCRIPTION_EXTERNAL': 'off'}}, music_pc=True)
     costs = None
     try:
         stack.start()

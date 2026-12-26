@@ -68,3 +68,7 @@ créature volante et sphère, chute calculée par le moteur, altitude d'un ennem
 Et la recette du chat vocal : quatre vrais navigateurs (MJ, deux joueurs à distance, télé du salon), délai sous 300 ms,
 réglages, échanges privés entendus du seul destinataire, musique qui baisse, repli à l'écrit, MJ IA et rien
 d'enregistré, voir [docs/recette-chat-vocal.md](docs/recette-chat-vocal.md).
+Et la recette de la saisie vocale : un vrai navigateur dicte au MJ IA, phrase revenue en moins de 2 s avec le nom
+propre que le joueur connaît, vérifiée puis envoyée comme un texte tapé, transcription avant les images, carte saturée
+avec avertissement avant le secours extérieur, aucun audio gardé, voir
+[docs/recette-saisie-vocale.md](docs/recette-saisie-vocale.md).

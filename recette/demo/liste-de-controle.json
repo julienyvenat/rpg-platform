@@ -252,6 +252,18 @@
                   "en": "The observer writes in the observers' chat and reads it back; during the session neither player1 nor the GM can read it (403) and nothing of it reaches their events; once the session has ended, player1 reads it, without the observer's account, and the observer can no longer write (409)."}},
     {"id": "observateur-retrait", "passage": "observateur", "service": "hub",
      "expected": {"fr": "L'hôte retire l'observateur admis : sa place disparaît de son compte et la table le refuse ; le refus de l'autre observateur reste définitif (409 observer_refused).",
-                  "en": "The host removes the admitted observer: their place disappears from their account and the table refuses them; the other observer's refusal stays final (409 observer_refused)."}}
+                  "en": "The host removes the admitted observer: their place disappears from their account and the table refuses them; the other observer's refusal stays final (409 observer_refused)."}},
+    {"id": "saisie-vocale-nom-propre", "passage": "saisie-vocale", "service": "table",
+     "expected": {"fr": "joueur1, qui a noté Corentin dans son carnet, maintient le bouton micro et dit « je demande au tavernier s'il a vu passer Corentin » : la phrase revient en moins de 2 s, « Corentin » bien orthographié (seuls ses noms connus servent de vocabulaire), transcrite chez Julien sans rien envoyer à l'extérieur ; aucun audio n'est gardé. En préprod, le bip de la démo n'est pas une voix : à vérifier à la main.",
+                  "en": "Player1, who noted Corentin in their notebook, holds the microphone button and says “I ask the innkeeper whether he saw Corentin”: the sentence comes back in under 2 s, “Corentin” spelled right (only the names they know serve as vocabulary), transcribed at Julien's without sending anything outside; no audio is kept. In preprod, the demo's beep is not a voice: to check by hand."}},
+    {"id": "saisie-vocale-mj-ia", "passage": "saisie-vocale", "service": "table",
+     "expected": {"fr": "joueur1 relit la phrase, la corrige (« Discrètement. ») et l'envoie : le MJ IA la reçoit comme une action tapée au clavier, et son tour aboutit.",
+                  "en": "Player1 reads the sentence back, corrects it (“Quietly.”) and sends it: the AI GM receives it like an action typed on the keyboard, and its turn completes."}},
+    {"id": "saisie-vocale-secours", "passage": "saisie-vocale", "service": "table",
+     "expected": {"fr": "Secours payant : chaque joueur l'accepte ou le refuse pour la séance, la table garde sa réponse, un accord glissé par l'écran dans la dictée est refusé (carte saturée, avertissement avant tout envoi et clavier toujours là : recette/test_saisie_vocale.py).",
+                  "en": "Paid fallback: each player accepts or refuses it for the session, the table keeps their answer, a consent slipped into the dictation by the screen is refused (saturated card, warning before anything is sent and keyboard always there: recette/test_saisie_vocale.py)."}},
+    {"id": "saisie-vocale-ecoute", "passage": "saisie-vocale", "service": "table",
+     "expected": {"fr": "Sur un téléphone, avec le vrai PC de calcul : une vraie phrase avec « Corentin » revient en une à deux secondes, bien écrite ; pendant une image en cours, l'avertissement apparaît avant tout envoi à l'extérieur. Toujours à cocher à la main.",
+                  "en": "On a phone, with the real compute PC: a real sentence with “Corentin” comes back within one to two seconds, spelled right; during an image in progress, the warning appears before anything is sent outside. Always to check by hand."}}
   ]
 }
