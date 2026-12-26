@@ -212,14 +212,17 @@ class Navigateur:
         self.origins, self.username, self.password, self.sleep = {'hub': hub, 'table': table}, username, password, sleep
         self.jars, self.csrf = {hub: {}, table: {}}, {}
 
-    def raw(self, method, url, body=None, headers=None):
-        """(statut, corps lu en JSON si possible, sinon en texte, en-têtes) ; cookies de l'origine envoyés et gardés."""
+    def raw(self, method, url, body=None, headers=None, form=None):
+        """(statut, corps lu en JSON si possible, sinon en texte, en-têtes) ; cookies de l'origine envoyés et gardés.
+        `form` : formulaire HTML envoyé tel que le navigateur le poste."""
         origin = '/'.join(url.split('/', 3)[:3])
         jar = self.jars.setdefault(origin, {})
         sent = {**({'Cookie': '; '.join(f'{k}={v}' for k, v in jar.items())} if jar else {}), **(headers or {})}
         data = None
         if body is not None:
             data, sent['Content-Type'] = json.dumps(body).encode(), 'application/json'
+        if form is not None:
+            data, sent['Content-Type'] = urlencode(form).encode(), 'application/x-www-form-urlencoded'
         request = urllib.request.Request(url, data=data, method=method, headers=sent)
         try:
             with urllib.request.build_opener(NoRedirect).open(request, timeout=30) as response:
@@ -261,21 +264,36 @@ class Navigateur:
         self.csrf['hub'] = value['csrf_token']
         return self
 
-    def enter(self, session):
-        """Ouvre la partie à la table par la connexion unique ; rend le statut de `/auth/me` (200 : session ouverte)."""
-        url = f"{self.origins['table']}/auth/login?{urlencode({'return_to': f'/sessions/{session}'})}"
+    def follow(self, status, headers, url, session):
+        """Suit les redirections de la connexion unique (table → hub → table) jusqu'à la page de la partie."""
         for _ in range(6):
-            status, _, headers = self.raw('GET', url, headers={'Accept': 'text/html'})
             if status not in (302, 303) or not headers.get('Location'):
-                break
+                return
             location = headers['Location']
             url = location if '://' in location else '/'.join(url.split('/', 3)[:3]) + location
             if url.startswith(self.origins['table'] + f'/sessions/{session}'):
-                break
+                return
+            status, _, headers = self.raw('GET', url, headers={'Accept': 'text/html'})
+
+    def enter(self, session):
+        """Ouvre la partie à la table par la connexion unique ; rend le statut de `/auth/me` (200 : session ouverte)."""
+        url = f"{self.origins['table']}/auth/login?{urlencode({'return_to': f'/sessions/{session}'})}"
+        status, _, headers = self.raw('GET', url, headers={'Accept': 'text/html'})
+        self.follow(status, headers, url, session)
         status, me = self.call('table', 'GET', '/auth/me')
         if status == 200:
             self.csrf['table'] = me.get('csrf_token', '')
         return status
+
+    def join(self, session):
+        """« Rejoindre la session » : la présence d'un membre à la partie, sans laquelle la table refuse sa WebSocket (un
+        observateur n'en a pas). Rend `presence_ready` du contexte du navigateur."""
+        url = self.origins['table'] + '/auth/presence/start'
+        status, _, headers = self.raw('POST', url, headers={'Origin': self.origins['table']}, form={
+            'csrf_token': self.csrf.get('table', ''), 'return_to': f'/sessions/{session}'})
+        self.follow(status, headers, url, session)
+        status, context = self.call('table', 'GET', f'/api/v1/sessions/{session}/browser-context')
+        return status == 200 and context.get('presence_ready') is True
 
     def socket(self, session, after=0, lang='fr'):
         """WebSocket de la table ouverte par ce navigateur (cookie et Origin), après `resume`."""
@@ -3841,6 +3859,205 @@ def check_observer_removal(d):
     return f'observateur retiré : plus de place, table refusée (HTTP {table}) ; refus de l’autre gardé (409)'
 
 
+# ---- chat vocal (CDC Chat vocal, lot 5) ----
+# Le son passe de navigateur à navigateur (WebRTC) : la démo vérifie ce qui passe par la table (entrée, signalisation à
+# son seul destinataire, coupure par le MJ, repli à l'écrit, retranscription pour le MJ IA). Le son lui-même, le délai,
+# l'échange privé et la baisse de la musique : recette/test_chat_vocal.py (vrais navigateurs), et l'écoute de Julien.
+VOICE_SDP = 'v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=recette\r\nt=0 0\r\n'
+
+
+def voice_command(sock, kind, payload, what, refused=None):
+    """Commande du chat vocal : (événements reçus avant la réponse, réponse `ack`) ; Failed sur une erreur. Avec
+    `refused`, le refus attendu (code d'erreur) : Failed si la table accepte ou refuse autrement."""
+    rid, seen = sock.send(kind, payload), []
+    end = time.monotonic() + 10
+    while time.monotonic() < end:
+        for frame in sock.frames(0.5):
+            if frame.get('request_id') == rid and frame.get('type') in ('ack', 'error'):
+                code = error_code(frame.get('payload')) if frame['type'] == 'error' else None
+                if code != refused:
+                    raise Failed(f"{what} : {code or 'accepté'}" + (f' ({refused} attendu)' if refused else ''))
+                return seen, frame
+            seen.append(frame)
+    raise Failed(f'{what} : pas de réponse de la table en 10 s')
+
+
+def voice_seen(sock, kind, probe, what, seconds=5.0):
+    """Premier événement `kind` reçu par cet écran qui vérifie `probe`, ou Failed."""
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        for frame in sock.frames(0.5):
+            if frame.get('type') == kind and probe(frame.get('payload') or {}):
+                return frame['payload']
+    raise Failed(f'{what} : aucun {kind} en {seconds:g} s')
+
+
+def voice_ready(d):
+    g = d.games['mj']
+    if 'voice' not in g:
+        raise Failed('chat vocal non ouvert : l’étape chat-vocal-salle a échoué')
+    return g, g['voice']
+
+
+def check_voice_room(d):
+    """CV-1, CV-2, CV-11 : deux joueurs à distance, le MJ et la télé du salon entrent dans le chat vocal ; chacun reçoit
+    ses propres identifiants du relais (signés, sans le secret) ; la table annonce quatre participants, la télé comptée
+    pour un, sans compte ; une offre de joueur1 au MJ n'arrive qu'au MJ, jamais à joueur2 ni à la télé."""
+    g = d.games['mj']
+    session, socks, joined = g['session'], {}, {}
+    tv = d.tele()
+    code, _ = tv.open()
+    pairing = d.table('mj', g['gm'], 'POST', '/tv-pairings', {'code': code}, accepted=(201,), what='appairage de la télé')
+    try:
+        for role in ('mj', 'joueur1', 'joueur2'):
+            nav = d.navigateur(role).login()
+            expect(nav.enter(session), (200,), f'connexion unique de {role} à la table')
+            if not nav.join(session):
+                raise Failed(f'{role} : « Rejoindre la session » sans présence à la partie')
+            try:
+                socks[role] = nav.socket(session)
+            except Failed as error:
+                raise Failed(f'{role} : {error}') from None
+        socks['tele'] = Prise(tv.origin, f'/api/v1/sessions/{session}/ws', tv.cookie)
+        socks['tele'].send('resume', {'after_seq': 0, 'lang': 'fr', 'view': 'tv'})
+        for role, sock in socks.items():
+            sock.frames(1)
+            seen, ack = voice_command(sock, 'voice.join', {}, f'{role} entre dans le chat vocal')
+            entry = next((f['payload'] for f in seen if f.get('type') == 'voice.joined'), None)
+            if not entry or entry.get('peer_id') != (ack.get('payload') or {}).get('peer_id'):
+                raise Failed(f'{role} : pas de voice.joined à son entrée')
+            joined[role] = entry
+        relays = 0
+        for role, entry in joined.items():
+            for server in entry.get('ice_servers') or []:
+                urls = server.get('urls') or []
+                if not urls or any(not str(u).startswith('turn:') for u in urls):
+                    raise Failed(f'relais remis à {role} hors `turn:` : {urls}')
+                if str(server.get('username', '')).split(':')[-1] != entry['peer_id'] or not server.get('credential'):
+                    raise Failed(f'identifiants du relais de {role} non signés pour son écran')
+                relays += 1
+            if 'secret' in json.dumps(entry).lower():
+                raise Failed(f'{role} reçoit un secret du relais')
+        peers = joined['tele'].get('peers') or []  # la télé entre la dernière : la liste complète
+        kinds = sorted(p.get('kind') for p in peers)
+        if kinds != ['gm', 'player', 'player', 'tv'] or any(p.get('subject') for p in peers if p.get('kind') == 'tv'):
+            raise Failed(f'participants annoncés : {kinds}')
+        for sock in socks.values():
+            sock.frames(1)
+        socks['joueur1'].send('voice.signal', {'to': joined['mj']['peer_id'], 'kind': 'offer', 'sdp': VOICE_SDP})
+        got = voice_seen(socks['mj'], 'voice.signal', lambda p: p.get('kind') == 'offer', 'offre de joueur1 au MJ')
+        if got.get('from') != joined['joueur1']['peer_id'] or got.get('sdp') != VOICE_SDP:
+            raise Failed('offre reçue par le MJ sans le bon expéditeur ou altérée')
+        for role in ('joueur2', 'tele'):
+            if [f for f in socks[role].frames(2) if f.get('type') == 'voice.signal']:
+                raise Failed(f'{role} reçoit la signalisation adressée au MJ')
+    except BaseException:  # toute erreur (Failed, réseau, réponse inattendue) : rien ne reste rattaché à la partie
+        for sock in socks.values():
+            sock.close()
+        try:
+            d.table('mj', g['gm'], 'DELETE', f"/tv-pairings/{pairing['id'].split('/')[-1]}", accepted=(204,),
+                    what='détachement de la télé')
+        except (Failed, OSError):  # l'erreur d'origine reste celle qui est rapportée
+            pass
+        raise
+    g['voice'] = {'socks': socks, 'peers': joined, 'pairing': pairing['id']}
+    return (f'joueur1, joueur2, le MJ et la télé du salon entrent (4 participants annoncés, la télé sans compte) ; '
+            f'{relays} identifiants de relais signés, un par écran, sans secret' if relays else
+            'joueur1, joueur2, le MJ et la télé du salon entrent (4 participants annoncés, la télé sans compte) ; '
+            'pas de relais configuré ici (connexions directes)') + (
+        ' ; l’offre de joueur1 n’arrive qu’au MJ, ni à joueur2 ni à la télé. Son, délai et échange privé : '
+        'recette/test_chat_vocal.py et l’étape à l’écoute')
+
+
+def check_voice_mute(d):
+    """CV-3 : le MJ coupe le micro de joueur2 ; tous les écrans le voient ; un joueur ne coupe personne (403) ;
+    le MJ lui rend la parole."""
+    g, voice = voice_ready(d)
+    socks, peers = voice['socks'], voice['peers']
+    target = peers['joueur2']['peer_id']
+    voice_command(socks['joueur1'], 'voice.mute', {'peer_id': target, 'muted': True}, 'joueur1 coupe joueur2',
+                  refused='forbidden')
+    voice_command(socks['mj'], 'voice.mute', {'peer_id': target, 'muted': True}, 'le MJ coupe joueur2')
+    try:
+        for role in ('joueur1', 'joueur2', 'tele'):
+            voice_seen(socks[role], 'voice.peers', lambda p: any(x.get('peer_id') == target and x.get('muted') is True
+                                                                  for x in p.get('peers') or []), f'coupure vue par {role}')
+    finally:  # la coupure est tenue par compte : jamais laissée à joueur2 pour la suite de la partie
+        voice_command(socks['mj'], 'voice.mute', {'peer_id': target, 'muted': False}, 'le MJ rend la parole à joueur2')
+    voice_seen(socks['joueur2'], 'voice.peers', lambda p: any(x.get('peer_id') == target and x.get('muted') is False
+                                                              for x in p.get('peers') or []), 'parole rendue')
+    return ('le MJ coupe le micro de joueur2 : joueur1, joueur2 et la télé le voient ; joueur1 ne peut couper personne '
+            '(forbidden) ; parole rendue')
+
+
+def check_voice_fallback(d):
+    """CV-13 : la connexion de joueur1 est trop faible ; la table l'annonce aux autres, qui ferment leur connexion vers
+    lui ; il continue à l'écrit et le MJ reçoit son message ; reconnecté, il revient à `ok`. Puis chacun sort."""
+    g, voice = voice_ready(d)
+    socks, peers = voice['socks'], voice['peers']
+    me = peers['joueur1']['peer_id']
+    try:
+        voice_command(socks['joueur1'], 'voice.quality', {'state': 'weak'}, 'connexion trop faible de joueur1')
+        for role in ('mj', 'joueur2', 'tele'):
+            voice_seen(socks[role], 'voice.peers', lambda p: any(x.get('peer_id') == me and x.get('quality') == 'weak'
+                                                                  for x in p.get('peers') or []), f'repli vu par {role}')
+        d.table('mj', 'joueur1', 'POST', '/chat', {'operation_id': str(uuid4()), 'text': 'Je continue par écrit.'},
+                what='message écrit de joueur1')
+        voice_seen(socks['mj'], 'chat.message', lambda p: p.get('text') == 'Je continue par écrit.', 'message reçu par le MJ')
+        voice_command(socks['joueur1'], 'voice.leave', {}, 'joueur1 quitte le chat vocal')
+        seen, _ = voice_command(socks['joueur1'], 'voice.join', {}, 'joueur1 se reconnecte')
+        back = next((f['payload'] for f in seen if f.get('type') == 'voice.joined'), {})
+        if not back.get('peer_id') or back['peer_id'] == me:
+            raise Failed('reconnexion de joueur1 sans nouveau pair')
+        voice_seen(socks['mj'], 'voice.peers', lambda p: any(x.get('peer_id') == back['peer_id'] and x.get('quality') == 'ok'
+                                                              for x in p.get('peers') or [])
+                   and not any(x.get('peer_id') == me for x in p.get('peers') or []), 'joueur1 reconnecté vu par le MJ')
+    finally:
+        for sock in voice['socks'].values():
+            sock.close()
+        d.table('mj', g['gm'], 'DELETE', f"/tv-pairings/{voice['pairing'].split('/')[-1]}", accepted=(204,),
+                what='détachement de la télé')
+    return ('joueur1 annonce une connexion trop faible : le MJ, joueur2 et la télé le voient suivre à l’écrit ; son '
+            'message écrit arrive au MJ ; reconnecté, le MJ le voit sous un nouveau pair à l’état ok')
+
+
+def check_voice_listen(d):
+    """CV-1, CV-5, CV-8, §7 : le son lui-même ne passe pas par la table ; seule une écoute le juge."""
+    raise Manual('à l’écoute sur deux téléphones et la télé : délai, « Parler au MJ » entendu du seul MJ, musique qui '
+                 'baisse quand un joueur parle (mesurés sur la pile locale par recette/test_chat_vocal.py)')
+
+
+def check_voice_ai(d):
+    """CV-10, CV-12 : avec le MJ IA, ce que joueur1 dit en privé est retranscrit en message privé écrit au MJ, marqué
+    « dit à la voix », jamais reçu par joueur2 ; la même opération rejouée rend le même message. Sans PC de calcul ni
+    secours (préprod), la table répond 503 transcription_unavailable : à vérifier à la main."""
+    g = d.games['ia']
+    operation = str(uuid4())
+    body = {'operation_id': operation, 'lang': 'fr', 'audio': base64.b64encode(wav(1.5)).decode()}
+    path = f"/api/v1/sessions/{g['session']}/voice/transcriptions"
+    status, value = d.team['joueur1'].api('POST', 'table', path, body)
+    # Préprod : le vrai Whisper. Sans PC de calcul ni secours, 503 ; le son de la démo est un bip, pas une voix : 422
+    # transcription_empty. Seule une vraie phrase, dite à la table, le vérifie alors.
+    if (status, error_code(value)) in ((503, 'transcription_unavailable'), (422, 'transcription_empty')):
+        raise Manual(f'retranscription : {error_code(value)} sur cette pile ; dire « je fouille discrètement la poche '
+                     'du garde » au MJ IA en maintenant « Parler au MJ », puis lire le message privé côté MJ')
+    if status != 200:
+        raise Failed(f'retranscription : HTTP {status}{reason(value)}')
+    again = d.call('joueur1', 'POST', 'table', path, body, what='même opération rejouée')
+    if again.get('event_id') != value.get('event_id'):
+        raise Failed('la même opération rejouée donne un autre message')
+    mine = [e for e in d.events('ia', 'joueur1') if e.get('event_id') == value.get('event_id')]
+    payload = mine[0].get('payload') if mine else {}
+    if not payload or payload.get('to') != 'gm' or payload.get('spoken') is not True or not payload.get('text'):
+        raise Failed(f'message retranscrit absent ou mal adressé chez joueur1 : {json.dumps(payload, ensure_ascii=False)[:200]}')
+    if any(e.get('event_id') == value['event_id'] for e in d.events('ia', 'joueur2')):
+        raise Failed('joueur2 reçoit le message privé dit à la voix par joueur1')
+    if 'audio' in json.dumps(payload):
+        raise Failed('le message garde l’audio')
+    return (f'retranscrit en message privé au MJ, marqué « dit à la voix » ({len(payload["text"])} caractères), '
+            'jamais chez joueur2 ; opération rejouée sans nouvelle retranscription ; aucun audio gardé')
+
+
 SETUPS['observateur'] = setup_observers
 SETUPS['musique'] = setup_music
 
@@ -3925,6 +4142,11 @@ CHECKS = {
     'observateur-resume': ('observateur', 'obs', check_observer_summary),
     'observateur-chat': ('observateur', 'obs', check_observer_chat),
     'observateur-retrait': ('observateur', 'obs', check_observer_removal),
+    'chat-vocal-salle': ('mj', 'mj', check_voice_room),
+    'chat-vocal-reglages': ('mj', 'mj', check_voice_mute),
+    'chat-vocal-repli': ('mj', 'mj', check_voice_fallback),
+    'chat-vocal-ecoute': ('mj', 'mj', check_voice_listen),
+    'chat-vocal-mj-ia': ('ia', 'ia', check_voice_ai),
 }
 
 
@@ -4141,8 +4363,9 @@ def run_local(seed, broken, captures, out, paid=None):
     # Banque de sons de la pile (catalogue de l'opérateur) : celle de la démo d'origine, dont les ambiances sont celles
     # que la préparation du scénario choisit.
     sounds = json.loads(preprod.DEMO.read_text(encoding='utf-8'))['sounds']
-    # PC de calcul simulé derrière le vrai fournisseur de musique de rpg-media (passage musique générée).
-    stack = Stack(tmp, sounds, env={'gm-agents': env}, music_pc=True)
+    # PC de calcul simulé derrière le vrai fournisseur de musique de rpg-media (passage musique générée) ; retranscription
+    # factice de rpg-media à la place de Whisper (passage chat vocal, échange privé dit au MJ IA).
+    stack = Stack(tmp, sounds, env={'gm-agents': env, 'media': {'MEDIA_TRANSCRIPTION_PROVIDER': 'fake'}}, music_pc=True)
     costs = None
     try:
         stack.start()
