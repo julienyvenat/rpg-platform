@@ -270,6 +270,9 @@ table et media ; `GM_AGENTS_HUB_SECRET` dans `.env` pour gm-agents).
   `MEDIA_GAME_ACTIVITY_URL` (posée par `compose.yaml`) et `RPG_SANTE_TOKEN` (déjà présent) permettent à media de lire les
   parties en cours du hub ; sans eux, les morceaux attendent en file (aucune autre génération n'est retardée). Rien à
   ajouter au `.env` ; `MEDIA_MUSIC_GAME_IDLE_MINUTES` (60) et `MEDIA_LOCAL_GPU_MUSIC_TIMEOUT` (1800) sont facultatives.
+- **media, saisie vocale** (CDC Saisie vocale, lot 1) : la même URL active la transcription Whisper
+  (`rpg-media/docs/transcription.md`). Sur le PC, **reconstruire** le serveur (`docker\gpu-worker\start-gpu-worker.ps1`).
+  Whisper `large-v3-turbo` (~1,6 Go) se télécharge et se charge au démarrage du serveur. Rien à ajouter au `.env`.
 
 ### 7. Bascule de `compose.override.yaml` de production (media, table) : sans conflit, sans coupure imprévue
 
