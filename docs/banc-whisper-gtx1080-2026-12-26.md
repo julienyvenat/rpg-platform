@@ -8,7 +8,7 @@ l'exécuteur `gpu-bancs` sur le PC Windows de la GTX 1080, au commit `3d22581e` 
 |---|---|---|
 | `gpu` (vitesse, erreurs, VRAM) | 51937276950 | `resultats-whisper-20261226-1212.zip` |
 | `cohab` (à côté de la voix et des images) | 51933749251 | `resultats-whisper-20261226-1136.zip` |
-| `cpu` (dernier recours) | 51943967114 | à compléter |
+| `cpu` (dernier recours) | 51943967114 | `resultats-whisper-20261226-1306.zip` |
 
 Le banc lancé à la main le 22/12 (`resultats-whisper-20261223-0024.zip`) n'est pas repris : un autre banc a démarré sur
 la carte pendant sa partie cohabitation. Ses mesures sur la carte donnaient les mêmes ordres de grandeur.
@@ -31,6 +31,8 @@ d'images la carte n'aurait plus la place (7,4 Gio au pic avec l'int8, sur 8 Gio)
 permutation à chaque phrase.
 
 **Stratégie mémoire : Whisper résident à côté du modèle d'images ; permutation avec le modèle de voix.**
+
+**Secours sans la carte : `small` int8 sur le processeur**, 3,0 s par phrase au p95, sous le seuil de 4 s.
 
 ## Matériel et logiciel
 
@@ -128,7 +130,22 @@ déchargement et le rechargement de la voix ne sont donc pas mesurés.
 
 ## Transcription sur le processeur (dernier recours)
 
-À compléter avec le travail 51943967114.
+int8 sur le processeur du PC de la GTX 1080 (4 fils dans le conteneur), sur les 20 phrases sans bruit. Réglage
+`hotwords`, le meilleur des deux mesurés ici (`base` et `hotwords`).
+
+| Cas | À froid | Chaud p50 | p95 | max | TEM base | TEM hotwords | Noms hotwords |
+|---|---|---|---|---|---|---|---|
+| **small int8** | **5,7 s** | **2,54 s** | **3,01 s** | **3,05 s** | 12,3 % | **5,0 %** | **83,3 %** |
+| medium int8 | 11,1 s | 6,41 s | 7,75 s | 8,19 s | 12,3 % | 4,1 % | 72,2 % |
+| large-v3-turbo int8 | 13,0 s | 8,34 s | 8,47 s | 8,51 s | 10,5 % | 4,6 % | 83,3 % |
+
+**Secours sur le processeur : `small` int8 avec le vocabulaire.** Une phrase prend 2,5 s en médiane et 3,0 s au pire :
+au-dessus de la cible de 2 s, mais sous le seuil de 4 s. `medium` et `large-v3-turbo` dépassent le seuil (7,8 et
+8,5 s au p95) : ils ne servent pas de secours. Ce secours ne sert que si la carte est indisponible ; le clavier reste
+toujours disponible.
+
+Le banc lancé à la main le 22/12 donnait plus de 9 s par phrase pour `small` sur le processeur. Sa partie processeur
+est passée en dernier, quand l'autre banc occupait déjà la machine : ce chiffre n'est pas repris.
 
 ## Ce qui reste ouvert
 
