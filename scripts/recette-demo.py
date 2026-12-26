@@ -4093,10 +4093,10 @@ def check_dictation_name(d):
     text, simulated = value.get('text') or '', '(simulé)' in str(value.get('model'))
     if value.get('external') is not False:
         raise Failed(f"dictée partie à l'extérieur sans accord : {value.get('provider')}")
+    if not simulated:  # vrai Whisper sur un bip : rien entendu, ou son invite (le vocabulaire) recopiée
+        raise Manual(f'le vrai Whisper ({value.get("model")}) n’entend pas de voix dans le bip de la démo ; dire la '
+                     'phrase avec « Corentin » à la table, en maintenant le bouton micro')
     if DICTATED not in text:
-        if not simulated:  # vrai Whisper sur un bip
-            raise Manual(f'le vrai Whisper ({value.get("model")}) n’entend pas de voix dans le bip de la démo ; dire la '
-                         'phrase avec « Corentin » à la table, en maintenant le bouton micro')
         raise Failed(f'« {DICTATED} » mal orthographié ou absent : « {text[:120]} » (vocabulaire du joueur)')
     if seconds >= 2.0:
         raise Failed(f'phrase revenue en {seconds:.2f} s (une à deux secondes attendues)')
@@ -4131,8 +4131,13 @@ def check_dictation_fallback(d):
                                                                    'audio': base64.b64encode(wav(1.0)).decode()})
     if status != 422:
         raise Failed(f'accord glissé dans la dictée par l’écran : HTTP {status} (422 attendu)')
-    answers = [d.call(role, 'PUT', 'table', path + '/consent', {'external': answer}, what=f'réponse de {role}')
-               for role, answer in (('joueur2', False), ('joueur1', True), ('joueur1', False))]
+    answers = []
+    try:
+        for role, answer in (('joueur2', False), ('joueur1', True), ('joueur1', False)):
+            answers.append(d.call(role, 'PUT', 'table', path + '/consent', {'external': answer}, what=f'réponse de {role}'))
+    finally:  # jamais un accord au secours payant laissé derrière la démo
+        if len(answers) == 2:
+            d.team['joueur1'].api('PUT', 'table', path + '/consent', {'external': False})
     if answers != [{'external': False}, {'external': True}, {'external': False}]:
         raise Failed(f'accord mal gardé : {answers}')
     status, _ = d.team['joueur2'].api('PUT', 'table', path + '/consent', {'external': 'oui'})

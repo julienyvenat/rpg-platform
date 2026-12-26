@@ -3517,7 +3517,7 @@ class FakeDictation:
         self.answer = answer or (200, {'text': "Je demande au tavernier s'il a vu passer Corentin.", 'lang': 'fr',
                                        'provider': 'local-whisper', 'model': 'large-v3-turbo (simulé)', 'external': False})
         self.slow, self.leak, self.lax, self.now, self.notes, self.consents = slow, leak, lax, 0.0, [], {}
-        self.slow_once, self.dictations = slow_once, 0
+        self.slow_once, self.dictations, self.fail_once = slow_once, 0, set()
 
     def member(self, role):
         world = self
@@ -3530,6 +3530,9 @@ class FakeDictation:
                 if path.endswith('/transcription/consent'):
                     if not isinstance(body.get('external'), bool):
                         return 422, {'error': {'code': 'validation_error'}}
+                    if (role, body['external']) in world.fail_once:
+                        world.fail_once.discard((role, body['external']))
+                        return 500, {'error': {'code': 'internal_error'}}
                     world.consents[(path.split('/')[4], role)] = body['external']
                     return 200, {'external': body['external']}
                 if path.endswith('/transcription'):
@@ -3576,8 +3579,10 @@ def test_la_phrase_dictee_revient_vite_avec_le_nom_connu_et_part_au_mj_ia_comme_
 
 def test_sans_pc_ou_avec_le_vrai_whisper_sur_un_bip_la_dictee_est_a_verifier_a_la_main():
     for answer, message in (((503, {'error': {'code': 'transcription_unavailable'}}), 'transcription_unavailable'),
-                            ((200, {'text': '', 'model': 'large-v3-turbo', 'external': False}), 'bip de la démo')):
-        d, _ = dictation_demo(answer=answer)
+                            ((200, {'text': '', 'model': 'large-v3-turbo', 'external': False}), 'bip de la démo'),
+                            # Le vrai Whisper recopie l'invite (le vocabulaire) sur le bip : pas une voix entendue.
+                            ((200, {'text': 'Corentin.', 'model': 'large-v3-turbo', 'external': False}), 'bip de la démo')):
+        d, _ = dictation_demo(answer=answer, slow=2.5)
         with pytest.raises(rd.Manual, match=message):
             rd.check_dictation_name(d)
         with pytest.raises(rd.Manual, match='saisie-vocale-nom-propre'):
@@ -3592,6 +3597,11 @@ def test_seule_la_table_garde_l_accord_du_secours_et_l_ecran_ne_peut_pas_le_glis
     # Sur la séance au MJ humain, jamais celle au MJ IA où l'avertissement se vérifie à la main ; l'accord de joueur1
     # retiré après la vérification.
     assert world.consents == {('m', 'joueur2'): False, ('m', 'joueur1'): False}
+    d, world = dictation_demo()
+    world.fail_once = {('joueur1', False)}  # le retrait de l'accord échoue une fois
+    with pytest.raises(rd.Failed):
+        rd.check_dictation_fallback(d)
+    assert world.consents[('m', 'joueur1')] is False  # accord retiré même quand la vérification échoue
     d, _ = dictation_demo(lax=True)
     with pytest.raises(rd.Failed, match='accord glissé'):
         rd.check_dictation_fallback(d)
