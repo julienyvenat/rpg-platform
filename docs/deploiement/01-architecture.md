@@ -87,6 +87,12 @@ le collecteur, les sept services et le hub), `alertes` (sortie vers `api.pushove
   obligatoire nouveaux. `MEDIA_TRANSCRIPTION_TIMEOUT` (4),
   `MEDIA_TRANSCRIPTION_PER_MINUTE` (20) et `MEDIA_TRANSCRIPTION_PROVIDER` (`local`, ou `fake` sur une pile de test sans
   carte) restent à leur défaut.
+- **Saisie vocale, secours payant** (lot 3) : carte saturée ou PC absent, et seulement si le joueur a accepté à l'écran
+  que son audio parte à l'extérieur, rpg-media envoie la phrase à **OpenRouter** avec **la clé du joueur** (celle du hub,
+  cochée pour ses médias), après réservation sous ses plafonds par séance et par mois dans le hub. rpg-media appelle
+  donc `openrouter.ai` en sortie, comme pour les modèles personnels, avec la clé maître et le secret du hub déjà montés.
+  Aucun service, secret, migration ni variable obligatoire nouveaux ; `MEDIA_TRANSCRIPTION_EXTERNAL` (`openrouter`, `fake`
+  sur une pile de test, `off` pour s'en passer) et le modèle (`openai/whisper-large-v3-turbo`) restent à leur défaut.
 - **Temps réel** : WebSocket de la table `/api/v1/sessions/{id}/ws`.
 - **Chat vocal** (CDC Chat vocal, lot 0) : le son passe directement d'un navigateur à l'autre (WebRTC, chiffré
   DTLS-SRTP) ; la table ne fait que relayer la signalisation par sa WebSocket et n'enregistre rien. Quand la connexion
