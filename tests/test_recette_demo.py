@@ -315,7 +315,7 @@ class HumanGmHub:
     jusqu'à sa mise en pause. `refuse=False` : le hub ne fait pas respecter la règle."""
     def __init__(self, running=None, refuse=True, older=(), pausable=True):
         self.running, self.refuse, self.calls, self.created, self.older = running, refuse, [], 0, list(older)
-        self.pausable = pausable
+        self.pausable, self.present = pausable, True
 
     def api(self, method, service, path, body=None, headers=None):
         self.calls.append((method, path))
@@ -334,11 +334,17 @@ class HumanGmHub:
             return 200, {'status': 'ok'}
         if path.endswith('/seat'):
             return 200, {'character_ref': 'characters:character/c-' + path.split('/')[4]}
+        if path.endswith('/presence'):
+            self.present = True
+            return 200, {}
         if path.endswith('/pause'):
+            self.present = False  # des dizaines de parties à mettre en pause : plus de 90 s, présence expirée (YVE-377)
             if self.pausable and path.split('/')[4] == (self.running or '').removeprefix('session/'):
                 self.running = self.older.pop(0) if self.older else None
             return 200, {'paused': True}
         if path.endswith('/start'):
+            if not self.present:
+                return 409, {'error': {'code': 'conflict', 'message': 'conflict', 'details': [{'code': 'no_ready_player'}]}}
             if self.refuse and self.running and self.running != 'session/' + path.split('/')[4]:
                 return 409, {'error': {'code': 'conflict', 'message': 'Conflit', 'details': [
                     {'code': 'gm_game_active', 'session_id': self.running, 'name': 'Le Phare des Brumes'}]}}
@@ -1040,6 +1046,7 @@ class FakeOnboardingHub:
 
     def __init__(self, leftover=None, launch_early=False, running=()):
         self.calls, self.seated, self.joined, self.launch_early = [], {}, set(), launch_early
+        self.present = True
         self.running = list(running)  # parties à MJ humain déjà menées par l'hôte, table en marche (ART-10)
         self.view = {'status': 'done', 'session_id': None, 'game': None}
         if leftover is not None:  # assistant resté ouvert sur une partie, deux joueurs déjà assis
@@ -1055,7 +1062,7 @@ class FakeOnboardingHub:
     def shown(self):
         view = dict(self.view)
         if view['game']:
-            players = [{'username': role} for role in sorted(self.joined)]
+            players = [{'username': role, 'character_ref': self.seated.get(role)} for role in sorted(self.joined)]
             view['game'] = {**view['game'], 'progress': self.progress(), 'players': players}
         return 200, view
 
@@ -1105,6 +1112,8 @@ class FakeOnboardingHub:
                 return 409, {'error': {'code': 'conflict', 'message': 'x'}}
             if not self.progress()['all_ready'] and not (body or {}).get('anyway') and not self.launch_early:
                 return 409, {'error': {'code': 'conflict', 'message': 'conflict', 'details': [{'code': 'not_ready'}]}}
+            if not self.present:
+                return 409, {'error': {'code': 'conflict', 'message': 'conflict', 'details': [{'code': 'no_ready_player'}]}}
             if self.running:  # Games.single_active : une seule partie active par MJ humain
                 return 409, {'error': {'code': 'conflict', 'message': 'conflict', 'details': [
                     {'code': 'gm_game_active', 'session_id': self.running[0], 'name': 'Le Phare des Brumes'}]}}
@@ -1114,12 +1123,19 @@ class FakeOnboardingHub:
         if method == 'POST' and path.startswith('/api/v1/games/') and path.endswith('/pause'):
             assert role == 'hote'
             self.running.remove('session/' + path.split('/')[4])
+            self.present = False  # présence expirée pendant les mises en pause
             return 200, {'paused': True}
         if path == '/api/v1/join':
             assert body['token'] == 'jeton-' + self.view['session_id'].split('/')[1]
             self.joined.add(role)
             return 200, {}
+        if method == 'PUT' and path.endswith('/presence'):
+            assert role == 'hote' or body == {'character_ref': self.seated[role]}
+            self.present = True
+            return 200, {}
         if method == 'PUT' and path.endswith('/seat'):
+            if role in self.seated:  # Campaigns.assign : le personnage d'un participant actif ne change plus
+                return 409, {'error': {'code': 'conflict', 'message': 'conflict', 'details': [{'code': 'character_locked'}]}}
             self.seated[role] = 'characters:character/' + role
             return 200, {'character_ref': self.seated[role]}
         raise AssertionError((method, path))

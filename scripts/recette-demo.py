@@ -254,10 +254,11 @@ class Demo:
         return {'session': session, 'campaign': lobby['campaign_id'], 'gm': owner, 'players': list(players),
                 'characters': characters, 'slug': slug}
 
-    def start_paused(self, owner, path, body=None):
+    def start_paused(self, game, path, body=None):
         """Démarrage d'une partie, au salon ou par l'assistant. Un MJ humain ne mène qu'une partie active (ART-10) : celles
-        des exécutions précédentes sont mises en pause, comme le propose le salon, puis le démarrage est rejoué."""
-        paused = set()
+        des exécutions précédentes sont mises en pause, comme le propose le salon, puis le démarrage est rejoué. Il y en a
+        parfois des dizaines : la présence des joueurs, qui expire en 90 s, est renouvelée après chaque pause."""
+        owner, paused = self.games[game]['gm'], set()
         while True:
             status, started = self.team[owner].api('POST', 'hub', path, body)
             other = active_game(status, started)
@@ -266,10 +267,11 @@ class Demo:
             self.call(owner, 'POST', 'hub', f"/api/v1/games/{other.removeprefix('session/')}/pause",
                       what='mise en pause de la partie déjà menée')
             paused.add(other)
+            self.present(game)
 
     def create_game(self, game, owner, gm_type, players):
         self.games[game] = self.open_game(owner, gm_type, players, self.slugs[game])
-        status, started = self.start_paused(owner, f"/api/v1/games/{self.games[game]['session']}/start")
+        status, started = self.start_paused(game, f"/api/v1/games/{self.games[game]['session']}/start")
         if status not in (200, 201):
             raise Failed(f'démarrage de la partie : HTTP {status}{reason(started)}')
         self.note('partie', game=game, gm_type=gm_type, players=len(players))
@@ -499,10 +501,16 @@ def turn_error(d, game, action, after):
 
 
 def seat_new_host_players(d, game, before_last=None):
-    """Les 4 joueurs suivent le lien d'invitation et prennent un personnage prêt ; `before_last` avant le dernier choix."""
+    """Les 4 joueurs suivent le lien d'invitation et prennent un personnage prêt ; `before_last` avant le dernier choix.
+    Un joueur déjà assis (partie d'une exécution interrompue) garde le sien : le hub refuse d'en changer."""
     session, token = game['session_id'].split('/', 1)[1], game['join_url'].rsplit('/', 1)[1]
+    seated = {p.get('username'): p['character_ref'] for p in game.get('players') or [] if p.get('character_ref')}
     characters = {}
     for index, role in enumerate(NEW_HOST_PLAYERS):
+        if d.team[role].name in seated:
+            d.team[role].forget()
+            characters[role] = seated[d.team[role].name]
+            continue
         d.call(role, 'POST', 'hub', '/api/v1/join', {'token': token}, what=f"{role} suit le lien d'invitation")
         d.team[role].forget()  # le jeton porte la campagne de la partie
         if before_last and index == len(NEW_HOST_PLAYERS) - 1:
@@ -513,8 +521,13 @@ def seat_new_host_players(d, game, before_last=None):
     return characters
 
 
+def new_host_game(game, characters):
+    return {'session': game['session_id'].split('/', 1)[1], 'campaign': game.get('campaign_id'), 'gm': 'hote',
+            'players': list(NEW_HOST_PLAYERS), 'characters': characters}
+
+
 def launch_new_host(d, body, what):
-    status, view = d.start_paused('hote', '/api/v1/onboarding/launch', body)
+    status, view = d.start_paused('parcours', '/api/v1/onboarding/launch', body)
     if status != 200:
         raise Failed(f'{what} : HTTP {status}{reason(view)}')
     return view
@@ -530,7 +543,8 @@ def finish_leftover(d, game):
             or not found <= ours:
         raise Failed(f"l'assistant de {d.team['hote'].name} tient une partie qui n'est pas celle de la recette "
                      f"({game.get('name')}, {game.get('state')}) : la terminer ou la lancer quand même, puis rejouer")
-    seat_new_host_players(d, game)
+    d.games['parcours'] = new_host_game(game, seat_new_host_players(d, game))
+    d.present('parcours')  # un joueur resté assis n'a pas été vu depuis l'exécution interrompue
     launch_new_host(d, {'anyway': True}, "lancement de la partie d'une exécution interrompue")
     d.call('hote', 'POST', 'hub', '/api/v1/onboarding', what="réouverture de l'assistant")
 
@@ -554,8 +568,7 @@ def check_new_host(d):
     d.call(host, 'PUT', 'hub', '/api/v1/onboarding', {'gm_type': 'human'}, what='étape MJ')
     game = d.call(host, 'POST', 'hub', '/api/v1/onboarding/game', {'lang': 'fr'}, what='création de la partie')['game']
     d.team[host].forget()  # le jeton porte la nouvelle campagne
-    d.games['parcours'] = {'session': game['session_id'].split('/', 1)[1], 'campaign': game.get('campaign_id'),
-                           'gm': host, 'players': list(NEW_HOST_PLAYERS), 'characters': {}}
+    d.games['parcours'] = new_host_game(game, {})
 
     def progress():
         return d.call(host, 'GET', 'hub', '/api/v1/onboarding', what='barre de progression')['game']['progress']
