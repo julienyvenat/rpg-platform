@@ -19,11 +19,16 @@ de l'image. rpg-platform#138 retire triton de l'image (il ne sert pas sur une ca
   juge les moteurs sur les émotions des répliques fétiches. Les fichiers et la grille `ecoute-identite.md` sont joints
   à la tâche. Si l'écoute est au moins égale, **Fish Speech S1-mini en fp16** est proposé (voir « Voix »).
 - **Images : ComfyUI utilisable** comme moteur local. 4 portraits sur 4 refaits **à l'identique** (écart 0,00) depuis
-  la recette et la graine enregistrées dans le PNG ; la variante garde le même tirage. 19,4 s par image, à 12 % de
-  diffusers, chargement compris.
+  la recette et la graine enregistrées dans le PNG ; la variante reprend la même graine. 19,4 s par image, 12 % plus lent que
+  diffusers (17,4 s au banc du 27/11), chargement compris.
 - **LivePortrait : mesure seulement**, comme le demande le CDC. Environ 12 s de calcul par seconde de vidéo : un univers
   type demanderait 11 h, il ne tient pas dans une nuit. Le lot 6 devra animer à la demande ou seulement quelques
   répliques.
+
+## Matériel et logiciel
+
+- NVIDIA GeForce GTX 1080, 8 192 Mio, pilote 582.78, Windows + WSL2 + Docker Desktop.
+- Images Docker du kit `bench/gpu` (`Dockerfile.fish`, `Dockerfile.comfy`, …), versions figées dans le kit.
 
 ## Licences
 
@@ -40,15 +45,15 @@ Même voix de référence (Qwen3-TTS VoiceDesign) clonée par chaque moteur, pou
 réplique neutre et trois d'émotion (peur, colère, menace). Fish Speech les dit aussi avec un marqueur d'émotion
 (`(scared)`, `(angry)`, `(scornful)`). RTF = temps de calcul / durée produite. Univers type : 560 répliques de 6 s.
 
-| Cas | Répliques | Chargement | RTF | VRAM (carte entière au pic) | Univers type | Tient la nuit |
+| Cas | Répliques | Chargement | RTF | VRAM (carte entière au pic) | Univers type | Utilisable (RTF ≤ 10) |
 |---|---|---|---|---|---|---|
 | Qwen3-TTS Base 1.7B fp32 | 8/8 | 12 s | 11,75 | 8 039 Mio sur 8 192 | 10 h 58 | non |
 | Fish Speech S1-mini fp32 | 14/14 | 125 s | 3,84 | 8 032 Mio sur 8 192 | 3 h 35 | oui |
 | Fish Speech S1-mini fp16 | 14/14 | 25 s | 4,91 | 6 132 Mio sur 8 192 | 4 h 35 | oui |
 
 - **Qwen3-TTS est deux fois plus lent qu'au banc du 27/11** (RTF 5,61, `banc-gtx1080-2026-11-27.md`). Le bureau
-  occupait 864 Mio au départ et la carte a fini à 31 Mio du plein : sous Windows, une carte pleine déborde sans erreur
-  dans la mémoire partagée, ce qui ralentit le calcul. C'est la cause probable, non vérifiée. Même à 5,6, Qwen3-TTS
+  occupait 864 Mio au départ (192 Mio pendant Fish Speech) et la carte a fini à 153 Mio du plein : sous Windows, une carte pleine déborde sans erreur
+  dans la mémoire partagée, ce qui ralentit le calcul. C'est la cause probable, non vérifiée ; le banc Whisper a aussi vu la voix fp32 déborder seule. Même à 5,6, Qwen3-TTS
   demande 5 h 14 pour un univers type.
 - **Fish Speech fp32 frôle aussi le plein** (8 032 Mio). Le fp16 est un peu plus lent (sur Pascal, le fp16 n'accélère
   pas le calcul) mais laisse 2 Gio libres : c'est lui qui pourrait cohabiter avec Whisper (1,2 Gio,
