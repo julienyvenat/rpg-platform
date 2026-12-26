@@ -26,8 +26,8 @@ la carte pendant sa partie cohabitation. Ses mesures sur la carte donnaient les 
   modèle d'images (voir « Stratégie mémoire »).
 
 Le choix automatique du kit proposait `large-v3-turbo` en **float32** avec `hotwords` : 5,6 % d'erreurs au lieu de
-5,9 %, soit environ un mot de plus sur 300. Je passe outre : le float32 prend 2,3 Gio de plus, et avec le modèle
-d'images la carte n'aurait plus la place (7,4 Gio au pic avec l'int8, sur 8 Gio). Cet écart d'erreurs ne vaut pas une
+5,9 %, soit environ un mot de plus sur 300. Je passe outre : le float32 prend 2,2 Gio de plus, et avec le modèle
+d'images la carte n'aurait plus la place (7 426 Mio au pic avec l'int8, sur 8 192). Cet écart d'erreurs ne vaut pas une
 permutation à chaque phrase.
 
 **Stratégie mémoire : Whisper résident à côté du modèle d'images ; permutation avec le modèle de voix.**
@@ -83,9 +83,10 @@ Détail du réglage retenu (`large-v3-turbo` int8, `prompt`) :
 ## Vocabulaire de l'univers (SV-8)
 
 Sans vocabulaire, Whisper ne retrouve que **6 à 11 %** des noms inventés. Avec les noms de l'univers, il en retrouve
-**76 à 87 %**, et le taux d'erreur global est **divisé par deux ou plus** (13,5 % à 5,9 % pour le modèle retenu).
+**75 à 88 %**, et le taux d'erreur global est **divisé par deux ou plus** (13,5 % à 5,9 % pour le modèle retenu).
 
-`initial_prompt` et `hotwords` se valent à 0,5 point près. Le lot 1 utilise `initial_prompt`, le meilleur réglage du
+`initial_prompt` et `hotwords` se valent à 0,3 point près pour `medium` et `large-v3-turbo` (0,8 à 1,4 point pour
+`small`). Le lot 1 utilise `initial_prompt`, le meilleur réglage du
 modèle retenu. Il y met les noms de l'univers de la campagne, puis ceux des personnages présents.
 
 ## Stratégie mémoire (cohabitation)
@@ -109,7 +110,8 @@ cas : c'est le premier du banc, le modèle d'images était encore lu sur le disq
 
 **Images** : Whisper `large-v3-turbo` int8 tient à côté, sans débordement, et les images se recalculent normalement
 après lui. Au pic de calcul d'une image, la carte est à 7 426 Mio sur 8 192, bureau compris : il reste environ 750 Mio.
-En float32, Whisper prendrait 2,3 Gio de plus : ça ne tiendrait pas.
+En float32, Whisper prendrait 2,2 Gio de plus : ça ne tiendrait pas (estimation, la cohabitation n'a été mesurée
+qu'en int8).
 
 **Voix** : le modèle de voix fp32 ne tient pas sur la carte, **même seul**. Avec le bureau à 845 Mio, le plafond du
 banc est de 6,52 Gio ; la voix en a déjà pris 5,99 et en demande encore 0,58 au chargement. C'est cohérent avec le banc
@@ -139,7 +141,7 @@ int8 sur le processeur du PC de la GTX 1080 (4 fils dans le conteneur), sur les 
 | medium int8 | 11,1 s | 6,41 s | 7,75 s | 8,19 s | 12,3 % | 4,1 % | 72,2 % |
 | large-v3-turbo int8 | 13,0 s | 8,34 s | 8,47 s | 8,51 s | 10,5 % | 4,6 % | 83,3 % |
 
-**Secours sur le processeur : `small` int8 avec le vocabulaire.** Une phrase prend 2,5 s en médiane et 3,0 s au pire :
+**Secours sur le processeur : `small` int8 avec le vocabulaire.** Une phrase prend 2,5 s en médiane, 3,0 s au p95 et 3,05 s au pire :
 au-dessus de la cible de 2 s, mais sous le seuil de 4 s. `medium` et `large-v3-turbo` dépassent le seuil (7,8 et
 8,5 s au p95) : ils ne servent pas de secours. Ce secours ne sert que si la carte est indisponible ; le clavier reste
 toujours disponible.
@@ -150,7 +152,7 @@ est passée en dernier, quand l'autre banc occupait déjà la machine : ce chiff
 ## Ce qui reste ouvert
 
 - La voix fp32 déborde déjà seule sur la carte. Réduire sa mémoire relève du CDC Identité des PNJ, pas de ce lot. Si
-  elle descend au niveau du modèle d'images (environ 4,3 Gio), Whisper int8 pourra rester chargé à côté d'elle aussi.
+  elle descend au niveau du modèle d'images (environ 4,2 Gio), Whisper int8 pourra rester chargé à côté d'elle aussi.
 - Le corpus est de synthèse. Des enregistrements réels de joueurs (micro de PC portable, accents, bruit de table)
   peuvent changer les taux d'erreur. Le kit les accepte (`D:\gpu-jdr\enregistrements`, jamais publiés) : à relancer
   dès que quelques phrases sont enregistrées.
