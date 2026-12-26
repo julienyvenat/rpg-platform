@@ -4136,7 +4136,7 @@ def check_dictation_fallback(d):
         for role, answer in (('joueur2', False), ('joueur1', True), ('joueur1', False)):
             answers.append(d.call(role, 'PUT', 'table', path + '/consent', {'external': answer}, what=f'réponse de {role}'))
     finally:  # jamais un accord au secours payant laissé derrière la démo
-        if len(answers) == 2:
+        if len(answers) < 3:
             d.team['joueur1'].api('PUT', 'table', path + '/consent', {'external': False})
     if answers != [{'external': False}, {'external': True}, {'external': False}]:
         raise Failed(f'accord mal gardé : {answers}')
