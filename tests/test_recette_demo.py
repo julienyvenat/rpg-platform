@@ -378,6 +378,66 @@ def test_le_mj_humain_d_une_execution_precedente_met_sa_partie_en_pause_avant_d_
         '/api/v1/games/0001/start', '/api/v1/games/ancienne/pause', '/api/v1/games/0001/start']
 
 
+class ClosingHub(HumanGmHub):
+    """`HumanGmHub` qui rend le contexte d'une séance et la clôt (version vérifiée comme au hub)."""
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.closed, self.failing = [], set()
+
+    def api(self, method, service, path, body=None, headers=None):
+        if '/api/v1/sessions/' in path and not path.endswith('/presence'):
+            ident = path.split('/')[4]
+            if ident in self.failing:
+                return 503, {'error': {'code': 'service_unavailable'}}
+            if method == 'GET' and path.endswith('/context'):
+                return 200, {'session': {'version': 3, 'state': 'closed' if ident in self.closed else 'running'}}
+            assert (method, body) == ('PATCH', {'expected_version': 3, 'state': 'closed'}) and ident not in self.closed
+            self.closed.append(ident)
+            return 200, {'state': 'closed'}
+        return super().api(method, service, path, body, headers)
+
+
+def play_two_human_games(monkeypatch, hub, crash=None):
+    """Exécution qui lance une partie au MJ IA et deux parties au MJ humain, puis se termine (ou s'interrompt)."""
+    def run_steps(d, steps, enabled):
+        d.create_game('ia', 'mj', 'ai', ['joueur1'])
+        hub.running = 'session/ancienne'  # laissée par une exécution interrompue, ou créée à la main
+        d.create_game('mj', 'mj', 'human', ['joueur1'])
+        d.create_game('obs', 'mj', 'human', ['joueur1'])
+        d.games['obs'] = {}  # remplacée ensuite : la partie démarrée reste à clore
+        if crash:
+            raise crash
+    monkeypatch.setattr(rd.Demo, 'run_steps', run_steps)
+    return rd.play({'mj': hub, 'joueur1': hub}, DEMO, 7, slugs={'ia': 'cote-ia', 'mj': 'cote-mj', 'obs': 'cote-mj'},
+                   prepare=lambda: None, sleep=lambda s: None)
+
+
+def test_la_demo_clot_a_la_fin_les_parties_au_mj_humain_qu_elle_a_lancees(monkeypatch):
+    """YVE-377 : laissées en pause, elles s'accumulaient (34 en préprod) et le hub les relisait une à une à chaque
+    démarrage. Seules celles de cette exécution sont closes : une autre partie du compte est seulement mise en pause."""
+    hub = ClosingHub()
+    play_two_human_games(monkeypatch, hub)
+    assert hub.closed == ['0002', '0003']
+    assert ('POST', '/api/v1/games/ancienne/pause') in hub.calls
+
+
+def test_les_parties_de_la_demo_sont_closes_meme_si_elle_s_interrompt(monkeypatch):
+    hub = ClosingHub()
+    with pytest.raises(KeyboardInterrupt):
+        play_two_human_games(monkeypatch, hub, crash=KeyboardInterrupt())
+    assert hub.closed == ['0002', '0003']
+
+
+def test_une_cloture_refusee_est_signalee_sans_changer_le_verdict_ni_bloquer_les_autres(monkeypatch, capsys):
+    hub = ClosingHub()
+    hub.failing.add('0002')
+    d = play_two_human_games(monkeypatch, hub)
+    assert hub.closed == ['0003'] and d.results == []
+    assert '0002' in capsys.readouterr().err
+    d.close_games()  # déjà close : aucune deuxième clôture
+    assert hub.closed == ['0003']
+
+
 def test_une_deuxieme_partie_du_mj_humain_est_refusee_au_demarrage():
     def demo(hub):
         d = rd.Demo({'mj': hub, 'joueur1': hub}, DEMO, 7, slugs={'mj': 'cote-mj'}, prepare=lambda: None,
