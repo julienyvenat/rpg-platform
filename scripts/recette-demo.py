@@ -3927,39 +3927,42 @@ def check_voice_room(d):
             if not entry or entry.get('peer_id') != (ack.get('payload') or {}).get('peer_id'):
                 raise Failed(f'{role} : pas de voice.joined à son entrée')
             joined[role] = entry
-    except Failed:
+        relays = 0
+        for role, entry in joined.items():
+            for server in entry.get('ice_servers') or []:
+                urls = server.get('urls') or []
+                if not urls or any(not str(u).startswith('turn:') for u in urls):
+                    raise Failed(f'relais remis à {role} hors `turn:` : {urls}')
+                if str(server.get('username', '')).split(':')[-1] != entry['peer_id'] or not server.get('credential'):
+                    raise Failed(f'identifiants du relais de {role} non signés pour son écran')
+                relays += 1
+            if 'secret' in json.dumps(entry).lower():
+                raise Failed(f'{role} reçoit un secret du relais')
+        peers = joined['tele'].get('peers') or []  # la télé entre la dernière : la liste complète
+        kinds = sorted(p.get('kind') for p in peers)
+        if kinds != ['gm', 'player', 'player', 'tv'] or any(p.get('subject') for p in peers if p.get('kind') == 'tv'):
+            raise Failed(f'participants annoncés : {kinds}')
+        for sock in socks.values():
+            sock.frames(1)
+        socks['joueur1'].send('voice.signal', {'to': joined['mj']['peer_id'], 'kind': 'offer', 'sdp': VOICE_SDP})
+        got = voice_seen(socks['mj'], 'voice.signal', lambda p: p.get('kind') == 'offer', 'offre de joueur1 au MJ')
+        if got.get('from') != joined['joueur1']['peer_id'] or got.get('sdp') != VOICE_SDP:
+            raise Failed('offre reçue par le MJ sans le bon expéditeur ou altérée')
+        for role in ('joueur2', 'tele'):
+            if [f for f in socks[role].frames(2) if f.get('type') == 'voice.signal']:
+                raise Failed(f'{role} reçoit la signalisation adressée au MJ')
+    except BaseException:  # toute erreur (Failed, réseau, réponse inattendue) : rien ne reste rattaché à la partie
         for sock in socks.values():
             sock.close()
-        d.table('mj', g['gm'], 'DELETE', f"/tv-pairings/{pairing['id'].split('/')[-1]}", accepted=(204,),
-                what='détachement de la télé')
+        try:
+            d.table('mj', g['gm'], 'DELETE', f"/tv-pairings/{pairing['id'].split('/')[-1]}", accepted=(204,),
+                    what='détachement de la télé')
+        except (Failed, OSError):  # l'erreur d'origine reste celle qui est rapportée
+            pass
         raise
     g['voice'] = {'socks': socks, 'peers': joined, 'pairing': pairing['id']}
-    relays = 0
-    for role, entry in joined.items():
-        for server in entry.get('ice_servers') or []:
-            urls = server.get('urls') or []
-            if not urls or any(not str(u).startswith('turn:') for u in urls):
-                raise Failed(f'relais remis à {role} hors `turn:` : {urls}')
-            if str(server.get('username', '')).split(':')[-1] != entry['peer_id'] or not server.get('credential'):
-                raise Failed(f'identifiants du relais de {role} non signés pour son écran')
-            relays += 1
-        if 'secret' in json.dumps(entry).lower():
-            raise Failed(f'{role} reçoit un secret du relais')
-    peers = joined['tele'].get('peers') or []  # la télé entre la dernière : la liste complète
-    kinds = sorted(p.get('kind') for p in peers)
-    if kinds != ['gm', 'player', 'player', 'tv'] or any(p.get('subject') for p in peers if p.get('kind') == 'tv'):
-        raise Failed(f'participants annoncés : {kinds}')
-    for sock in socks.values():
-        sock.frames(1)
-    socks['joueur1'].send('voice.signal', {'to': joined['mj']['peer_id'], 'kind': 'offer', 'sdp': VOICE_SDP})
-    got = voice_seen(socks['mj'], 'voice.signal', lambda p: p.get('kind') == 'offer', 'offre de joueur1 au MJ')
-    if got.get('from') != joined['joueur1']['peer_id'] or got.get('sdp') != VOICE_SDP:
-        raise Failed('offre reçue par le MJ sans le bon expéditeur ou altérée')
-    for role in ('joueur2', 'tele'):
-        if [f for f in socks[role].frames(2) if f.get('type') == 'voice.signal']:
-            raise Failed(f'{role} reçoit la signalisation adressée au MJ')
     return (f'joueur1, joueur2, le MJ et la télé du salon entrent (4 participants annoncés, la télé sans compte) ; '
-            f'{relays} identifiants de relais signés par écran, sans secret' if relays else
+            f'{relays} identifiants de relais signés, un par écran, sans secret' if relays else
             'joueur1, joueur2, le MJ et la télé du salon entrent (4 participants annoncés, la télé sans compte) ; '
             'pas de relais configuré ici (connexions directes)') + (
         ' ; l’offre de joueur1 n’arrive qu’au MJ, ni à joueur2 ni à la télé. Son, délai et échange privé : '
@@ -3975,10 +3978,12 @@ def check_voice_mute(d):
     voice_command(socks['joueur1'], 'voice.mute', {'peer_id': target, 'muted': True}, 'joueur1 coupe joueur2',
                   refused='forbidden')
     voice_command(socks['mj'], 'voice.mute', {'peer_id': target, 'muted': True}, 'le MJ coupe joueur2')
-    for role in ('joueur1', 'joueur2', 'tele'):
-        voice_seen(socks[role], 'voice.peers', lambda p: any(x.get('peer_id') == target and x.get('muted') is True
-                                                              for x in p.get('peers') or []), f'coupure vue par {role}')
-    voice_command(socks['mj'], 'voice.mute', {'peer_id': target, 'muted': False}, 'le MJ rend la parole à joueur2')
+    try:
+        for role in ('joueur1', 'joueur2', 'tele'):
+            voice_seen(socks[role], 'voice.peers', lambda p: any(x.get('peer_id') == target and x.get('muted') is True
+                                                                  for x in p.get('peers') or []), f'coupure vue par {role}')
+    finally:  # la coupure est tenue par compte : jamais laissée à joueur2 pour la suite de la partie
+        voice_command(socks['mj'], 'voice.mute', {'peer_id': target, 'muted': False}, 'le MJ rend la parole à joueur2')
     voice_seen(socks['joueur2'], 'voice.peers', lambda p: any(x.get('peer_id') == target and x.get('muted') is False
                                                               for x in p.get('peers') or []), 'parole rendue')
     return ('le MJ coupe le micro de joueur2 : joueur1, joueur2 et la télé le voient ; joueur1 ne peut couper personne '
@@ -4002,16 +4007,18 @@ def check_voice_fallback(d):
         voice_command(socks['joueur1'], 'voice.leave', {}, 'joueur1 quitte le chat vocal')
         seen, _ = voice_command(socks['joueur1'], 'voice.join', {}, 'joueur1 se reconnecte')
         back = next((f['payload'] for f in seen if f.get('type') == 'voice.joined'), {})
-        mine = next((x for x in back.get('peers') or [] if x.get('peer_id') == back.get('peer_id')), {})
-        if mine.get('quality') != 'ok' or back.get('peer_id') == me:
-            raise Failed(f"reconnexion de joueur1 : état {mine.get('quality')}, nouveau pair {back.get('peer_id') != me}")
+        if not back.get('peer_id') or back['peer_id'] == me:
+            raise Failed('reconnexion de joueur1 sans nouveau pair')
+        voice_seen(socks['mj'], 'voice.peers', lambda p: any(x.get('peer_id') == back['peer_id'] and x.get('quality') == 'ok'
+                                                              for x in p.get('peers') or [])
+                   and not any(x.get('peer_id') == me for x in p.get('peers') or []), 'joueur1 reconnecté vu par le MJ')
     finally:
         for sock in voice['socks'].values():
             sock.close()
         d.table('mj', g['gm'], 'DELETE', f"/tv-pairings/{voice['pairing'].split('/')[-1]}", accepted=(204,),
                 what='détachement de la télé')
     return ('joueur1 annonce une connexion trop faible : le MJ, joueur2 et la télé le voient suivre à l’écrit ; son '
-            'message écrit arrive au MJ ; reconnecté, nouveau pair à l’état ok')
+            'message écrit arrive au MJ ; reconnecté, le MJ le voit sous un nouveau pair à l’état ok')
 
 
 def check_voice_listen(d):

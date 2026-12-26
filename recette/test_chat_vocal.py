@@ -63,8 +63,8 @@ RELEASED = "window.voiceStreams.length > 0 && window.voiceStreams.every(s => s.g
 # Par connexion ouverte : état, paquets et énergie reçus (la piste la plus parlante), paquets envoyés, aller-retour de la
 # paire retenue et cumuls du tampon de gigue (délai total, échantillons sortis).
 STATS = """async () => {const out = [];
-for (const pc of window.voicePcs) {if (pc.connectionState === 'closed') continue;
-  const row = {state: pc.connectionState, packets: 0, energy: 0, sent: 0, rtt: null, delay: 0, emitted: 0};
+for (const [index, pc] of window.voicePcs.entries()) {if (pc.connectionState === 'closed') continue;
+  const row = {index, state: pc.connectionState, packets: 0, energy: 0, sent: 0, rtt: null, delay: 0, emitted: 0};
   (await pc.getStats()).forEach(s => {
     if (s.type === 'inbound-rtp' && s.kind === 'audio' && (s.totalAudioEnergy || 0) >= row.energy) {row.packets = s.packetsReceived; row.energy = s.totalAudioEnergy || 0;
       row.delay = s.jitterBufferDelay || 0; row.emitted = s.jitterBufferEmittedCount || 0;}
@@ -365,8 +365,10 @@ def test_1_le_salon_et_deux_joueurs_a_distance_s_entendent_en_moins_de_300_ms(st
             for _ in range(3):
                 screen.page.wait_for_timeout(2000)
                 after = screen.page.evaluate(STATS)
-                windows.append(max(((b["rtt"] or 0), (b["delay"] - a["delay"]) / max(b["emitted"] - a["emitted"], 1))
-                                   for a, b in zip(before, after)))
+                earlier = {row["index"]: row for row in before}  # la même connexion d'une lecture à l'autre
+                pairs = [((b["rtt"] or 0), (b["delay"] - earlier[b["index"]]["delay"])
+                          / max(b["emitted"] - earlier[b["index"]]["emitted"], 1)) for b in after if b["index"] in earlier]
+                windows.append(max(pairs, key=sum))  # le pire délai total des connexions de l'écran
                 before = after
             rtt, buffer = sorted(windows, key=sum)[1]
             delays[name] = {"aller_retour_s": round(rtt, 3), "tampon_s": round(buffer, 3)}
@@ -565,12 +567,13 @@ def test_6_avec_le_mj_ia_l_echange_prive_dit_a_la_voix_devient_un_message_prive_
     session = state["ai_session"] = open_game(stack, "ai")[0]
     alice = sign_in(browser, stack, "alice", session, {"width": 390, "height": 844}, is_mobile=True, has_touch=True)
     state["ai_alice"] = alice
-    dave, tv = Listener(stack, "dave", session), Listener(stack, "admin", session, view="tv")
+    tv = paired_tv(browser, stack, session)  # la vraie télé du salon, appairée par son code
+    dave = Listener(stack, "dave", session)
     try:
         join_voice(alice)
         talk = alice.page.get_by_role("button", name="Parler au MJ en privé (maintenir)")
         talk.wait_for(timeout=15000)
-        marks = (dave.mark(), tv.mark())
+        marks = (dave.mark(), len(tv.frames))
         talk.hover()
         alice.page.mouse.down()
         alice.page.wait_for_timeout(1500)  # « je fouille discrètement la poche du garde »
@@ -588,7 +591,8 @@ def test_6_avec_le_mj_ia_l_echange_prive_dit_a_la_voix_devient_un_message_prive_
         # Jamais à l'autre joueur ni à la télé : ni en direct, ni dans les événements rejoués.
         time.sleep(1)
         assert text not in json.dumps(dave.since(marks[0]), ensure_ascii=False)
-        assert text not in json.dumps(tv.since(marks[1]), ensure_ascii=False)
+        assert text not in json.dumps([f for _, _, f in tv.frames[marks[1]:]], ensure_ascii=False)
+        assert text not in tv.page.content()
         others = table(stack, "dave", "GET", "/events?after_seq=0&limit=200", session=session).json()["items"]
         assert text not in json.dumps(others, ensure_ascii=False)
         # L'extrait part en REST, jamais par la WebSocket de la table.
@@ -597,7 +601,7 @@ def test_6_avec_le_mj_ia_l_echange_prive_dit_a_la_voix_devient_un_message_prive_
         measure("retranscription", text)
     finally:
         dave.close()
-        tv.close()
+        tv.context.close()
 
 
 # ---------------------------------------------------------------- critère 4 : rien n'est enregistré

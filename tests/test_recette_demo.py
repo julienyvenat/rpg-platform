@@ -3311,6 +3311,7 @@ class FakeVoice:
 
     def __init__(self, **faults):
         self.faults, self.sockets, self.peers, self.chat, self.spoken = faults, [], {}, [], []
+        self.detached = False
 
     def listing(self):
         return [{'peer_id': p, 'kind': v['kind'], 'subject': v['subject'], 'quality': v['quality'], 'muted': v['muted']}
@@ -3384,6 +3385,9 @@ class FakeVoice:
         return Socket()
 
     def table(self, game, role, method, path, body=None, accepted=(200, 201), **kw):
+        if method == 'DELETE':
+            self.detached = True
+            return None
         if path == '/chat':
             for sock in self.sockets:
                 if sock.kind == 'gm':
@@ -3454,9 +3458,15 @@ def test_le_salon_et_deux_joueurs_entrent_et_la_signalisation_ne_va_qu_a_son_des
     assert 'n’arrive qu’au MJ' in observed
     for fault, message in (('broadcast', 'joueur2 reçoit la signalisation'), ('secret', 'reçoit un secret du relais'),
                            ('absent', 'sans présence à la partie')):
-        d, _ = voice_demo(monkeypatch, **{fault: True})
+        d, world = voice_demo(monkeypatch, **{fault: True})
         with pytest.raises(rd.Failed, match=message):
             rd.check_voice_room(d)
+        assert world.detached and world.peers == {} and 'voice' not in d.games['mj']  # rien ne reste rattaché
+    d, world = voice_demo(monkeypatch)
+    d.navigateur = lambda role: (_ for _ in ()).throw(OSError('réseau coupé'))  # pas une Failed : nettoyé aussi
+    with pytest.raises(OSError):
+        rd.check_voice_room(d)
+    assert world.detached
 
 
 def test_le_mj_coupe_un_micro_que_tous_voient_et_un_joueur_ne_coupe_personne(monkeypatch):
