@@ -22,6 +22,9 @@ RUN git clone -q https://github.com/comfyanonymous/ComfyUI /opt/comfyui \
     && git -C /opt/comfyui checkout -q $COMFY_COMMIT
 COPY constraints-comfy.txt /bench/
 RUN pip install --only-binary=:all: -c /bench/constraints-comfy.txt -r /opt/comfyui/requirements.txt huggingface_hub
+# comfy-kitchen initialise triton à l'import, qui compile un module C : l'image n'a pas de compilateur et ComfyUI
+# s'arrêtait au démarrage. Triton ne gère pas Pascal ; sans lui, comfy-kitchen garde ses autres moteurs.
+RUN pip uninstall -y triton
 
 COPY gpubench /bench/gpubench
 WORKDIR /bench

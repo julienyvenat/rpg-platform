@@ -207,5 +207,13 @@ def test_fish_image_installs_its_source_only_dependencies_and_click():
     assert "click" in (BENCH / "requirements-fish.txt").read_text(encoding="utf-8").split()
 
 
+def test_comfy_image_removes_triton_after_its_requirements():
+    # comfy-kitchen initialise triton à l'import, qui compile un module C : sans compilateur, ComfyUI s'arrête au
+    # démarrage (banc du 26/12). Triton ne sert pas sur Pascal ; sans lui, comfy-kitchen se rabat sur ses autres moteurs.
+    dockerfile = (BENCH / "Dockerfile.comfy").read_text(encoding="utf-8")
+    requirements = dockerfile.index("/opt/comfyui/requirements.txt")
+    assert dockerfile.index("pip uninstall -y triton") > requirements
+
+
 def test_fish_cases_have_a_shorter_timeout():
     assert all(case["timeout"] <= 3600 for case in ic.FISH_CASES)
