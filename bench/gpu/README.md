@@ -105,6 +105,8 @@ Pour mesurer aussi une vraie voix et un vrai micro, enregistre tout ou partie de
 
 `resultats/rapport-whisper.md` (tableaux et choix proposé), `rapport-whisper.json`, `cases/<cas>.json` (chaque phrase : texte reconnu, durée, erreurs), `logs/<cas>.log` et `console.log`. Le choix automatique retient le modèle GPU dont le p95 à chaud est sous la cible de 2 s (sinon sous le seuil de 4 s) avec le moins d'erreurs, puis la stratégie mémoire : résident, permutation à la demande, ou Whisper chargé pendant la séance.
 
+Banc du 26/12/2026 : `large-v3-turbo` int8 retenu, résident à côté des images, permutation avec la voix (voir `docs/banc-whisper-gtx1080-2026-12-26.md`).
+
 Tests sans GPU (CI) : `python -m pytest tests/test_whisper_bench.py`, qui fait aussi tourner tout le kit en mode simulé (`python -m gpubench.whisper_run --simulate --out <dossier> --corpus-dir <dossier>`).
 
 # Banc musique (lot 0, musique générée)
