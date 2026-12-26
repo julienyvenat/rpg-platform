@@ -244,6 +244,20 @@ partie : c'est le cas habituel), ces étapes sont « à vérifier à la main »,
 échec. Chaque démo en préprod avec PC laisse ainsi deux demandes, générées à la fin des parties. Préparation qui demande le morceau, repli sur la bibliothèque libre et PC éteint :
 [recette-musique-generee.md](recette-musique-generee.md).
 
+**Chat vocal** (passage `chat-vocal`, YVE-439, CDC Chat vocal). Le son passe de navigateur à navigateur : la démo vérifie
+ce qui passe par la table. Partie au MJ humain : joueur1 et joueur2, le MJ (navigateurs du hub, connexion unique puis
+« Rejoindre la session ») et une télé appairée entrent dans le chat vocal ; la table annonce quatre participants, la
+télé sans compte ; chacun reçoit ses propres identifiants du relais (signés, sans le secret ; aucun en préprod tant que
+le profil `turn` est éteint) ; une offre de joueur1 au MJ n'arrive qu'au MJ (`chat-vocal-salle`). Le MJ coupe le micro de
+joueur2, que tous voient ; joueur1 ne peut couper personne (`chat-vocal-reglages`). joueur1 annonce une connexion trop
+faible : les autres le voient suivre à l'écrit, son message écrit arrive au MJ, il se reconnecte (`chat-vocal-repli`).
+Partie au MJ IA : un extrait dit au MJ est retranscrit en message privé écrit marqué « dit à la voix », jamais chez
+joueur2, et la même opération rejouée ne retranscrit pas deux fois (`chat-vocal-mj-ia`). Pile locale : retranscription
+factice de rpg-media ; **préprod** : le vrai Whisper, et le son de la démo est un bip : 503 `transcription_unavailable`
+ou 422 `transcription_empty` rendent l'étape « à vérifier à la main » en le disant à la table ; toute autre réponse est un
+échec. `chat-vocal-ecoute` est toujours à la main : délai, « Parler au MJ » entendu du seul MJ, musique qui baisse. Son,
+délai, échanges privés et rien d'enregistré, avec de vrais navigateurs : [recette-chat-vocal.md](recette-chat-vocal.md).
+
 ## Nouvel hôte de bout en bout (lot 7)
 
 L'étape `arrivee-nouvel-hote` joue le parcours de l'hôte du hub (`docs/onboarding.md` du hub, lots 3 et 6) avant la

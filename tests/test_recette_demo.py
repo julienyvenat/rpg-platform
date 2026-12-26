@@ -30,7 +30,7 @@ DEMO = {'scenario': 'scenario/phare-des-brumes',
                      for p in ('arrivee', 'garde-fous', 'taverne', 'sentier', 'porte', 'combat', 'effets-de-combat', 'butin',
                                'inventaire-de-groupe', 'vision', 'hauteur', 'xp', 'fin', 'tables-aleatoires', 'carnet',
                                'exports-pdf', 'jets-un-clic', 'carte-du-monde', 'ecran-salle', 'observateur', 'musique-generee',
-                               'pupitre')]}
+                               'chat-vocal', 'pupitre')]}
 
 
 def demo(**kw):
@@ -3300,3 +3300,199 @@ def test_le_morceau_garde_joue_en_boucle_sans_coupure_au_pupitre():
     offered.append({'id': 'music/01', 'status': 'to_review'})
     with pytest.raises(rd.Failed, match='pupitre'):
         rd.check_music_console(d)
+
+
+# ------------------------------------------------------------------------------------------------ chat vocal
+class FakeVoice:
+    """Chat vocal de la table (contrat rpg-table docs/voice-chat.md), avec des défauts à la demande : `broadcast` (une
+    trame `voice.signal` remise à tous), `anyone_mutes` (un joueur coupe un autre), `quiet` (l'état de connexion
+    n'est pas annoncé), `secret` (le secret du relais dans `voice.joined`), `transcription` (réponse de la
+    retranscription), `leak` (le message dit à la voix chez joueur2)."""
+
+    def __init__(self, **faults):
+        self.faults, self.sockets, self.peers, self.chat, self.spoken = faults, [], {}, [], []
+
+    def listing(self):
+        return [{'peer_id': p, 'kind': v['kind'], 'subject': v['subject'], 'quality': v['quality'], 'muted': v['muted']}
+                for p, v in self.peers.items()]
+
+    def announce(self):
+        for sock in self.sockets:
+            if sock.peer:
+                sock.inbox.append({'type': 'voice.peers', 'payload': {'peers': self.listing()}})
+
+    def command(self, sock, rid, kind, payload):
+        def ack(body=None):
+            sock.inbox.append({'type': 'ack', 'request_id': rid, 'payload': body or {}})
+
+        def refuse(code):
+            sock.inbox.append({'type': 'error', 'request_id': rid, 'payload': {'error': {'code': code}}})
+        if kind == 'resume':
+            return
+        if kind == 'voice.join':
+            sock.peer = f'peer-{len(self.peers)}-{sock.who}'
+            self.peers[sock.peer] = {'kind': sock.kind, 'subject': None if sock.kind == 'tv' else 'user/' + sock.who,
+                                     'quality': 'ok', 'muted': False}
+            server = {'urls': ['turn:turn.x:3478?transport=udp'], 'username': f'9999999999:{sock.peer}', 'credential': 'c2ln'}
+            if self.faults.get('secret'):
+                server['secret'] = 's'
+            sock.inbox.append({'type': 'voice.joined', 'payload': {'peer_id': sock.peer, 'ice_servers': [server],
+                                                                   'peers': self.listing()}})
+            ack({'peer_id': sock.peer})
+            self.announce()
+        elif kind == 'voice.leave':
+            self.peers.pop(sock.peer, None)
+            sock.peer = None
+            ack()
+            self.announce()
+        elif kind == 'voice.signal':
+            for other in self.sockets:
+                if other.peer and (other.peer == payload['to'] or self.faults.get('broadcast') and other is not sock):
+                    other.inbox.append({'type': 'voice.signal', 'payload': {'from': sock.peer, **{
+                        k: v for k, v in payload.items() if k != 'to'}}})
+        elif kind == 'voice.mute':
+            if sock.kind != 'gm' and not self.faults.get('anyone_mutes'):
+                return refuse('forbidden')
+            self.peers[payload['peer_id']]['muted'] = payload['muted']
+            ack()
+            self.announce()
+        elif kind == 'voice.quality':
+            self.peers[sock.peer]['quality'] = payload['state']
+            ack()
+            if not self.faults.get('quiet'):
+                self.announce()
+
+    def socket(self, who, kind):
+        world = self
+
+        class Socket:
+            def __init__(self):
+                self.who, self.kind, self.peer, self.inbox = who, kind, None, []
+                world.sockets.append(self)
+
+            def send(self, kind_, payload):
+                rid = f'r{id(payload)}'
+                world.command(self, rid, kind_, payload)
+                return rid
+
+            def frames(self, seconds=2.0):
+                found, self.inbox = self.inbox, []
+                return found
+
+            def close(self):
+                world.peers.pop(self.peer, None)
+        return Socket()
+
+    def table(self, game, role, method, path, body=None, accepted=(200, 201), **kw):
+        if path == '/chat':
+            for sock in self.sockets:
+                if sock.kind == 'gm':
+                    sock.inbox.append({'type': 'chat.message', 'payload': {'text': body['text']}})
+            return {}
+        return {'id': 'tv-pairing/p0'}
+
+    def events(self, game, role, after=0):
+        mine = role == 'joueur1' or self.faults.get('leak')
+        return [{'event_id': 'event/e1', 'type': 'chat.message', 'payload': {'to': 'gm', 'spoken': True, 'text': t}}
+                for t in self.spoken if mine]
+
+    def member(self, role):
+        world = self
+
+        class Member:
+            def api(self, method, service, path, body=None, headers=None):
+                status, value = world.faults.get('transcription', (200, None))
+                if status != 200:
+                    return status, value
+                if not world.spoken:
+                    world.spoken.append('Je fouille discrètement la poche du garde.')
+                return 200, {'operation_id': body['operation_id'], 'event_id': 'event/e1', 'seq': 4, 'text': world.spoken[0]}
+        return Member()
+
+    def nav(self, role):
+        world = self
+
+        class Nav:
+            username = role
+
+            def login(self):
+                return self
+
+            def enter(self, session):
+                return 200
+
+            def join(self, session):
+                return not world.faults.get('absent')
+
+            def socket(self, session):
+                return world.socket(role, 'gm' if role == 'mj' else 'player')
+        return Nav()
+
+
+def voice_demo(monkeypatch, **faults):
+    world = FakeVoice(**faults)
+    d = demo()
+    d.team = {role: world.member(role) for role in ('mj', 'joueur1', 'joueur2')}
+    d.table, d.events, d.navigateur = world.table, world.events, world.nav
+
+    class Tv:
+        origin, cookie = 'https://table.x', 'rpg-table-dev-tv=v'
+
+        def open(self):
+            return 'ABC234', None
+    d.tele = Tv
+    d.games['mj'] = {'gm': 'mj', 'players': ['joueur1', 'joueur2'], 'session': 's'}
+    d.games['ia'] = {'gm': 'hote', 'players': ['joueur1', 'joueur2'], 'session': 'a'}
+    monkeypatch.setattr(rd, 'Prise', lambda origin, path, cookie: world.socket('tele', 'tv'))
+    return d, world
+
+
+def test_le_salon_et_deux_joueurs_entrent_et_la_signalisation_ne_va_qu_a_son_destinataire(monkeypatch):
+    d, world = voice_demo(monkeypatch)
+    observed = rd.check_voice_room(d)
+    assert '4 participants annoncés' in observed and '4 identifiants de relais signés' in observed
+    assert 'n’arrive qu’au MJ' in observed
+    for fault, message in (('broadcast', 'joueur2 reçoit la signalisation'), ('secret', 'reçoit un secret du relais'),
+                           ('absent', 'sans présence à la partie')):
+        d, _ = voice_demo(monkeypatch, **{fault: True})
+        with pytest.raises(rd.Failed, match=message):
+            rd.check_voice_room(d)
+
+
+def test_le_mj_coupe_un_micro_que_tous_voient_et_un_joueur_ne_coupe_personne(monkeypatch):
+    d, world = voice_demo(monkeypatch)
+    rd.check_voice_room(d)
+    assert 'joueur1 ne peut couper personne' in rd.check_voice_mute(d)
+    assert not any(p['muted'] for p in world.peers.values())  # parole rendue
+    d, _ = voice_demo(monkeypatch, anyone_mutes=True)
+    rd.check_voice_room(d)
+    with pytest.raises(rd.Failed, match='joueur1 coupe joueur2 : accepté'):
+        rd.check_voice_mute(d)
+
+
+def test_une_connexion_trop_faible_passe_a_l_ecrit_et_les_autres_le_voient(monkeypatch):
+    d, world = voice_demo(monkeypatch)
+    rd.check_voice_room(d)
+    assert 'nouveau pair à l’état ok' in rd.check_voice_fallback(d)
+    assert world.peers == {}  # chacun est sorti, la télé détachée
+    d, _ = voice_demo(monkeypatch, quiet=True)
+    rd.check_voice_room(d)
+    with pytest.raises(rd.Failed, match='repli vu par mj'):
+        rd.check_voice_fallback(d)
+
+
+def test_le_prive_dit_au_mj_ia_devient_un_message_ecrit_ou_reste_a_verifier_a_la_main(monkeypatch):
+    d, _ = voice_demo(monkeypatch)
+    assert 'marqué « dit à la voix »' in rd.check_voice_ai(d)
+    d, _ = voice_demo(monkeypatch, leak=True)
+    with pytest.raises(rd.Failed, match='joueur2 reçoit le message privé'):
+        rd.check_voice_ai(d)
+    for answer in ((503, {'error': {'code': 'transcription_unavailable'}}), (422, {'error': {'code': 'transcription_empty'}})):
+        d, _ = voice_demo(monkeypatch, transcription=answer)
+        with pytest.raises(rd.Manual, match=answer[1]['error']['code']):
+            rd.check_voice_ai(d)
+    d, _ = voice_demo(monkeypatch, transcription=(422, {'error': {'code': 'transcription_rejected'}}))
+    with pytest.raises(rd.Failed, match='HTTP 422'):
+        rd.check_voice_ai(d)
+    with pytest.raises(rd.Manual, match='à l’écoute'):
+        rd.check_voice_listen(d)

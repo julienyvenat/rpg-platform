@@ -65,3 +65,6 @@ montée au niveau 4 avec refus, reprise et annulation, campagne en jalons, voir
 Et la recette de la hauteur et de l'altitude : toit et palissade dessinés dans le Studio, archer qui voit par-dessus,
 créature volante et sphère, chute calculée par le moteur, altitude d'un ennemi caché jamais envoyée, voir
 [docs/recette-hauteur-altitude.md](docs/recette-hauteur-altitude.md).
+Et la recette du chat vocal : quatre vrais navigateurs (MJ, deux joueurs à distance, télé du salon), délai sous 300 ms,
+réglages, échanges privés entendus du seul destinataire, musique qui baisse, repli à l'écrit, MJ IA et rien
+d'enregistré, voir [docs/recette-chat-vocal.md](docs/recette-chat-vocal.md).
