@@ -73,8 +73,9 @@ class Stack:
     env: dict = field(default_factory=dict)  # variables propres à une recette, par service (ex. passerelle Claude)
     spawned: dict = field(default_factory=dict)  # lancement de chaque service, pour restart()
     commands: threading.Lock = field(default_factory=threading.Lock)  # une commande à la fois sur stdin d'un service
-    # Musique générée (recette du lot 4) : PC de calcul simulé (support/pc_calcul.py) derrière le vrai fournisseur
-    # `local-music` de rpg-media, qui lit les parties en cours dans le /healthz du hub (jamais pendant une partie).
+    # PC de calcul simulé (support/pc_calcul.py, vrai serveur GPU de rpg-media, modèles simulés) derrière les vrais
+    # fournisseurs de rpg-media : `local-music` (musique générée, lot 4), qui lit les parties en cours dans le /healthz du
+    # hub (jamais pendant une partie), et `local-whisper` (saisie vocale, lot 4).
     music_pc: bool = False
 
     # ---- cycle de vie ----
@@ -176,7 +177,7 @@ class Stack:
         raise RuntimeError(f"{name} n'a pas démarré : {self.log_tail(name)}")
 
     def _start_music_pc(self) -> None:
-        # Le PC simulé ne sert que /health et /music : sur cette pile, rpg-media enverrait aussi une image ou une voix
+        # Le PC simulé ne sert ni voix ni image utile : sur cette pile, rpg-media enverrait aussi une image ou une voix
         # demandée en `provider: "default"` au PC (`local-image`, `local-speech`), qui répondrait 404. Les services de
         # la pile demandent les fournisseurs factices (gm_env) ; une nouvelle recette doit faire de même.
         token = "recette-sante-musique"  # gitleaks:allow (jeton de la pile locale, sans valeur)
@@ -212,8 +213,13 @@ class Stack:
         self.kill("pc")
 
     def music_generations(self) -> list[dict]:
-        """Appels `/music` reçus par le PC de calcul simulé : `{at, seed, prompt}`."""
-        return [json.loads(line) for line in self.music_calls.read_text(encoding="utf-8").splitlines() if line]
+        """Appels `/music` reçus par le PC de calcul simulé : `{kind, at, seed, prompt}`."""
+        return self.pc_calls("music")
+
+    def pc_calls(self, kind: str) -> list[dict]:
+        """Appels d'un genre (`music`, `image`, `transcribe`) reçus par le PC de calcul simulé, dans l'ordre."""
+        calls = [json.loads(line) for line in self.music_calls.read_text(encoding="utf-8").splitlines() if line]
+        return [call for call in calls if call["kind"] == kind]
 
     def _start_hub(self) -> None:
         (self.tmp / "hub").mkdir()

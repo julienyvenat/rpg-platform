@@ -13,11 +13,13 @@ vrais services.
 
 ## PC de calcul simulé
 
-Pas de GTX 1080 sur le NAS ni dans la CI : `support/pc_calcul.py` sert le contrat du serveur GPU (`GET /health`,
-`POST /music`). Seul le modèle est simulé : à la place d'ACE-Step 1.5, un morceau synthétique de 3 min (introduction plus
-douce, accords, fondu et silence à la fin, timbre tiré de la graine). La boucle est coupée, fondue et vérifiée par le
-**vrai** code du serveur (`gpu_worker.music.run` et `gpu_worker.loop` de rpg-media), avec la même seconde graine. Il
-tourne avec le Python de rpg-table (numpy) et note chaque appel à `/music` (heure, graine, prompt).
+Pas de GTX 1080 sur le NAS ni dans la CI : `support/pc_calcul.py` fait tourner le **vrai** serveur GPU de rpg-media
+(`gpu_worker.app.create_app` : routes, validation, verrou de la carte). Seuls les modèles sont simulés : à la place
+d'ACE-Step 1.5, un morceau synthétique de 3 min (introduction plus douce, accords, fondu et silence à la fin, timbre tiré
+de la graine). La boucle est coupée, fondue et vérifiée par le **vrai** code du serveur (`gpu_worker.music.run` et
+`gpu_worker.loop` de rpg-media), avec la même seconde graine. Il tourne avec le Python de rpg-table (numpy, uvicorn) et
+note chaque appel à `/music` (heure, graine, prompt). Le même PC sert la recette de la saisie vocale
+([recette-saisie-vocale.md](recette-saisie-vocale.md) : Whisper et images simulés).
 
 rpg-media l'appelle par son vrai fournisseur `local-music` (`MEDIA_LOCAL_GPU_URL`), en dernière priorité, et lit les
 parties en cours dans le `/healthz` du hub (`MEDIA_GAME_ACTIVITY_URL`, `RPG_SANTE_TOKEN`), comme en production.

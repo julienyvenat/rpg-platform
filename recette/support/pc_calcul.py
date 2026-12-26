@@ -1,31 +1,52 @@
-"""PC de calcul simulé (GTX 1080 absente) pour la recette de la musique générée (CDC « Musique générée en local »,
-lot 4) : le contrat `GET /health` et `POST /music` du vrai serveur GPU (rpg-media `docker/gpu-worker`, docs/music.md).
+"""PC de calcul simulé (GTX 1080 absente) pour les recettes de la musique générée (CDC « Musique générée en local »,
+lot 4) et de la saisie vocale (CDC « Saisie vocale avec Whisper », lot 4).
 
-Seul le modèle est simulé : au lieu d'ACE-Step 1.5, un morceau synthétique de 3 min, comme ceux du banc du 22/12
-(introduction plus douce, fondu et silence à la fin), dont le timbre dépend de la graine. La boucle est préparée par le
-VRAI code du serveur (`gpu_worker.music.run`, puis `gpu_worker.loop` : coupe, fondu, vérification de la jointure, WAV
-32 kHz), avec la même seconde graine. Lancé avec le Python de rpg-table (numpy, dépendance de la table).
+Le serveur est le VRAI serveur GPU de rpg-media (`docker/gpu-worker`, `gpu_worker.app.create_app`) : ses routes, sa
+validation, son verrou de la carte à priorité (la transcription en direct passe devant les images en attente, SV-10) et
+sa réponse « saturated » bornée par le temps laissé (SV-11). Seuls les modèles sont simulés :
+
+- musique : au lieu d'ACE-Step 1.5, un morceau synthétique de 3 min, comme ceux du banc du 22/12 (introduction plus
+  douce, fondu et silence à la fin), dont le timbre dépend de la graine ; la boucle est préparée par le VRAI code du
+  serveur (`gpu_worker.music.run`, puis `gpu_worker.loop`), avec la même seconde graine ;
+- image : la carte occupée `IMAGE_SECONDS` (une vraie image en prend une vingtaine), ou la durée donnée dans le prompt
+  (`secondes=8`, pour occuper la carte à la demande de la recette), puis un PNG d'un pixel ;
+- transcription : au lieu de faster-whisper large-v3-turbo, `WHISPER_SECONDS` de calcul (p95 du banc du 26/12) et la
+  phrase `SAID` « entendue » ; le nom propre y est entendu `HEARD` (« Corantin ») et corrigé seulement si le joueur le
+  connaît, c'est-à-dire si un nom proche est dans le vocabulaire reçu, comme l'invite de Whisper (`initial_prompt`).
+
+Lancé avec le Python de rpg-table (numpy, FastAPI, uvicorn).
 
     pc_calcul.py <port> <journal.jsonl>
 
-Chaque appel à `/music` est noté dans le journal (`{"at", "seed", "prompt"}`, heure UTC en secondes) : la recette
-vérifie ainsi qu'aucune génération n'a lieu pendant une partie (MG-3).
+Chaque appel est noté dans le journal, heure UTC en secondes : `{"kind": "music", "at", "seed", "prompt"}` (la recette
+vérifie qu'aucune génération n'a lieu pendant une partie, MG-3), `{"kind": "image", "at", "end"}` et
+`{"kind": "transcribe", "at", "end", "lang", "vocabulary"}` (ordre de passage sur la carte, noms connus reçus) ;
+jamais l'audio.
 """
+import difflib
 import json
+import re
 import sys
 import tempfile
 import time
-from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import numpy as np
+import uvicorn
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "rpg-media" / "docker" / "gpu-worker"))
 from gpu_worker import loop, music  # noqa: E402
+from gpu_worker.app import LoopNotFound, create_app  # noqa: E402
 
 SEED_RETRY = 1_000_003  # même seconde graine que le serveur (gpu_worker/backend.py)
-MODEL = "ACE-Step/Ace-Step1.5 (simulé)"
+MODELS = {"music": "ACE-Step/Ace-Step1.5 (simulé)", "transcription": "large-v3-turbo (simulé)"}
+IMAGE_SECONDS = 2.0
+WHISPER_SECONDS = 0.65
+HEARD = "Corantin"
+SAID = {"fr": "Je demande au tavernier s'il a vu passer {name}.", "en": "I ask the innkeeper whether he saw {name}."}
+PNG = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+                    "1f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082")
 
 
 def synth(_model, prompt, bpm, seed):
@@ -48,47 +69,54 @@ def synth(_model, prompt, bpm, seed):
     return np.stack([left, 0.9 * left]), sr
 
 
-class Handler(BaseHTTPRequestHandler):
-    log_path: Path
+class Simulated:
+    """Moteur du serveur GPU (contrat de `create_app`) dont les modèles sont simulés ; chaque appel au journal."""
 
-    def log_message(self, *args):
-        pass
+    def __init__(self, journal: Path):
+        self.journal = journal
 
-    def reply(self, status, body, mime="application/json", headers=None):
-        self.send_response(status)
-        self.send_header("Content-Type", mime)
-        self.send_header("Content-Length", str(len(body)))
-        for name, value in (headers or {}).items():
-            self.send_header(name, value)
-        self.end_headers()
-        self.wfile.write(body)
+    def note(self, **entry):
+        with self.journal.open("a", encoding="utf-8") as out:
+            out.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
-    def do_GET(self):
-        if self.path != "/health":
-            return self.reply(404, b"{}")
-        self.reply(200, json.dumps({"status": "ok", "busy": False, "models": {"music": MODEL}}).encode())
+    def models(self):
+        return MODELS
 
-    def do_POST(self):
-        if self.path != "/music":
-            return self.reply(404, b"{}")
-        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
-        seed = int(body["seed"])
-        with self.log_path.open("a", encoding="utf-8") as log:
-            log.write(json.dumps({"at": time.time(), "seed": seed, "prompt": body["prompt"]}) + "\n")
+    def music(self, prompt, bpm, seed, lyrics=None, vocal_language=None):
+        if lyrics is not None:
+            raise RuntimeError("chansons non simulées")
+        self.note(kind="music", at=time.time(), seed=seed, prompt=prompt)
         with tempfile.TemporaryDirectory() as out:
-            job = {"prompt": body["prompt"], "bpm": body.get("bpm"), "seeds": [seed, (seed + SEED_RETRY) % 2**31],
-                   "out": out}
+            job = {"prompt": prompt, "bpm": bpm, "seeds": [seed, (seed + SEED_RETRY) % 2**31], "out": out}
             result = music.run(job, engine=(lambda: None, synth))
-            if result.get("error"):
-                return self.reply(409, json.dumps({"error": result["error"]}).encode())
-            audio = (Path(out) / "loop.wav").read_bytes()
-        headers = {"X-Music-Seed": str(result["seed"])}
-        headers.update({"X-Loop-" + name: f"{result[key]:.3f}" for name, key in (
-            ("Seconds", "duration_s"), ("Start", "start_s"), ("Cut", "cut_s"), ("Jump-Db", "jump_db"),
-            ("Similarity", "similarity"))})
-        self.reply(200, audio, "audio/wav", headers)
+            if result.get("error") == "loop_not_found":
+                raise LoopNotFound()
+            return (Path(out) / "loop.wav").read_bytes(), result
+
+    def image(self, prompt, width, height, seed):
+        start, asked = time.time(), re.search(r"secondes=([\d.]+)", prompt)
+        time.sleep(float(asked.group(1)) if asked else IMAGE_SECONDS)
+        self.note(kind="image", at=start, end=time.time())
+        return PNG
+
+    def decode(self, audio):
+        """Durée lue dans l'en-tête d'un WAV, sinon au débit par défaut de MediaRecorder (128 kbit/s) ; pas d'échantillons :
+        le modèle simulé n'écoute pas."""
+        if audio[:4] == b"RIFF" and audio[8:12] == b"WAVE":
+            rate, channels, bits = (int.from_bytes(audio[at:at + size], "little") for at, size in ((24, 4), (22, 2), (34, 2)))
+            return None, (len(audio) - 44) / max(1, rate * channels * bits // 8)
+        return None, len(audio) / 16000
+
+    def transcription_seconds(self):
+        return 1.0  # Whisper chargé, comme le vrai moteur
+
+    def transcribe(self, _samples, lang, vocabulary):
+        start = time.time()
+        time.sleep(WHISPER_SECONDS)
+        known = difflib.get_close_matches(HEARD, vocabulary, n=1, cutoff=0.8)
+        self.note(kind="transcribe", at=start, end=time.time(), lang=lang, vocabulary=vocabulary)
+        return SAID[lang].format(name=known[0] if known else HEARD)
 
 
 if __name__ == "__main__":
-    Handler.log_path = Path(sys.argv[2])
-    HTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
+    uvicorn.run(create_app(Simulated(Path(sys.argv[2]))), host="127.0.0.1", port=int(sys.argv[1]), log_level="warning")
