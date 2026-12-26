@@ -137,8 +137,9 @@ class Phone:
         self.context = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True,
                                            locale="fr-FR", permissions=["microphone"])
         self.page = self.context.new_page()
-        self.sent, self.errors = [], []
+        self.sent, self.errors, self.frames = [], [], []
         self.page.on("pageerror", lambda error: self.errors.append(str(error)))
+        self.page.on("websocket", lambda ws: ws.on("framesent", lambda payload: self.frames.append(str(payload))))
         self.page.on("request", lambda request: self.sent.append((time.monotonic(), request.method, request.url, request.post_data)))
         page = self.page
         page.goto(stack.urls["hub"] + "/login")
@@ -229,6 +230,7 @@ def test_1_un_nom_propre_connu_transcrit_en_moins_de_2_s_verifie_corrige_puis_re
     # Rien n'est parti au MJ IA avant la vérification ; l'audio est passé par la route de dictée, pas par la WebSocket.
     assert alice.requests("/actions") == []
     assert all(set(json.loads(body)) == {"lang", "audio"} for _, _, body in alice.requests("/transcription"))
+    assert alice.frames and not [f for f in alice.frames if re.search(r'"audio"|GkXf|T2dnUw|UklGR', f)]
     # Corrigée puis envoyée : le chemin du texte tapé (« Agir avec le MJ IA »).
     sentence.fill(SAID + " Discrètement.")
     with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/actions")) as answer:
@@ -287,7 +289,9 @@ def test_3_la_transcription_passe_avant_les_images_en_attente(stack):
     waiting.join()
     first, second = stack.pc_calls("image")[-2:]
     phrase = stack.pc_calls("transcribe")[-1]
+    arrived = [r["path"] for r in stack.pc_calls("request")[-3:]]
     assert body["text"] == SAID, body
+    assert arrived == ["/image", "/image", "/transcribe"], arrived  # l'image en attente était là avant la phrase
     assert first["end"] <= phrase["at"] < phrase["end"] <= second["at"], (first, phrase, second)
 
 
@@ -296,7 +300,7 @@ def test_4_carte_saturee_alice_prevenue_accepte_et_dave_refuse_rien_ne_sort(stac
     alice = state["alice"]
     page = alice.page
     before = len(stack.pc_calls("transcribe"))
-    busy = busy_card(stack, 12.0)
+    busy = busy_card(stack, 20.0)
     time.sleep(0.3)
     alice.hold()
     warning = page.get_by_role("alertdialog", name=WARNING)

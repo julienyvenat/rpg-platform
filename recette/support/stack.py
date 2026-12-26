@@ -178,8 +178,9 @@ class Stack:
 
     def _start_music_pc(self) -> None:
         # Le PC simulé ne sert ni voix ni image utile : sur cette pile, rpg-media enverrait aussi une image ou une voix
-        # demandée en `provider: "default"` au PC (`local-image`, `local-speech`), qui répondrait 404. Les services de
-        # la pile demandent les fournisseurs factices (gm_env) ; une nouvelle recette doit faire de même.
+        # demandée en `provider: "default"` au PC (`local-image`, `local-speech`), qui rendrait un PNG d'un pixel ou une
+        # erreur 500. Les services de la pile demandent les fournisseurs factices (gm_env) ; une nouvelle recette doit
+        # faire de même.
         token = "recette-sante-musique"  # gitleaks:allow (jeton de la pile locale, sans valeur)
         self.ports["pc"] = free_port()
         self.urls["pc"] = f"http://127.0.0.1:{self.ports['pc']}"

@@ -263,11 +263,14 @@ route de dictée de la table, comme le bouton micro. Partie au MJ IA : joueur1 n
 sa phrase ; elle revient en moins de 2 s avec « Corentin » bien orthographié, transcrite sans rien envoyer à l'extérieur,
 sans audio dans les événements (`saisie-vocale-nom-propre`). Corrigée (« Discrètement. »), elle part au MJ IA comme une
 action tapée et son tour aboutit (`saisie-vocale-mj-ia`). Chaque joueur accepte ou refuse le secours payant pour la
-séance, la table garde sa réponse ; un accord glissé dans la dictée par l'écran est refusé (`saisie-vocale-secours`).
+séance, la table garde sa réponse ; un accord glissé dans la dictée par l'écran est refusé (`saisie-vocale-secours`,
+joué sur la partie au MJ humain : un refus vaut pour toute la séance, l'avertissement doit encore apparaître à la partie
+au MJ IA).
 Pile locale : vrai fournisseur `local-whisper` de rpg-media et PC de calcul simulé (vrai serveur GPU, Whisper simulé qui
-n'orthographie bien « Corentin » que si le joueur le connaît). **Préprod** : le vrai Whisper sur le bip de la démo
-n'entend pas de voix, et sans PC la table répond 503 : `saisie-vocale-nom-propre` et `saisie-vocale-mj-ia` sont alors
-« à vérifier à la main » ; toute autre réponse est un échec. `saisie-vocale-ecoute` est toujours à la main : une vraie
+n'orthographie bien « Corentin » que si le joueur le connaît), pas de secours payant
+(`MEDIA_TRANSCRIPTION_EXTERNAL=off`) ; un 503 y est un échec ; une phrase lente est redite une fois. **Préprod** : le vrai
+Whisper sur le bip de la démo n'entend pas de voix, et sans PC la table répond 503 : `saisie-vocale-nom-propre` et
+`saisie-vocale-mj-ia` sont alors « à vérifier à la main » ; toute autre réponse est un échec. `saisie-vocale-ecoute` est toujours à la main : une vraie
 phrase avec « Corentin » sur un téléphone, et l'avertissement avant tout envoi à l'extérieur pendant une image en cours.
 Écran, carte saturée et aucun fichier audio, avec un vrai navigateur : [recette-saisie-vocale.md](recette-saisie-vocale.md).
 

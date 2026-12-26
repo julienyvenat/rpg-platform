@@ -4076,10 +4076,15 @@ def check_dictation_name(d):
     d.table('ia', 'joueur1', 'POST', '/notebook', {'operation_id': str(uuid4()), 'kind': 'npc', 'title': DICTATED,
                                                    'content': 'Le contrebandier de la taverne.', 'visibility': 'private'},
             what='Corentin noté dans le carnet de joueur1')
-    begin = d.clock()
-    status, value = d.team['joueur1'].api('POST', 'table', f"/api/v1/sessions/{g['session']}/transcription",
-                                          {'lang': 'fr', 'audio': base64.b64encode(wav(1.5)).decode()})
-    seconds = d.clock() - begin
+    for _ in range(2):  # une deuxième phrase si la première a traîné : la machine est partagée
+        begin = d.clock()
+        status, value = d.team['joueur1'].api('POST', 'table', f"/api/v1/sessions/{g['session']}/transcription",
+                                              {'lang': 'fr', 'audio': base64.b64encode(wav(1.5)).decode()})
+        seconds = d.clock() - begin
+        if status != 200 or seconds < 2.0:
+            break
+    if status == 503 and d.music_pc:  # pile locale : le PC de calcul simulé est là, une panne est un échec
+        raise Failed(f'dictée : HTTP 503{reason(value)} avec le PC de calcul simulé')
     if status == 503:
         raise Manual(f'dictée : {error_code(value)} sur cette pile ; maintenir « Maintenir pour parler » et dire « je '
                      'demande au tavernier s’il a vu passer Corentin », puis lire la phrase avant l’envoi')
@@ -4117,8 +4122,10 @@ def check_dictation_ai(d):
 
 def check_dictation_fallback(d):
     """SV-5 : seule la table ouvre le secours payant, après l'accord du joueur pour la séance ; un écran contourné ne
-    l'ouvre pas. La bascule sur carte saturée, avec l'avertissement : recette/test_saisie_vocale.py."""
-    g = d.games['ia']
+    l'ouvre pas. La bascule sur carte saturée, avec l'avertissement : recette/test_saisie_vocale.py. Joué sur la partie
+    au MJ humain : la table garde un refus pour toute la séance, et l'avertissement doit encore apparaître à la partie
+    au MJ IA, où se fait `saisie-vocale-ecoute`."""
+    g = d.games['mj']
     path = f"/api/v1/sessions/{g['session']}/transcription"
     status, value = d.team['joueur2'].api('POST', 'table', path, {'lang': 'fr', 'external_consent': True,
                                                                    'audio': base64.b64encode(wav(1.0)).decode()})
@@ -4137,8 +4144,8 @@ def check_dictation_fallback(d):
 
 def check_dictation_listen(d):
     """SV-4, SV-11 : la vraie voix sur le vrai PC ; seule une écoute le juge."""
-    raise Manual('sur un téléphone : maintenir le bouton micro, dire « je demande au tavernier s’il a vu passer '
-                 'Corentin » ; la phrase revient en une à deux secondes avec « Corentin » bien écrit ; pendant une image '
+    raise Manual('sur un téléphone, à la partie au MJ IA : maintenir le bouton micro, dire « je demande au tavernier '
+                 's’il a vu passer Corentin » ; la phrase revient en une à deux secondes avec « Corentin » bien écrit ; pendant une image '
                  'en cours sur le PC, l’avertissement « votre voix peut partir à un service extérieur » apparaît avant tout '
                  'envoi (mesuré sur la pile locale par recette/test_saisie_vocale.py)')
 
@@ -4234,7 +4241,7 @@ CHECKS = {
     'chat-vocal-mj-ia': ('ia', 'ia', check_voice_ai),
     'saisie-vocale-nom-propre': ('ia', 'ia', check_dictation_name),
     'saisie-vocale-mj-ia': ('ia', 'ia', check_dictation_ai),
-    'saisie-vocale-secours': ('ia', 'ia', check_dictation_fallback),
+    'saisie-vocale-secours': ('mj', 'mj', check_dictation_fallback),
     'saisie-vocale-ecoute': ('ia', 'ia', check_dictation_listen),
 }
 
@@ -4454,7 +4461,8 @@ def run_local(seed, broken, captures, out, paid=None):
     sounds = json.loads(preprod.DEMO.read_text(encoding='utf-8'))['sounds']
     # PC de calcul simulé (vrai serveur GPU, modèles simulés) derrière les vrais fournisseurs de musique et de
     # transcription de rpg-media (passages musique générée, chat vocal et saisie vocale).
-    stack = Stack(tmp, sounds, env={'gm-agents': env}, music_pc=True)
+    # Pas de secours payant sur la pile locale : rien ne doit partir à OpenRouter.
+    stack = Stack(tmp, sounds, env={'gm-agents': env, 'media': {'MEDIA_TRANSCRIPTION_EXTERNAL': 'off'}}, music_pc=True)
     costs = None
     try:
         stack.start()

@@ -3513,10 +3513,11 @@ class FakeDictation:
     """Dictée de la table (contrat rpg-table docs/saisie-vocale.md) : `answer` (statut et corps de la transcription),
     `slow` (secondes passées), `leak` (audio dans les événements), `lax` (accord glissé dans la dictée accepté)."""
 
-    def __init__(self, answer=None, slow=0.0, leak=False, lax=False):
+    def __init__(self, answer=None, slow=0.0, leak=False, lax=False, slow_once=False):
         self.answer = answer or (200, {'text': "Je demande au tavernier s'il a vu passer Corentin.", 'lang': 'fr',
                                        'provider': 'local-whisper', 'model': 'large-v3-turbo (simulé)', 'external': False})
         self.slow, self.leak, self.lax, self.now, self.notes, self.consents = slow, leak, lax, 0.0, [], {}
+        self.slow_once, self.dictations = slow_once, 0
 
     def member(self, role):
         world = self
@@ -3529,22 +3530,24 @@ class FakeDictation:
                 if path.endswith('/transcription/consent'):
                     if not isinstance(body.get('external'), bool):
                         return 422, {'error': {'code': 'validation_error'}}
-                    world.consents[role] = body['external']
+                    world.consents[(path.split('/')[4], role)] = body['external']
                     return 200, {'external': body['external']}
                 if path.endswith('/transcription'):
                     if 'external_consent' in body and not world.lax:
                         return 422, {'error': {'code': 'validation_error'}}
-                    world.now += world.slow
+                    world.dictations += 1
+                    world.now += 2.5 if world.slow_once and world.dictations == 1 else world.slow
                     return world.answer
                 return 200, {}
         return Member()
 
 
-def dictation_demo(**faults):
+def dictation_demo(local=False, **faults):
     world = FakeDictation(**faults)
-    d = demo(clock=lambda: world.now)
+    d = demo(clock=lambda: world.now, **({'music_pc': lambda: []} if local else {}))
     d.team = {role: world.member(role) for role in ('hote', 'joueur1', 'joueur2')}
     d.games['ia'] = {'gm': 'hote', 'players': ['joueur1', 'joueur2'], 'session': 'a', 'characters': {}}
+    d.games['mj'] = {'gm': 'mj', 'players': ['joueur1', 'joueur2'], 'session': 'm', 'characters': {}}
     d.events = lambda game, role, after=0: [{'type': 'chat.message', 'payload': {'text': 'UklGRiQ' if world.leak else 'ok'}}]
     return d, world
 
@@ -3558,7 +3561,10 @@ def test_la_phrase_dictee_revient_vite_avec_le_nom_connu_et_part_au_mj_ia_comme_
     monkeypatch.setattr(rd, 'ai_action', lambda d, role, text: sent.append((role, text)) or ('completed', ['…']))
     assert 'reçu par le MJ IA comme une action écrite' in rd.check_dictation_ai(d)
     assert sent == [('joueur1', "Je demande au tavernier s'il a vu passer Corentin. Discrètement.")]
-    for faults, message in (({'slow': 2.5}, 'revenue en 2.50 s'), ({'leak': True}, 'audio est gardé'),
+    d, world = dictation_demo(slow=0.5, slow_once=True)  # la première phrase a traîné : une deuxième
+    assert 'en 0.50 s' in rd.check_dictation_name(d) and world.dictations == 2
+    for faults, message in (({'slow': 2.5}, 'revenue en 2.50 s'), ({'local': True, 'answer': (503, {'error': {
+                                'code': 'transcription_unavailable'}})}, 'avec le PC de calcul simulé'), ({'leak': True}, 'audio est gardé'),
                             ({'answer': (200, {'text': 'Je demande s’il a vu passer Corantin.', 'model': 'x (simulé)',
                                                'external': False})}, 'mal orthographié'),
                             ({'answer': (200, {'text': 'Corentin', 'model': 'x', 'external': True})}, 'extérieur sans accord'),
@@ -3583,7 +3589,9 @@ def test_sans_pc_ou_avec_le_vrai_whisper_sur_un_bip_la_dictee_est_a_verifier_a_l
 def test_seule_la_table_garde_l_accord_du_secours_et_l_ecran_ne_peut_pas_le_glisser():
     d, world = dictation_demo()
     assert 'gardé par la table' in rd.check_dictation_fallback(d)
-    assert world.consents == {'joueur2': False, 'joueur1': False}  # l'accord de joueur1 retiré après la vérification
+    # Sur la séance au MJ humain, jamais celle au MJ IA où l'avertissement se vérifie à la main ; l'accord de joueur1
+    # retiré après la vérification.
+    assert world.consents == {('m', 'joueur2'): False, ('m', 'joueur1'): False}
     d, _ = dictation_demo(lax=True)
     with pytest.raises(rd.Failed, match='accord glissé'):
         rd.check_dictation_fallback(d)

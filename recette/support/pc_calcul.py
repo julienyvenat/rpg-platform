@@ -20,8 +20,8 @@ Lancé avec le Python de rpg-table (numpy, FastAPI, uvicorn).
 
 Chaque appel est noté dans le journal, heure UTC en secondes : `{"kind": "music", "at", "seed", "prompt"}` (la recette
 vérifie qu'aucune génération n'a lieu pendant une partie, MG-3), `{"kind": "image", "at", "end"}` et
-`{"kind": "transcribe", "at", "end", "lang", "vocabulary"}` (ordre de passage sur la carte, noms connus reçus) ;
-jamais l'audio.
+`{"kind": "transcribe", "at", "end", "lang", "vocabulary"}` (ordre de passage sur la carte, noms connus reçus), et
+l'arrivée de chaque demande d'image ou de transcription, `{"kind": "request", "at", "path"}` ; jamais l'audio.
 """
 import difflib
 import json
@@ -118,5 +118,18 @@ class Simulated:
         return SAID[lang].format(name=known[0] if known else HEARD)
 
 
+def serve(port: int, journal: Path):
+    backend = Simulated(journal)
+    app = create_app(backend)
+
+    @app.middleware("http")
+    async def arrival(request, call_next):
+        if request.url.path in ("/image", "/transcribe"):  # avant le verrou : l'ordre d'arrivée, pas de passage
+            backend.note(kind="request", at=time.time(), path=request.url.path)
+        return await call_next(request)
+
+    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+
+
 if __name__ == "__main__":
-    uvicorn.run(create_app(Simulated(Path(sys.argv[2]))), host="127.0.0.1", port=int(sys.argv[1]), log_level="warning")
+    serve(int(sys.argv[1]), Path(sys.argv[2]))
