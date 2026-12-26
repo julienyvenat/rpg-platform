@@ -172,6 +172,7 @@ class Demo:
         self.rng, self.prepare, self.broken, self.capture = random.Random(seed), prepare, broken, capture
         self.sleep, self.clock = sleep, clock
         self.games, self.log, self.results, self.step = {}, [], [], None
+        self.led = []  # (meneur, séance) des parties au MJ humain lancées par cette exécution, closes à la fin
 
     # ---- déroulé (PRS-18) ----
     def note(self, what, **data):
@@ -256,8 +257,9 @@ class Demo:
 
     def start_paused(self, game, path, body=None):
         """Démarrage d'une partie, au salon ou par l'assistant. Un MJ humain ne mène qu'une partie active (ART-10) : celles
-        des exécutions précédentes sont mises en pause, comme le propose le salon, puis le démarrage est rejoué. Il y en a
-        parfois des dizaines : la présence des joueurs, qui expire en 90 s, est renouvelée après chaque pause."""
+        déjà menées (exécution interrompue, partie créée à la main) sont mises en pause, comme le propose le salon, puis le
+        démarrage est rejoué. Il peut y en avoir plusieurs : la présence des joueurs, qui expire en 90 s, est renouvelée
+        après chaque pause."""
         owner, paused = self.games[game]['gm'], set()
         while True:
             status, started = self.team[owner].api('POST', 'hub', path, body)
@@ -274,8 +276,26 @@ class Demo:
         status, started = self.start_paused(game, f"/api/v1/games/{self.games[game]['session']}/start")
         if status not in (200, 201):
             raise Failed(f'démarrage de la partie : HTTP {status}{reason(started)}')
+        if gm_type == 'human':
+            self.led.append((self.games[game]['gm'], self.games[game]['session']))
         self.note('partie', game=game, gm_type=gm_type, players=len(players))
         return started
+
+    def close_games(self):
+        """Fin d'exécution : clôt les parties au MJ humain qu'elle a lancées. Laissées en pause, elles s'accumulent et le
+        hub relit la table de chacune à chaque démarrage du même MJ (ART-10, YVE-377). Une partie d'une autre exécution ou
+        créée à la main n'est jamais close. Un refus est signalé, sans changer le verdict."""
+        while self.led:
+            owner, session = self.led.pop(0)
+            path = f'/api/v1/sessions/{session}'
+            try:
+                self.team[owner].forget()  # le jeton porte la campagne de la partie
+                current = self.call(owner, 'GET', 'hub', f'{path}/context', what='contexte de la séance')['session']
+                if current['state'] == 'running':
+                    self.call(owner, 'PATCH', 'hub', path, {'expected_version': current['version'], 'state': 'closed'},
+                              what='clôture de la séance')
+            except (Failed, RuntimeError, KeyError, TypeError, ValueError, OSError) as error:
+                print(f'partie {session} non close en fin de démo : {error}', file=sys.stderr)
 
     def character_id(self, game, role):
         return self.games[game]['characters'][role].split('/', 1)[1]
@@ -530,6 +550,7 @@ def launch_new_host(d, body, what):
     status, view = d.start_paused('parcours', '/api/v1/onboarding/launch', body)
     if status != 200:
         raise Failed(f'{what} : HTTP {status}{reason(view)}')
+    d.led.append((d.games['parcours']['gm'], d.games['parcours']['session']))
     return view
 
 
@@ -3042,7 +3063,10 @@ def local_capture(stack, folder):
 def play(team, demo, seed, *, slugs, prepare, broken=None, capture=None, sleep=time.sleep, clock=time.monotonic):
     d = Demo(team, demo, seed, slugs=slugs, prepare=prepare, broken=broken, capture=capture, sleep=sleep, clock=clock)
     enabled = {p['id']: p['enabled'] for p in demo['passages']}
-    d.run_steps(checklist(), enabled)
+    try:
+        d.run_steps(checklist(), enabled)
+    finally:
+        d.close_games()
     return d
 
 

@@ -198,8 +198,10 @@ Phare, un MJ humain, crée la partie ; quatre joueurs suivent le lien d'invitati
 barre (3 personnages sur 4, « Lancer la partie » refusé), puis le lancement une fois tout prêt, chronométré : échec
 au-delà de 15 minutes (CDC, § 7). Une partie de la recette laissée ouverte par une exécution interrompue est d'abord
 lancée « quand même », pour clore l'assistant, puis le parcours est rejoué en entier ; toute autre partie de l'assistant
-de `preprod-hote` fait échouer l'étape sans être touchée. Chaque exécution laisse une partie lancée de plus à
-`preprod-hote` et quatre personnages prêts aux joueurs, comme les autres mises en place. La préprod ne crée aucun compte
+de `preprod-hote` fait échouer l'étape sans être touchée. À la fin, même en échec, la démo
+clôt les parties au MJ humain qu'elle a lancées (celle-ci comprise) : laissées en pause, elles ralentiraient chaque
+démarrage suivant. Une partie qu'elle n'a pas lancée est mise en pause si elle gêne, jamais close.
+Chaque exécution laisse quatre personnages prêts aux joueurs. La préprod ne crée aucun compte
 (`preprod verify`) : de l'inscription à l'assistant, c'est le test navigateur du hub
 (`tests/test_parcours_hote_browser.py`). Sur la pile locale : `admin` et `alice`, `bob`, `carol`, `dave` ; 9 s mesurées.
 
