@@ -78,6 +78,15 @@ le collecteur, les sept services et le hub), `alertes` (sortie vers `api.pushove
   Aucun service, secret ni variable nouveaux. Pour chanter, le serveur du **PC à GTX 1080** doit être reconstruit depuis
   rpg-media (`docker/gpu-worker`, route `/music` avec paroles) ; un serveur plus ancien refuse la chanson
   (`provider_unavailable`), les morceaux instrumentaux continuent.
+- **Saisie vocale** (lot 1) : rpg-media transcrit une phrase dictée avec Whisper sur le **PC à GTX 1080**
+  (`POST /api/v1/transcriptions`, appelée par la table seulement ; contrat : `docs/transcription.md` de rpg-media). C'est
+  synchrone et sans job : l'audio reste en mémoire et n'est jamais écrit. Sur le PC, le serveur passe la transcription
+  avant les images et les voix en attente. Il faut **reconstruire** le serveur depuis rpg-media (`docker/gpu-worker`,
+  faster-whisper et ~1,6 Go de poids au premier démarrage). Un serveur plus ancien répond `transcription_unavailable`,
+  et le joueur garde la reconnaissance du navigateur ou le clavier. Aucun service, secret, migration ni variable
+  obligatoire nouveaux. `MEDIA_TRANSCRIPTION_TIMEOUT` (4),
+  `MEDIA_TRANSCRIPTION_PER_MINUTE` (20) et `MEDIA_TRANSCRIPTION_PROVIDER` (`local`, ou `fake` sur une pile de test sans
+  carte) restent à leur défaut.
 - **Temps réel** : WebSocket de la table `/api/v1/sessions/{id}/ws`.
 - **Chat vocal** (CDC Chat vocal, lot 0) : le son passe directement d'un navigateur à l'autre (WebRTC, chiffré
   DTLS-SRTP) ; la table ne fait que relayer la signalisation par sa WebSocket et n'enregistre rien. Quand la connexion
