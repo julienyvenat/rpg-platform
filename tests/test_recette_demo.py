@@ -1039,8 +1039,9 @@ def test_du_toit_la_magicienne_voit_par_dessus_la_palissade_pas_par_dessus_le_mu
 class FakeOnboardingHub:
     """Assistant « Préparer ta première partie » du hub (docs/onboarding.md) : choix, partie, lien, barre, lancement."""
 
-    def __init__(self, leftover=None, launch_early=False):
+    def __init__(self, leftover=None, launch_early=False, running=()):
         self.calls, self.seated, self.joined, self.launch_early = [], {}, set(), launch_early
+        self.running = list(running)  # parties à MJ humain déjà menées par l'hôte, table en marche (ART-10)
         self.view = {'status': 'done', 'session_id': None, 'game': None}
         if leftover is not None:  # assistant resté ouvert sur une partie, deux joueurs déjà assis
             self.view = {'status': 'active', 'session_id': 'session/s-old', 'game': {**self.lobby('s-old'), **leftover}}
@@ -1105,8 +1106,16 @@ class FakeOnboardingHub:
                 return 409, {'error': {'code': 'conflict', 'message': 'x'}}
             if not self.progress()['all_ready'] and not (body or {}).get('anyway') and not self.launch_early:
                 return 409, {'error': {'code': 'conflict', 'message': 'conflict', 'details': [{'code': 'not_ready'}]}}
+            if self.running:  # Games.single_active : une seule partie active par MJ humain
+                return 409, {'error': {'code': 'conflict', 'message': 'conflict', 'details': [
+                    {'code': 'gm_game_active', 'session_id': self.running[0], 'name': 'Le Phare des Brumes'}]}}
+            self.running.append(self.view['session_id'])
             self.view['status'], self.view['game'] = 'done', {**self.view['game'], 'state': 'running'}
             return self.shown()
+        if method == 'POST' and path.startswith('/api/v1/games/') and path.endswith('/pause'):
+            assert role == 'hote'
+            self.running.remove('session/' + path.split('/')[4])
+            return 200, {'paused': True}
         if path == '/api/v1/join':
             assert body['token'] == 'jeton-' + self.view['session_id'].split('/')[1]
             self.joined.add(role)
@@ -1158,8 +1167,20 @@ def test_une_partie_laissee_par_une_execution_interrompue_est_close_puis_le_parc
     observed = rd.check_new_host(new_host_demo(hub))
     assert 'close avant' in observed and '3 personnages sur 4' in observed and hub.view['status'] == 'done'
     launches = [(r, b) for r, m, p, b in hub.calls if p == '/api/v1/onboarding/launch']
-    assert launches == [('hote', {'anyway': True}), ('hote', {}), ('hote', {})]  # la reste, puis 3 sur 4, puis prête
+    # Le reste, puis 3 sur 4, puis prête : refusée tant que le reste, lancé pour le clore, est actif ; rejouée après pause.
+    assert launches == [('hote', {'anyway': True}), ('hote', {}), ('hote', {}), ('hote', {})]
+    assert [p for r, m, p, b in hub.calls if p.endswith('/pause')] == ['/api/v1/games/s-old/pause']
     assert [p for r, m, p, b in hub.calls if p == '/api/v1/onboarding/game'] == ['/api/v1/onboarding/game']
+
+
+@pytest.mark.parametrize('leftover', [None, {}])
+def test_le_nouvel_hote_met_en_pause_la_partie_encore_active_d_une_demo_precedente(leftover):
+    """YVE-377 : l'hôte menait encore la partie d'une démo passée ; le hub refusait le lancement (409 gm_game_active)."""
+    hub = FakeOnboardingHub(leftover=leftover, running=['session/s-passee'])
+    assert 'partie lancée' in rd.check_new_host(new_host_demo(hub))
+    paused = [p for r, m, p, b in hub.calls if p.endswith('/pause')]
+    assert paused == ['/api/v1/games/s-passee/pause'] + (['/api/v1/games/s-old/pause'] if leftover is not None else [])
+    assert hub.running == ['session/s-new']
 
 
 @pytest.mark.parametrize('foreign', [{'gm_type': 'ai'}, {'state': 'closed'}, {'universe_ref': 'codex:universe/autre'},

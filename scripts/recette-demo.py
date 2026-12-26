@@ -535,19 +535,22 @@ class Demo:
         self.games[game] = self.open_game(owner, gm_type, players, self.slugs[game])
         return self.start_game(game, gm_type)
 
-    def start_game(self, game, gm_type):
-        owner, session = self.games[game]['gm'], self.games[game]['session']
+    def start_paused(self, owner, path, body=None):
+        """Démarrage d'une partie, au salon ou par l'assistant. Un MJ humain ne mène qu'une partie active (ART-10) : celles
+        des exécutions précédentes sont mises en pause, comme le propose le salon, puis le démarrage est rejoué."""
         paused = set()
         while True:
-            status, started = self.team[owner].api('POST', 'hub', f'/api/v1/games/{session}/start')
+            status, started = self.team[owner].api('POST', 'hub', path, body)
             other = active_game(status, started)
-            # Un MJ humain ne mène qu'une partie active (ART-10) : celles des exécutions précédentes sont mises en pause,
-            # comme le propose le salon, puis le démarrage est rejoué.
             if not other or other in paused or len(paused) >= MAX_PAUSED:
-                break
+                return status, started
             self.call(owner, 'POST', 'hub', f"/api/v1/games/{other.removeprefix('session/')}/pause",
                       what='mise en pause de la partie déjà menée')
             paused.add(other)
+
+    def start_game(self, game, gm_type):
+        owner, session = self.games[game]['gm'], self.games[game]['session']
+        status, started = self.start_paused(owner, f'/api/v1/games/{session}/start')
         if status not in (200, 201):
             raise Failed(f'démarrage de la partie : HTTP {status}{reason(started)}')
         self.note('partie', game=game, gm_type=gm_type, players=len(self.games[game]['players']))
@@ -796,6 +799,13 @@ def seat_new_host_players(d, game, before_last=None):
     return characters
 
 
+def launch_new_host(d, body, what):
+    status, view = d.start_paused('hote', '/api/v1/onboarding/launch', body)
+    if status != 200:
+        raise Failed(f'{what} : HTTP {status}{reason(view)}')
+    return view
+
+
 def finish_leftover(d, game):
     """Partie laissée par une exécution interrompue : lancée « quand même » pour clore l'assistant, qui repart alors de
     zéro. Une autre partie (essai à la main de l'assistant avec ce compte) n'est jamais touchée."""
@@ -807,8 +817,7 @@ def finish_leftover(d, game):
         raise Failed(f"l'assistant de {d.team['hote'].name} tient une partie qui n'est pas celle de la recette "
                      f"({game.get('name')}, {game.get('state')}) : la terminer ou la lancer quand même, puis rejouer")
     seat_new_host_players(d, game)
-    d.call('hote', 'POST', 'hub', '/api/v1/onboarding/launch', {'anyway': True},
-           what="lancement de la partie d'une exécution interrompue")
+    launch_new_host(d, {'anyway': True}, "lancement de la partie d'une exécution interrompue")
     d.call('hote', 'POST', 'hub', '/api/v1/onboarding', what="réouverture de l'assistant")
 
 
@@ -849,7 +858,7 @@ def check_new_host(d):
     bar = progress()
     if not (bar['all_ready'] and bar['can_launch']):
         raise Failed(f"« Lancer la partie » éteint avec 4 joueurs prêts : {bar}")
-    done = d.call(host, 'POST', 'hub', '/api/v1/onboarding/launch', {}, what='lancement de la partie')
+    done = launch_new_host(d, {}, 'lancement de la partie')
     if done['status'] != 'done' or (done.get('game') or {}).get('state') != 'running':
         raise Failed(f"partie non lancée : assistant {done['status']}, partie {(done.get('game') or {}).get('state')}")
     seconds = d.clock() - begin
