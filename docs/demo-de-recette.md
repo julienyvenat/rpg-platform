@@ -274,6 +274,24 @@ Whisper sur le bip de la démo n'entend pas de voix, et sans PC la table répond
 phrase avec « Corentin » sur un téléphone, et l'avertissement avant tout envoi à l'extérieur pendant une image en cours.
 Écran, carte saturée et aucun fichier audio, avec un vrai navigateur : [recette-saisie-vocale.md](recette-saisie-vocale.md).
 
+**Dessin et pointeur** (passage `dessin`, YVE-407, CDC Dessin et pointeur partagé ; contrat : `docs/drawing.md` de
+rpg-table). Joué juste après `sentier-brouillard` : le brouillard est levé autour des pions et la carte n'a pas encore de
+murs. Les écrans sont des navigateurs (connexion unique, « Rejoindre la session ») et une télé appairée, par WebSocket ;
+la session de la table suit la dernière partie ouverte, chaque navigateur y entre à nouveau en changeant de partie.
+Partie au MJ humain : chacun a sa couleur, la télé aucune ; cinq pointages de joueur1 arrivent chez joueur2, le MJ et la
+télé, dans sa couleur, en moins de 150 ms (médiane) ; son tracé en cours et sa flèche arrivent en direct ; passées 8 s,
+la flèche ne s'épingle plus (`dessin-pointeur`). Partie au MJ IA : l'hôte pose le pion de joueur1 (le plan nomme son
+auteur par ce pion), joueur1 trace un contournement, joueur2 l'épingle, il reste au-delà de 8 s ; joueur2 annonce « le
+plan » au MJ IA, qui lit les dessins épinglés, pointe où mène la flèche et cite le plan de joueur1 (`dessin-plan-mj-ia` ;
+le faux fournisseur de gm-agents le fait quand un joueur parle du plan, Claude par son outil `gm_drawings`). Sous le
+brouillard, joueur1 reçoit le même refus `hidden_area` sur la case de Gwen et sur une case vide, rien n'arrive chez
+joueur2 ni sur la télé, l'identifiant refusé reste libre ; le MJ pointe partout (`dessin-brouillard`). Le cercle privé
+épinglé du MJ n'arrive ni chez un joueur ni sur la télé (direct, `GET /drawings`, vue télé, instantané à la reconnexion)
+jusqu'à « Montrer au groupe » (`dessin-prive-mj`). « Tout effacer » vide chaque écran ; dessin coupé, joueur1 ne pointe
+ni ne trace (`drawing_disabled`), le MJ si ; rouvert, il pointe à nouveau (`dessin-effacer-couper`). `dessin-au-doigt`
+est toujours à la main : téléphone de 390 px, appui long, flèche au doigt sans déplacer de jeton, couleurs, FR + EN
+(couverts aussi par les tests navigateur de rpg-table).
+
 ## Nouvel hôte de bout en bout (lot 7)
 
 L'étape `arrivee-nouvel-hote` joue le parcours de l'hôte du hub (`docs/onboarding.md` du hub, lots 3 et 6) avant la
