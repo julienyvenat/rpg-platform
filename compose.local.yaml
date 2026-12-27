@@ -76,7 +76,7 @@ services:
       - *local-ca-mount
       - type: bind
         source: ./.local/tls/ca-bundle.pem
-        target: ${LOCAL_CERTIFI_MEDIA:-/usr/local/lib/python3.10/site-packages/certifi/cacert.pem}
+        target: ${LOCAL_CERTIFI_MEDIA:-/usr/local/lib/python3.12/site-packages/certifi/cacert.pem}
         read_only: true
         bind:
           create_host_path: false
@@ -90,7 +90,7 @@ services:
       - *local-ca-mount
       - type: bind
         source: ./.local/tls/ca-bundle.pem
-        target: ${LOCAL_CERTIFI_CHARACTERS:-/usr/local/lib/python3.10/site-packages/certifi/cacert.pem}
+        target: ${LOCAL_CERTIFI_CHARACTERS:-/usr/local/lib/python3.12/site-packages/certifi/cacert.pem}
         read_only: true
         bind:
           create_host_path: false
@@ -118,7 +118,7 @@ services:
       - *local-ca-mount
       - type: bind
         source: ./.local/tls/ca-bundle.pem
-        target: ${LOCAL_CERTIFI_GM_AGENTS:-/usr/local/lib/python3.10/site-packages/certifi/cacert.pem}
+        target: ${LOCAL_CERTIFI_GM_AGENTS:-/usr/local/lib/python3.12/site-packages/certifi/cacert.pem}
         read_only: true
         bind:
           create_host_path: false
