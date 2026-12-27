@@ -803,9 +803,11 @@ def turn_error(d, game, action, after):
     except Exception:  # noqa: BLE001 - diagnostic au mieux : jamais à la place du statut du tour
         frames = []
     found = reason(frames[-1]) if frames else ''
-    error = frames[-1].get('error') if frames else None
-    if found and isinstance(error, dict) and error_code(frames[-1]) != error.get('code'):
-        found += f' ; raison {str(error_code(frames[-1]))[:64]}'
+    error = frames[-1].get('error') if found and isinstance(frames[-1], dict) else None
+    details = error.get('details') if isinstance(error, dict) else None
+    cause = error_code(frames[-1]) if isinstance(details, list) else None
+    if cause and cause != error.get('code'):
+        found += f' ; raison {str(cause)[:64]}'
     return found or (f" ({action['error_code']})" if action.get('error_code') else '')
 
 

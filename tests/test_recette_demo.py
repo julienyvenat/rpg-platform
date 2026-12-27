@@ -1305,6 +1305,21 @@ def test_un_tour_du_mj_ia_en_echec_dit_pourquoi(frame, gm, expected):
         rd.check_narration(d)
 
 
+@pytest.mark.parametrize('data, expected', [
+    ('Agent turn failed', ' (conflict)'),
+    (['x'], ' (conflict)'),
+    ({'error': {'code': 'service_unavailable', 'message': 'm', 'details': 5}}, ' (service_unavailable : m)'),
+    ({'error': {'code': 'service_unavailable', 'message': 'm', 'details': ['x']}}, ' (service_unavailable : m)'),
+    ({'error': 'boom'}, ' (conflict)'),
+])
+def test_une_trame_d_erreur_mal_formee_ne_remplace_pas_le_statut_du_tour(data, expected):
+    """YVE-487 : la raison est un diagnostic au mieux, jamais une exception à la place du statut du tour."""
+    d = demo()
+    d.games['ia'] = {'gm': 'hote'}
+    d.events = lambda game, role, after=0: [{'type': 'agent.error', 'payload': {'data': data}}]
+    assert rd.turn_error(d, 'ia', {'error_code': 'conflict'}, 0) == expected
+
+
 def test_une_erreur_d_un_service_donne_son_identifiant_de_requete_pour_ses_journaux():
     """YVE-289 : « HTTP 409 (conflict : conflict) » sans plus ; l'identifiant retrouve la requête dans les journaux."""
     value = {'error': {'code': 'conflict', 'message': 'conflict'}, 'request_id': '3dc648c3-babf-4496-a058-0dc6d5b5fa2a'}
