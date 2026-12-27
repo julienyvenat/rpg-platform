@@ -3710,13 +3710,16 @@ class FakeDrawing:
     """Dessin et pointeur partagé de la table (contrat rpg-table docs/drawing.md), avec des défauts à la demande : `slow`
     (le pointage arrive en 200 ms), `slow_tv` (sur la télé seulement), `slow_stroke` (le tracé en cours), `fog_leak` (pointage accepté sous le brouillard), `tells` (refus différent sur une
     case occupée), `leak_private` (dessin privé envoyé à tous), `no_expire` (l'éphémère reste), `no_clear` (« Tout
-    effacer » oublie les épinglés), `no_cut` (dessin coupé sans effet), `ai_silent` (le MJ IA ne lit pas le plan)."""
+    effacer » oublie les épinglés), `no_cut` (dessin coupé sans effet), `ai_silent` (le MJ IA ne lit pas le plan),
+    `refused_broadcast` (trait refusé sous le brouillard mais diffusé aux autres), `stroke_spike` (un seul tracé en
+    retard), `late_ready` (instantané et session.ready au deuxième relevé). Une connexion non lue pendant un tour du MJ IA
+    est fermée (uvicorn : ping sans réponse)."""
     COLORS = {'joueur1': '#e07a5f', 'joueur2': '#3d85c6', 'mj': '#9b59b6'}
     GWEN = (16, 3)
 
     def __init__(self, **faults):
         self.faults, self.sockets, self.drawings, self.enabled, self.detached = faults, [], {}, True, 0
-        self.present, self.placed = set(), False
+        self.present, self.placed, self.reads, self.strokes = set(), False, [], 0
 
     @staticmethod
     def fogged(x, y):
@@ -3756,6 +3759,10 @@ class FakeDrawing:
                 return refuse('drawing_disabled')
             cells = [(int(p['x']), int(p['y'])) for p in (payload.get('points') or [payload])]
             if any(self.fogged(*c) for c in cells) and not self.faults.get('fog_leak'):
+                if self.faults.get('refused_broadcast') and kind == 'drawing.create':
+                    for other in self.sockets:
+                        if other is not sock:
+                            other.inbox.append({'type': 'drawing.created', 'payload': dict(payload)})
                 return refuse('hidden_token' if self.faults.get('tells') and self.GWEN in cells else 'hidden_area')
         if kind.startswith('drawing.') and 'drawing_id' in payload:
             try:
@@ -3767,6 +3774,7 @@ class FakeDrawing:
                 other.inbox.append({'type': 'pointer.shown', 'payload': {
                     'author_sub': 'user/' + sock.who, 'color': self.COLORS[sock.who], 'x': payload['x'], 'y': payload['y']}})
         elif kind == 'drawing.stroke':
+            self.strokes += 1
             for other in self.sockets:
                 if other is not sock:
                     other.inbox.append({'type': 'drawing.stroke', 'payload': {**payload, 'author_sub': 'user/' + sock.who}})
@@ -3794,6 +3802,10 @@ class FakeDrawing:
             item['visibility'] = 'shared'
             ack({'drawing': self.public(payload['drawing_id'])})
             self.send_to(item, 'drawing.pinned', self.public(payload['drawing_id']))
+        elif kind == 'drawing.delete':
+            if self.drawings.pop(payload['drawing_id'], None) is None:
+                return refuse('drawing_not_found')
+            ack({'drawing_id': payload['drawing_id']})
         elif kind == 'drawing.clear':
             if not self.faults.get('no_clear'):
                 self.drawings.clear()
@@ -3820,10 +3832,14 @@ class FakeDrawing:
                 return rid
 
             def frames(self, seconds=2.0):
+                world.reads.append(self)
+                if world.faults.get('late_ready') and world.reads.count(self) == 1:
+                    return []
                 found, self.inbox = self.inbox, []
                 kinds = {f['type'] for f in found}
                 if ('pointer.shown' in kinds and (world.faults.get('slow') or world.faults.get('slow_tv') and self.kind == 'tv')
-                        or 'drawing.stroke' in kinds and world.faults.get('slow_stroke')):
+                        or 'drawing.stroke' in kinds and (world.faults.get('slow_stroke')
+                                                          or world.faults.get('stroke_spike') and world.strokes == 1)):
                     import time
                     time.sleep(0.2)
                 return found
@@ -3843,7 +3859,10 @@ class FakeDrawing:
             if game not in self.present:  # la table refuse le pion d'un joueur que le hub ne voit plus (90 s)
                 raise rd.Failed('POST table /tokens : HTTP 422 (validation_error)')
             self.placed = True
-            return {}
+            return {'id': 'token/5d0c5e1a-0000-4000-8000-000000000001'}
+        if path.startswith('/tokens/') and method == 'DELETE':
+            self.placed = 'removed'
+            return None
         if path.startswith('/drawings'):
             kind = 'tv' if 'view=tv' in path else 'gm' if role == 'mj' else 'player'
             return {'items': [self.public(i) for i, v in self.drawings.items()
@@ -3864,6 +3883,13 @@ class FakeDrawing:
         end = plan[0]['points'][-1]
         for sock in self.sockets:
             sock.inbox.append({'type': 'pointer.shown', 'payload': {'author_sub': 'service/gm-agents', 'x': end['x'], 'y': end['y']}})
+        import time
+        reads, until = len(self.reads), time.monotonic() + 1  # un tour long : l'écran du joueur doit être servi pendant
+        while len(self.reads) == reads and time.monotonic() < until:
+            time.sleep(0.01)
+        for sock in self.sockets:
+            if len(self.reads) == reads:  # ping sans réponse : uvicorn ferme la connexion (1011)
+                sock.inbox, sock.closed = [], 1011
         return 'completed', ['Brunhild agit sans hésiter. Brunhild suit le plan épinglé sur la carte par joueur1 : une flèche.']
 
     def nav(self, role):
@@ -3920,12 +3946,49 @@ def test_le_pointage_et_la_fleche_arrivent_chez_tous_dans_sa_couleur_puis_la_fle
     assert 'trois couleurs distinctes' in observed and 'drawing_not_found' in observed
     assert world.sockets == [] and world.detached == 1  # écrans fermés, télé détachée
     for fault, message in (('slow', 'pointage chez .* \\(médiane de 5\\)'), ('slow_tv', 'pointage chez tele'),
-                           ('slow_stroke', 'tracé en cours de joueur1 chez les autres en'),
+                           ('slow_stroke', 'tracé en cours de joueur1 chez .* \\(médiane de 5\\)'),
                            ('no_expire', 'accepté \\(drawing_not_found attendu\\)')):
         d, world = drawing_demo(monkeypatch, **{fault: True})
         with pytest.raises(rd.Failed, match=message):
             rd.check_drawing_live(d)
         assert world.sockets == [] and world.detached == 1
+    d, world = drawing_demo(monkeypatch, stroke_spike=True)  # un seul pic ne fait pas échouer : médiane de 5 tracés
+    assert 'tracés en cours reçus en' in rd.check_drawing_live(d) and world.strokes == 5
+    d, _ = drawing_demo(monkeypatch, late_ready=True)  # NAS chargé : l'instantané n'est pas là au premier relevé
+    assert 'trois couleurs distinctes' in rd.check_drawing_live(d)
+
+
+def test_les_echecs_du_dessin_ne_recopient_ni_auteur_ni_session(monkeypatch):
+    d, world = drawing_demo(monkeypatch)
+    command = world.command
+
+    def wrong_color(sock, rid, kind, payload):  # le pointage arrive sans la couleur de son auteur
+        command(sock, rid, kind, payload)
+        for frame in [f for other in world.sockets for f in other.inbox if f['type'] == 'pointer.shown']:
+            frame['payload']['color'] = '#000000'
+    world.command = wrong_color
+    with pytest.raises(rd.Failed, match='sans sa couleur') as failed:
+        rd.check_drawing_live(d)
+    d, world = drawing_demo(monkeypatch)
+    world.public = lambda ident, public=world.public: {**public(ident), 'pinned': False, 'session_id': 'session/s'}
+    with pytest.raises(rd.Failed, match='sans rester à joueur1') as plan:
+        rd.check_drawing_plan(d)
+    for message in (str(failed.value), str(plan.value)):
+        assert 'user/' not in message and 'session/' not in message
+
+
+def test_un_navigateur_qui_n_a_pas_pu_rejoindre_entre_a_nouveau(monkeypatch):
+    d, world = drawing_demo(monkeypatch)
+    rd.drawing_navs(d, 'mj', ['joueur1'])
+    nav = d.drawing_navs['joueur1']
+    nav.join = lambda session: False
+    with pytest.raises(rd.Failed, match='Rejoindre la session'):
+        rd.drawing_navs(d, 'ia', ['joueur1'])
+    entered = []
+    nav.enter = lambda session: entered.append(session) or 200
+    nav.join = lambda session: True
+    rd.drawing_navs(d, 'mj', ['joueur1'])
+    assert entered == ['s']  # la session de la table a suivi la partie ia : il entre à nouveau à la partie mj
 
 
 def test_le_plan_epingle_reste_et_le_mj_ia_le_lit_pointe_et_le_cite(monkeypatch):
@@ -3937,7 +4000,8 @@ def test_le_plan_epingle_reste_et_le_mj_ia_le_lit_pointe_et_le_cite(monkeypatch)
     with pytest.raises(rd.Failed, match='pointage du MJ IA'):
         rd.check_drawing_plan(d)
     d, world = drawing_demo(monkeypatch, no_token=True)  # démo complète : le pion est posé après plus de 90 s sans présence
-    assert 'pointe en (9.5, 3.5)' in rd.check_drawing_plan(d) and world.placed
+    assert 'pointe en (9.5, 3.5)' in rd.check_drawing_plan(d)
+    assert world.placed == 'removed' and world.drawings == {}  # plan et pion retirés de la partie ia en fin de passage
     d, _ = drawing_demo(monkeypatch, no_expire=True)  # le plan n'a besoin que d'un épinglé : l'éphémère n'y est pas testé
     assert 'toujours là après 8 s' in rd.check_drawing_plan(d)
 
@@ -3945,7 +4009,8 @@ def test_le_plan_epingle_reste_et_le_mj_ia_le_lit_pointe_et_le_cite(monkeypatch)
 def test_rien_ne_se_pointe_ni_ne_se_dessine_sous_le_brouillard_et_le_refus_ne_trahit_rien(monkeypatch):
     d, _ = drawing_demo(monkeypatch)
     assert 'même refus (hidden_area' in rd.check_drawing_fog(d)
-    for fault, message in (('fog_leak', 'case de Gwen : accepté'), ('tells', 'hidden_token \\(hidden_area attendu\\)')):
+    for fault, message in (('fog_leak', 'case de Gwen : accepté'), ('tells', 'hidden_token \\(hidden_area attendu\\)'),
+                           ('refused_broadcast', 'pointage ou trait refusé reçu par : \\[.joueur2., .tele.\\]')):
         d, world = drawing_demo(monkeypatch, **{fault: True})
         with pytest.raises(rd.Failed, match=message):
             rd.check_drawing_fog(d)
