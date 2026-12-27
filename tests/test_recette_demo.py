@@ -30,7 +30,7 @@ DEMO = {'scenario': 'scenario/phare-des-brumes',
                      for p in ('arrivee', 'garde-fous', 'taverne', 'sentier', 'porte', 'combat', 'effets-de-combat', 'butin',
                                'inventaire-de-groupe', 'vision', 'hauteur', 'xp', 'fin', 'tables-aleatoires', 'carnet',
                                'exports-pdf', 'jets-un-clic', 'carte-du-monde', 'ecran-salle', 'observateur', 'musique-generee',
-                               'chat-vocal', 'saisie-vocale', 'pupitre')]}
+                               'chat-vocal', 'saisie-vocale', 'dessin', 'pupitre')]}
 
 
 def demo(**kw):
@@ -3702,3 +3702,246 @@ def test_seule_la_table_garde_l_accord_du_secours_et_l_ecran_ne_peut_pas_le_glis
     d, _ = dictation_demo(lax=True)
     with pytest.raises(rd.Failed, match='accord glissé'):
         rd.check_dictation_fallback(d)
+
+
+# ------------------------------------------------------------------------------------------------ dessin et pointeur
+class FakeDrawing:
+    """Dessin et pointeur partagé de la table (contrat rpg-table docs/drawing.md), avec des défauts à la demande : `slow`
+    (le pointage arrive en 200 ms), `fog_leak` (pointage accepté sous le brouillard), `tells` (refus différent sur une
+    case occupée), `leak_private` (dessin privé envoyé à tous), `no_expire` (l'éphémère reste), `no_clear` (« Tout
+    effacer » oublie les épinglés), `no_cut` (dessin coupé sans effet), `ai_silent` (le MJ IA ne lit pas le plan)."""
+    COLORS = {'joueur1': '#e07a5f', 'joueur2': '#3d85c6', 'mj': '#9b59b6'}
+    GWEN = (16, 3)
+
+    def __init__(self, **faults):
+        self.faults, self.sockets, self.drawings, self.enabled, self.detached = faults, [], {}, True, 0
+
+    @staticmethod
+    def fogged(x, y):
+        return not (0 <= x < 12 and 3 <= y < 7)
+
+    def visible(self, item, who, kind):
+        if item['visibility'] == 'private' and not self.faults.get('leak_private'):
+            return who == item['author']
+        return True
+
+    def send_to(self, item, kind_, payload):
+        for sock in self.sockets:
+            if self.visible(item, sock.who, sock.kind):
+                sock.inbox.append({'type': kind_, 'payload': payload})
+
+    def public(self, ident):
+        item = self.drawings[ident]
+        body = {'drawing_id': ident, 'author_sub': 'user/' + item['author'], 'color': self.COLORS[item['author']],
+                'shape': item['shape'], 'points': item['points'], 'pinned': item['pinned'], 'visibility': item['visibility']}
+        return body if item['pinned'] else body | {'expires_in_ms': 8000}
+
+    def command(self, sock, rid, kind, payload):
+        def ack(body=None):
+            sock.inbox.append({'type': 'ack', 'request_id': rid, 'payload': body or {}})
+
+        def refuse(code):
+            sock.inbox.append({'type': 'error', 'request_id': rid, 'payload': {'error': {'code': code}}})
+        if kind == 'resume':
+            pinned = [self.public(i) for i, v in self.drawings.items() if v['pinned'] and self.visible(v, sock.who, sock.kind)]
+            if sock.kind != 'tv':
+                sock.inbox.append({'type': 'session.ready', 'payload': {'drawing_color': self.COLORS[sock.who]}})
+            sock.inbox.append({'type': 'state.snapshot', 'payload': {'state': {'drawings': pinned}}})
+            return
+        player = sock.kind == 'player'
+        if kind in ('pointer.show', 'drawing.stroke', 'drawing.create') and player:
+            if not self.enabled and not self.faults.get('no_cut'):
+                return refuse('drawing_disabled')
+            cells = [(int(p['x']), int(p['y'])) for p in (payload.get('points') or [payload])]
+            if any(self.fogged(*c) for c in cells) and not self.faults.get('fog_leak'):
+                return refuse('hidden_token' if self.faults.get('tells') and self.GWEN in cells else 'hidden_area')
+        if kind == 'pointer.show':
+            for other in self.sockets:
+                other.inbox.append({'type': 'pointer.shown', 'payload': {
+                    'author_sub': 'user/' + sock.who, 'color': self.COLORS[sock.who], 'x': payload['x'], 'y': payload['y']}})
+        elif kind == 'drawing.stroke':
+            for other in self.sockets:
+                if other is not sock:
+                    other.inbox.append({'type': 'drawing.stroke', 'payload': {**payload, 'author_sub': 'user/' + sock.who}})
+        elif kind == 'drawing.create':
+            if payload.get('visibility') == 'private' and player:
+                return refuse('forbidden')
+            ident = payload['drawing_id']
+            self.drawings[ident] = {'author': sock.who, 'shape': payload['shape'], 'points': payload['points'],
+                                    'pinned': bool(payload.get('pinned')), 'alive': True,
+                                    'visibility': payload.get('visibility', 'shared')}
+            ack({'drawing': self.public(ident)})
+            self.send_to(self.drawings[ident], 'drawing.pinned' if payload.get('pinned') else 'drawing.created',
+                         self.public(ident))
+        elif kind == 'drawing.pin':
+            item = self.drawings.get(payload['drawing_id'])
+            if not item or not item['alive']:
+                return refuse('drawing_not_found')
+            item['pinned'] = True
+            ack({'drawing': self.public(payload['drawing_id'])})
+            self.send_to(item, 'drawing.pinned', self.public(payload['drawing_id']))
+        elif kind == 'drawing.show':
+            if sock.kind != 'gm':
+                return refuse('forbidden')
+            item = self.drawings[payload['drawing_id']]
+            item['visibility'] = 'shared'
+            ack({'drawing': self.public(payload['drawing_id'])})
+            self.send_to(item, 'drawing.pinned', self.public(payload['drawing_id']))
+        elif kind == 'drawing.clear':
+            if not self.faults.get('no_clear'):
+                self.drawings.clear()
+            ack()
+            for other in self.sockets:
+                other.inbox.append({'type': 'drawings.cleared', 'payload': {}})
+
+    def tick(self, seconds):
+        if not self.faults.get('no_expire'):
+            for item in self.drawings.values():
+                item['alive'] = item['alive'] and item['pinned']
+
+    def socket(self, who, kind):
+        world = self
+
+        class Socket:
+            def __init__(self):
+                self.who, self.kind, self.inbox, self.closed = who, kind, [], None
+                world.sockets.append(self)
+
+            def send(self, kind_, payload):
+                rid = f'r{len(world.sockets)}-{id(payload)}'
+                world.command(self, rid, kind_, payload)
+                return rid
+
+            def frames(self, seconds=2.0):
+                found, self.inbox = self.inbox, []
+                if world.faults.get('slow') and any(f['type'] == 'pointer.shown' for f in found):
+                    import time
+                    time.sleep(0.2)
+                return found
+
+            def close(self):
+                world.sockets.remove(self)
+        return Socket()
+
+    def table(self, game, role, method, path, body=None, accepted=(200, 201), **kw):
+        if path == '/state':
+            return {'version': 3, 'fog': {'enabled': True, 'revealed': [{'x': 0, 'y': 3, 'w': 12, 'h': 4}]},
+                    'map': {'width': 20, 'height': 10},
+                    'tokens': [{'source_ref': 'codex:' + rd.GWEN, 'x': self.GWEN[0], 'y': self.GWEN[1]},
+                               {'source_ref': 'characters:character/1', 'x': 1, 'y': 4}]}
+        if path.startswith('/drawings'):
+            kind = 'tv' if 'view=tv' in path else 'gm' if role == 'mj' else 'player'
+            return {'items': [self.public(i) for i, v in self.drawings.items()
+                              if v['pinned'] and self.visible(v, role, kind) and (kind != 'tv' or v['visibility'] == 'shared'
+                                                                                 or self.faults.get('leak_private'))]}
+        if path == '/player-drawing':
+            self.enabled = body['enabled']
+            return {}
+        if method == 'DELETE':
+            self.detached += 1
+            return None
+        return {'id': 'tv-pairing/p0'}
+
+    def ai_action(self, d, role, text, game='ia'):
+        plan = [v for v in self.drawings.values() if v['pinned']]
+        if self.faults.get('ai_silent') or not plan:
+            return 'completed', ['Les regards se tournent vers Brunhild.']
+        end = plan[0]['points'][-1]
+        for sock in self.sockets:
+            sock.inbox.append({'type': 'pointer.shown', 'payload': {'author_sub': 'service/gm-agents', 'x': end['x'], 'y': end['y']}})
+        return 'completed', ['Brunhild agit sans hésiter. Brunhild suit le plan de Merlin épinglé sur la carte : une flèche.']
+
+    def nav(self, role):
+        world = self
+
+        class Nav:
+            username = role
+
+            def login(self):
+                return self
+
+            def enter(self, session):
+                return 200
+
+            def join(self, session):
+                return True
+
+            def socket(self, session):
+                sock = world.socket(role, 'gm' if role == 'mj' else 'player')
+                sock.send('resume', {'after_seq': 0})
+                return sock
+        return Nav()
+
+
+def drawing_demo(monkeypatch, **faults):
+    world = FakeDrawing(**faults)
+    d = rd.Demo({}, DEMO, 7, slugs={}, prepare=lambda: None, sleep=world.tick)
+    d.team = {role: type('M', (), {'sub': 'user/' + role})() for role in ('mj', 'joueur1', 'joueur2')}
+    d.table, d.navigateur = world.table, world.nav
+
+    class Tv:
+        origin, cookie = 'https://table.x', 'rpg-table-dev-tv=v'
+
+        def open(self):
+            return 'ABC234', None
+    d.tele = Tv
+    d.games['mj'] = {'gm': 'mj', 'players': ['joueur1', 'joueur2'], 'session': 's'}
+    d.games['ia'] = {'gm': 'hote', 'players': ['joueur1', 'joueur2'], 'session': 'a'}
+    monkeypatch.setattr(rd, 'Prise', lambda origin, path, cookie: world.socket('tele', 'tv'))
+    monkeypatch.setattr(rd, 'ai_action', world.ai_action)
+    return d, world
+
+
+def test_le_pointage_et_la_fleche_arrivent_chez_tous_dans_sa_couleur_puis_la_fleche_s_efface(monkeypatch):
+    d, world = drawing_demo(monkeypatch)
+    observed = rd.check_drawing_live(d)
+    assert 'trois couleurs distinctes' in observed and 'drawing_not_found' in observed
+    assert world.sockets == [] and world.detached == 1  # écrans fermés, télé détachée
+    for fault, message in (('slow', 'médiane de 15'), ('no_expire', 'accepté \\(drawing_not_found attendu\\)')):
+        d, world = drawing_demo(monkeypatch, **{fault: True})
+        with pytest.raises(rd.Failed, match=message):
+            rd.check_drawing_live(d)
+        assert world.sockets == [] and world.detached == 1
+
+
+def test_le_plan_epingle_reste_et_le_mj_ia_le_lit_pointe_et_le_cite(monkeypatch):
+    d, _ = drawing_demo(monkeypatch)
+    assert 'le MJ IA lit le plan, pointe en (9.5, 3.5)' in rd.check_drawing_plan(d)
+    d, _ = drawing_demo(monkeypatch, ai_silent=True)
+    with pytest.raises(rd.Failed, match='pointage du MJ IA'):
+        rd.check_drawing_plan(d)
+    d, _ = drawing_demo(monkeypatch, no_expire=True)  # le plan n'a besoin que d'un épinglé : l'éphémère n'y est pas testé
+    assert 'toujours là après 8 s' in rd.check_drawing_plan(d)
+
+
+def test_rien_ne_se_pointe_ni_ne_se_dessine_sous_le_brouillard_et_le_refus_ne_trahit_rien(monkeypatch):
+    d, _ = drawing_demo(monkeypatch)
+    assert 'même refus (hidden_area' in rd.check_drawing_fog(d)
+    for fault, message in (('fog_leak', 'case de Gwen : accepté'), ('tells', 'hidden_token \\(hidden_area attendu\\)')):
+        d, world = drawing_demo(monkeypatch, **{fault: True})
+        with pytest.raises(rd.Failed, match=message):
+            rd.check_drawing_fog(d)
+        assert world.sockets == []
+
+
+def test_le_dessin_prive_du_mj_ne_va_chez_aucun_joueur_ni_la_tele_jusqu_a_ce_qu_il_le_montre(monkeypatch):
+    d, _ = drawing_demo(monkeypatch)
+    assert '« Montrer au groupe »' in rd.check_drawing_private(d)
+    d, _ = drawing_demo(monkeypatch, leak_private=True)
+    with pytest.raises(rd.Failed, match='dessin privé du MJ chez : .*joueur1.*GET /drawings de joueur1.*instantané'):
+        rd.check_drawing_private(d)
+
+
+def test_le_mj_efface_tout_et_coupe_le_dessin_des_joueurs_puis_le_rouvre(monkeypatch):
+    d, world = drawing_demo(monkeypatch)
+    assert 'drawing_disabled' in rd.check_drawing_control(d)
+    assert world.enabled and world.drawings == {}
+    d, world = drawing_demo(monkeypatch, no_clear=True)
+    with pytest.raises(rd.Failed, match='dessins restés après « Tout effacer »'):
+        rd.check_drawing_control(d)
+    d, world = drawing_demo(monkeypatch, no_cut=True)
+    with pytest.raises(rd.Failed, match='dessin coupé : accepté \\(aucun refus en 5 s'):
+        rd.check_drawing_control(d)
+    assert world.enabled  # rouvert même après l'échec
+    with pytest.raises(rd.Manual, match='390 px'):
+        rd.check_drawing_touch(d)
