@@ -93,11 +93,16 @@ avec sa raison et une date de fin (`exp:AAAA-MM-JJ`) ; à cette date, la faille 
 
 **`main` devient rouge un lundi sans modification** : une faille vient d'être publiée. La préprod refuse alors ce commit.
 Corriger par une PR et déployer le nouveau commit. Si la cause était une panne passagère, relancer l'exécution
-(`gh run rerun <numéro> -R julienyvenat/<dépôt> --failed`) : la relance remplace l'échec.
+(`gh run rerun <numéro> -R julienyvenat/<dépôt> --failed`) : la relance remplace l'échec. Un passage vert le lundi suivant
+ne suffit pas : la page santé redevient verte (elle lit la dernière exécution), mais la préprod compte encore l'ancien échec
+et refuse le commit tant que l'exécution rouge n'est pas relancée ou qu'un nouveau commit n'est pas déployé.
 
 **Ce que l'analyse ne voit pas** :
 
-- les images prises telles quelles (base de données, voix, serveurs du PC de calcul) : seules les nôtres sont analysées ;
+- les autres images : seule l'image principale de chaque dépôt est analysée, pas la base de données (image tierce), ni Piper,
+  ni le serveur du PC de calcul (`rpg-media/docker/`) ;
+- la bibliothèque de sons de `rpg-media`, remplacée par un dossier vide pour gagner du temps : un téléchargement cassé ne se
+  voit qu'à la construction sur le NAS ;
 - l'image réellement en service : l'analyse porte sur une image fraîche, l'image en service peut être plus ancienne ;
 - GitHub arrête les passages programmés d'un dépôt public après 60 jours sans activité : les réactiver dans **Actions**.
 

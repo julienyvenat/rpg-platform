@@ -32,7 +32,7 @@ collecte ». Bibliothèque standard Python seulement : aucune dépendance, image
   La dernière sauvegarde notée n'est jamais effacée.
 - État de la CI (`rpg_sante/ci.py`, CDC Intégration continue, CI-8 ; SA-10c) : toutes les 30 minutes, les check-runs du
   dernier commit de `main` de chacun des huit dépôts, par l'API publique de GitHub, **sans jeton** (dépôts publics),
-  réseau de sortie `alertes`. `green` (tous les jobs finis en succès), `red` (un job en échec : nom, lien et premier
+  réseau de sortie `alertes`. `green` (dernière exécution de chaque job en succès), `red` (un job en échec : nom, lien et premier
   échec précis donné par GitHub, test, règle de style ou erreur de type, s'il en annonce un), `pending` (un job en
   cours), `missing` (aucun job `pytest` réussi), `unknown` (jamais lu). Sans jeton, GitHub permet 60 appels par heure et par
   adresse, partagés entre la production, la préprod et la commande des agents du même NAS : une passe coûte un appel
