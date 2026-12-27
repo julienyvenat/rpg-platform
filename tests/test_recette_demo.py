@@ -1287,7 +1287,8 @@ class TurnTable:
 
 
 @pytest.mark.parametrize('frame, gm, expected', [
-    (True, 'hote', 'failed (conflict : Authoritative context changed ; requête req-42)'),
+    # YVE-487 : la raison de gm-agents (details[0].code) nomme le service en cause, journaux de gm-agents perdus
+    (True, 'hote', 'failed (conflict : Authoritative context changed ; requête req-42) ; raison context_changed'),
     (True, 'joueur1', 'failed (conflict)'),  # trame masquée (démo : son MJ n'est qu'un joueur) : code de la table
     (False, 'hote', 'failed (conflict)'),
 ])
