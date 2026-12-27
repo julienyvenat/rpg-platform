@@ -11,6 +11,7 @@ import json
 import os
 import re
 import sys
+import uuid
 import zlib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -3755,6 +3756,11 @@ class FakeDrawing:
             cells = [(int(p['x']), int(p['y'])) for p in (payload.get('points') or [payload])]
             if any(self.fogged(*c) for c in cells) and not self.faults.get('fog_leak'):
                 return refuse('hidden_token' if self.faults.get('tells') and self.GWEN in cells else 'hidden_area')
+        if kind.startswith('drawing.') and 'drawing_id' in payload:
+            try:
+                uuid.UUID(payload['drawing_id'])
+            except ValueError:
+                return refuse('validation_error')
         if kind == 'pointer.show':
             for other in self.sockets:
                 other.inbox.append({'type': 'pointer.shown', 'payload': {
@@ -3849,24 +3855,27 @@ class FakeDrawing:
         end = plan[0]['points'][-1]
         for sock in self.sockets:
             sock.inbox.append({'type': 'pointer.shown', 'payload': {'author_sub': 'service/gm-agents', 'x': end['x'], 'y': end['y']}})
-        return 'completed', ['Brunhild agit sans hésiter. Brunhild suit le plan de Merlin épinglé sur la carte : une flèche.']
+        return 'completed', ['Brunhild agit sans hésiter. Brunhild suit le plan épinglé sur la carte par joueur1 : une flèche.']
 
     def nav(self, role):
         world = self
 
         class Nav:
-            username = role
+            username, inside = role, None
 
             def login(self):
                 return self
 
             def enter(self, session):
+                self.inside = session  # la session de la table suit la dernière partie ouverte
                 return 200
 
             def join(self, session):
                 return True
 
             def socket(self, session):
+                if session != self.inside:
+                    raise rd.Failed('WebSocket de la table refusée : HTTP 403')
                 sock = world.socket(role, 'gm' if role == 'mj' else 'player')
                 sock.send('resume', {'after_seq': 0})
                 return sock
@@ -3886,7 +3895,8 @@ def drawing_demo(monkeypatch, **faults):
             return 'ABC234', None
     d.tele = Tv
     d.games['mj'] = {'gm': 'mj', 'players': ['joueur1', 'joueur2'], 'session': 's'}
-    d.games['ia'] = {'gm': 'hote', 'players': ['joueur1', 'joueur2'], 'session': 'a'}
+    d.games['ia'] = {'gm': 'hote', 'players': ['joueur1', 'joueur2'], 'session': 'a',
+                     'characters': {'joueur1': 'characters:character/1'}}
     monkeypatch.setattr(rd, 'Prise', lambda origin, path, cookie: world.socket('tele', 'tv'))
     monkeypatch.setattr(rd, 'ai_action', world.ai_action)
     return d, world
@@ -3906,7 +3916,9 @@ def test_le_pointage_et_la_fleche_arrivent_chez_tous_dans_sa_couleur_puis_la_fle
 
 def test_le_plan_epingle_reste_et_le_mj_ia_le_lit_pointe_et_le_cite(monkeypatch):
     d, _ = drawing_demo(monkeypatch)
+    assert 'trois couleurs distinctes' in rd.check_drawing_live(d)
     assert 'le MJ IA lit le plan, pointe en (9.5, 3.5)' in rd.check_drawing_plan(d)
+    assert 'même refus' in rd.check_drawing_fog(d)  # de retour à la partie au MJ humain : chacun y entre à nouveau
     d, _ = drawing_demo(monkeypatch, ai_silent=True)
     with pytest.raises(rd.Failed, match='pointage du MJ IA'):
         rd.check_drawing_plan(d)

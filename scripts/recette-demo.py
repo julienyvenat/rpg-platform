@@ -4208,17 +4208,18 @@ PLAN_ACTION = "Nous suivons le plan d'attaque épinglé sur la carte : on contou
 
 def drawing_navs(d, game, roles):
     """Navigateurs des rôles entrés à la partie et présents (« Rejoindre la session ») ; une connexion au hub par rôle et
-    par exécution (Traefik : 10 connexions par minute), une entrée par partie."""
-    navs = d.__dict__.setdefault('drawing_navs', {})
+    par exécution (Traefik : 10 connexions par minute). La session de la table suit la dernière partie ouverte : un
+    navigateur passé par une autre partie y entre à nouveau."""
+    navs, inside = d.__dict__.setdefault('drawing_navs', {}), d.__dict__.setdefault('drawing_games', {})
     for role in roles:
         if role not in navs:
             navs[role] = d.navigateur(role).login()
-        if (role, game) not in navs:
+        if inside.get(role) != game:
             session = d.games[game]['session']
             expect(navs[role].enter(session), (200,), f'connexion unique de {role} à la table')
             if not navs[role].join(session):
                 raise Failed(f'{role} : « Rejoindre la session » sans présence à la partie')
-            navs[role, game] = True
+            inside[role] = game
     return {role: navs[role] for role in roles}
 
 
@@ -4336,6 +4337,7 @@ def drawing_fog(d):
     shown = lambda x, y: any(r['x'] <= x < r['x'] + r['w'] and r['y'] <= y < r['y'] + r['h'] for r in rects)  # noqa: E731
     gm_state = d.table('mj', 'mj', 'GET', '/state')
     tokens = gm_state.get('tokens') or []
+    tokens = list(tokens.values()) if isinstance(tokens, dict) else tokens
     gwen = next((t for t in tokens if t.get('source_ref') == 'codex:' + GWEN), None)
     if not gwen or shown(int(gwen['x']), int(gwen['y'])):
         raise Failed(f'Gwen n’est pas sous le brouillard : le refus sur une case occupée ne prouverait rien ({gwen and (gwen["x"], gwen["y"])})')
@@ -4372,7 +4374,7 @@ def check_drawing_live(d):
         median = sorted(delays)[len(delays) // 2]
         if median >= DRAW_MS:
             raise Failed(f'pointage chez les autres en {median:.0f} ms (médiane de {len(delays)}), {DRAW_MS} ms au plus')
-        ident = f'drawing/recette-{uuid4().hex[:12]}'
+        ident = str(uuid4())
         since = time.monotonic()
         room.socks['joueur1'].send('drawing.stroke', {'drawing_id': ident, 'shape': 'freehand',
                                                       'points': [{'x': 1.5, 'y': 4.5}, {'x': 2.5, 'y': 5.0}]})
@@ -4398,9 +4400,14 @@ def check_drawing_live(d):
 def check_drawing_plan(d):
     """DP-4, DP-10, DP-11 : joueur1 trace un contournement, joueur2 l'épingle (le groupe valide), il reste ; joueur2 annonce
     le plan au MJ IA, qui lit les dessins épinglés, pointe où mène la flèche et cite le plan et son auteur."""
-    end = (9.5, 3.5)
+    end, g = (9.5, 3.5), d.games['ia']
+    character = g['characters']['joueur1']
+    if not any(t.get('source_ref') == character for t in state_tokens(d, 'ia', 'hote')):
+        # Le plan nomme son auteur par le pion de son personnage (DP-11) : posé par l'hôte, comme au MJ humain.
+        d.gm_write('ia', 'POST', '/tokens', {'source_ref': character, 'name': {'fr': 'joueur1'}, 'x': 2, 'y': 4,
+                                             'visibility': 'public'})
     with Salle(d, 'ia', ['joueur1', 'joueur2']) as room:
-        ident = f'drawing/recette-{uuid4().hex[:12]}'
+        ident = str(uuid4())
         room.answer('joueur1', 'drawing.create', {'drawing_id': ident, 'shape': 'arrow', 'points': arrow((2.5, 4.5), end)},
                     'flèche de contournement de joueur1')
         pinned = room.answer('joueur2', 'drawing.pin', {'drawing_id': ident}, 'joueur2 épingle la flèche')
@@ -4419,9 +4426,9 @@ def check_drawing_plan(d):
         if pointed.get('author_sub') in (d.team['joueur1'].sub, d.team['joueur2'].sub):
             raise Failed('le pointage vient d’un joueur, pas du MJ IA')
     said = ' '.join(texts)
-    cited = said[said.find('plan de'):][:160] if 'plan de' in said else ''
-    if not cited or 'flèche' not in cited:
-        raise Failed(f'le MJ IA ne cite pas le plan épinglé : « {said[:200]} »')
+    cited = said[said.find('plan épinglé'):][:160] if 'plan épinglé' in said else ''
+    if 'joueur1' not in cited or 'flèche' not in cited:
+        raise Failed(f'le MJ IA ne cite pas le plan épinglé de joueur1 : « {said[:200]} »')
     return (f'flèche de joueur1 épinglée par joueur2, toujours là après 8 s ; le MJ IA lit le plan, pointe en {end} chez '
             f'joueur1 et raconte : « …{cited} »')
 
@@ -4439,10 +4446,11 @@ def check_drawing_fog(d):
         answers = {}
         for what, cell in (('case de Gwen', gwen), ('case vide', empty)):
             at = {'x': cell[0] + 0.5, 'y': cell[1] + 0.5}
-            answers[what] = room.refused('joueur1', 'pointer.show', at, 'hidden_area', f'pointage de joueur1 sur la {what}')
+            refusal = room.refused('joueur1', 'pointer.show', at, 'hidden_area', f'pointage de joueur1 sur la {what}')
+            answers[what] = refusal.get('error')  # sans l'identifiant de la requête, propre à chacune
         if answers['case de Gwen'] != answers['case vide']:
             raise Failed(f'refus différents selon la case : {answers}')
-        ident = f'drawing/recette-{uuid4().hex[:12]}'
+        ident = str(uuid4())
         room.refused('joueur1', 'drawing.create', {'drawing_id': ident, 'shape': 'line',
                                                    'points': arrow((1.5, 4.5), (gwen[0] + 0.5, gwen[1] + 0.5))},
                      'hidden_area', 'trait de joueur1 vers la case de Gwen')
@@ -4462,7 +4470,7 @@ def check_drawing_private(d):
     """DP-7 : le MJ épingle un dessin privé (préparer une embuscade) ; il l'a, mais aucun joueur ni la télé, en direct, en
     relisant les dessins ou en se reconnectant ; « Montrer au groupe » le donne à tous."""
     with Salle(d, 'mj', ['joueur1', 'joueur2', 'mj'], tv=True) as room:
-        ident = f'drawing/recette-{uuid4().hex[:12]}'
+        ident = str(uuid4())
         made = room.answer('mj', 'drawing.create', {'drawing_id': ident, 'shape': 'circle', 'pinned': True,
                                                     'visibility': 'private', 'points': arrow((3.0, 5.0), (4.5, 5.0))},
                            'dessin privé du MJ')
@@ -4495,7 +4503,7 @@ def check_drawing_control(d):
     """DP-9 : le MJ efface tout d'un geste, chez chacun ; il coupe le dessin des joueurs (drawing_disabled), dessine
     encore, puis le rouvre."""
     with Salle(d, 'mj', ['joueur1', 'joueur2', 'mj'], tv=True) as room:
-        ident = f'drawing/recette-{uuid4().hex[:12]}'
+        ident = str(uuid4())
         room.answer('joueur1', 'drawing.create', {'drawing_id': ident, 'shape': 'line', 'pinned': True,
                                                   'points': arrow((1.5, 4.5), (2.5, 5.5))}, 'trait épinglé de joueur1')
         before = drawings_of(d, 'mj', 'joueur2')
@@ -4510,7 +4518,7 @@ def check_drawing_control(d):
         d.gm_write('mj', 'PATCH', '/player-drawing', {'enabled': False})
         try:
             room.refused('joueur1', 'pointer.show', {'x': 1.5, 'y': 4.5}, 'drawing_disabled', 'pointage de joueur1, dessin coupé')
-            room.refused('joueur1', 'drawing.create', {'drawing_id': f'drawing/recette-{uuid4().hex[:12]}', 'shape': 'line',
+            room.refused('joueur1', 'drawing.create', {'drawing_id': str(uuid4()), 'shape': 'line',
                                                        'points': arrow((1.5, 4.5), (2.5, 4.5))},
                          'drawing_disabled', 'trait de joueur1, dessin coupé')
             room.socks['mj'].send('pointer.show', {'x': 2.5, 'y': 4.5})
