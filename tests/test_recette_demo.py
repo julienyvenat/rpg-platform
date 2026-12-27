@@ -3708,7 +3708,7 @@ def test_seule_la_table_garde_l_accord_du_secours_et_l_ecran_ne_peut_pas_le_glis
 # ------------------------------------------------------------------------------------------------ dessin et pointeur
 class FakeDrawing:
     """Dessin et pointeur partagé de la table (contrat rpg-table docs/drawing.md), avec des défauts à la demande : `slow`
-    (le pointage arrive en 200 ms), `fog_leak` (pointage accepté sous le brouillard), `tells` (refus différent sur une
+    (le pointage arrive en 200 ms), `slow_tv` (sur la télé seulement), `slow_stroke` (le tracé en cours), `fog_leak` (pointage accepté sous le brouillard), `tells` (refus différent sur une
     case occupée), `leak_private` (dessin privé envoyé à tous), `no_expire` (l'éphémère reste), `no_clear` (« Tout
     effacer » oublie les épinglés), `no_cut` (dessin coupé sans effet), `ai_silent` (le MJ IA ne lit pas le plan)."""
     COLORS = {'joueur1': '#e07a5f', 'joueur2': '#3d85c6', 'mj': '#9b59b6'}
@@ -3745,8 +3745,8 @@ class FakeDrawing:
             sock.inbox.append({'type': 'error', 'request_id': rid, 'payload': {'error': {'code': code}}})
         if kind == 'resume':
             pinned = [self.public(i) for i, v in self.drawings.items() if v['pinned'] and self.visible(v, sock.who, sock.kind)]
-            if sock.kind != 'tv':
-                sock.inbox.append({'type': 'session.ready', 'payload': {'drawing_color': self.COLORS[sock.who]}})
+            sock.inbox.append({'type': 'session.ready', 'payload': {} if sock.kind == 'tv' else {
+                'drawing_color': self.COLORS[sock.who]}})
             sock.inbox.append({'type': 'state.snapshot', 'payload': {'state': {'drawings': pinned}}})
             return
         player = sock.kind == 'player'
@@ -3820,7 +3820,9 @@ class FakeDrawing:
 
             def frames(self, seconds=2.0):
                 found, self.inbox = self.inbox, []
-                if world.faults.get('slow') and any(f['type'] == 'pointer.shown' for f in found):
+                kinds = {f['type'] for f in found}
+                if ('pointer.shown' in kinds and (world.faults.get('slow') or world.faults.get('slow_tv') and self.kind == 'tv')
+                        or 'drawing.stroke' in kinds and world.faults.get('slow_stroke')):
                     import time
                     time.sleep(0.2)
                 return found
@@ -3893,6 +3895,9 @@ def drawing_demo(monkeypatch, **faults):
 
         def open(self):
             return 'ABC234', None
+
+        def call(self, method, path, body=None, headers=None):
+            return 200, world.table('mj', 'tele', 'GET', '/drawings?view=tv'), {}
     d.tele = Tv
     d.games['mj'] = {'gm': 'mj', 'players': ['joueur1', 'joueur2'], 'session': 's'}
     d.games['ia'] = {'gm': 'hote', 'players': ['joueur1', 'joueur2'], 'session': 'a',
@@ -3907,7 +3912,9 @@ def test_le_pointage_et_la_fleche_arrivent_chez_tous_dans_sa_couleur_puis_la_fle
     observed = rd.check_drawing_live(d)
     assert 'trois couleurs distinctes' in observed and 'drawing_not_found' in observed
     assert world.sockets == [] and world.detached == 1  # écrans fermés, télé détachée
-    for fault, message in (('slow', 'médiane de 15'), ('no_expire', 'accepté \\(drawing_not_found attendu\\)')):
+    for fault, message in (('slow', 'pointage chez .* \\(médiane de 5\\)'), ('slow_tv', 'pointage chez tele'),
+                           ('slow_stroke', 'tracé en cours de joueur1 chez les autres en'),
+                           ('no_expire', 'accepté \\(drawing_not_found attendu\\)')):
         d, world = drawing_demo(monkeypatch, **{fault: True})
         with pytest.raises(rd.Failed, match=message):
             rd.check_drawing_live(d)
@@ -3949,7 +3956,7 @@ def test_le_mj_efface_tout_et_coupe_le_dessin_des_joueurs_puis_le_rouvre(monkeyp
     assert 'drawing_disabled' in rd.check_drawing_control(d)
     assert world.enabled and world.drawings == {}
     d, world = drawing_demo(monkeypatch, no_clear=True)
-    with pytest.raises(rd.Failed, match='dessins restés après « Tout effacer »'):
+    with pytest.raises(rd.Failed, match='dessins restés après « Tout effacer »'):  # le privé du MJ compris
         rd.check_drawing_control(d)
     d, world = drawing_demo(monkeypatch, no_cut=True)
     with pytest.raises(rd.Failed, match='dessin coupé : accepté \\(aucun refus en 5 s'):
