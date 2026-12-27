@@ -3854,13 +3854,16 @@ class FakeDrawing:
                     'map': {'width': 20, 'height': 10},
                     'tokens': [{'source_ref': 'codex:' + rd.GWEN, 'x': self.GWEN[0], 'y': self.GWEN[1]}] + (
                         [] if self.faults.get('no_token') and not self.placed else
-                        [{'source_ref': 'characters:character/1', 'x': 1, 'y': 4}])}
+                        [{'id': 'token/5d0c5e1a-0000-4000-8000-000000000001', 'source_ref': 'characters:character/1', 'x': 1, 'y': 4}])}
         if path == '/tokens':
             if game not in self.present:  # la table refuse le pion d'un joueur que le hub ne voit plus (90 s)
                 raise rd.Failed('POST table /tokens : HTTP 422 (validation_error)')
             self.placed = True
-            return {'id': 'token/5d0c5e1a-0000-4000-8000-000000000001'}
+            return {'operation_id': body['operation_id'], 'event_id': 'event/1', 'version': 4, 'seq': 9}  # un reçu, sans le pion
         if path.startswith('/tokens/') and method == 'DELETE':
+            if self.faults.get('stuck_token'):
+                raise rd.Failed('DELETE table /tokens : HTTP 409 (version_conflict)')
+            assert path == '/tokens/5d0c5e1a-0000-4000-8000-000000000001'
             self.placed = 'removed'
             return None
         if path.startswith('/drawings'):
@@ -4002,6 +4005,16 @@ def test_le_plan_epingle_reste_et_le_mj_ia_le_lit_pointe_et_le_cite(monkeypatch)
     d, world = drawing_demo(monkeypatch, no_token=True)  # démo complète : le pion est posé après plus de 90 s sans présence
     assert 'pointe en (9.5, 3.5)' in rd.check_drawing_plan(d)
     assert world.placed == 'removed' and world.drawings == {}  # plan et pion retirés de la partie ia en fin de passage
+    d, world = drawing_demo(monkeypatch, no_token=True, ai_silent=True)
+    with pytest.raises(rd.Failed, match='pointage du MJ IA'):
+        rd.check_drawing_plan(d)
+    assert world.placed == 'removed' and world.drawings == {} and world.sockets == []  # rangé même après un échec
+    d, _ = drawing_demo(monkeypatch, no_token=True, ai_silent=True, stuck_token=True)
+    with pytest.raises(rd.Failed, match='pointage du MJ IA'):  # l'échec du tour, pas celui du rangement
+        rd.check_drawing_plan(d)
+    d, _ = drawing_demo(monkeypatch, no_token=True, stuck_token=True)
+    with pytest.raises(rd.Failed, match='HTTP 409'):  # un rangement raté ne passe pas sous silence
+        rd.check_drawing_plan(d)
     d, _ = drawing_demo(monkeypatch, no_expire=True)  # le plan n'a besoin que d'un épinglé : l'éphémère n'y est pas testé
     assert 'toujours là après 8 s' in rd.check_drawing_plan(d)
 

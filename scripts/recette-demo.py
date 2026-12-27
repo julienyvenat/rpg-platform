@@ -42,6 +42,7 @@ import time
 import urllib.error
 import urllib.request
 import zlib
+from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlencode
@@ -4345,10 +4346,24 @@ class Salle:
         worker.start()
         while worker.is_alive():
             frames += self.socks[who].frames(0.2)
+            if self.socks[who].closed is not None:
+                worker.join(0.2)  # connexion fermée : `frames` n'attend plus, la boucle tournerait à vide
         frames += self.socks[who].frames(0.5)  # ce qui suit de peu la fin du tour
         if 'error' in done:
             raise done['error']
         return done['value'], frames
+
+
+@contextmanager
+def tidied(clean):
+    """`clean()` en sortie, toujours. Après un échec de l'étape, c'est lui qui est rapporté, pas celui du rangement."""
+    try:
+        yield
+    except BaseException:
+        with suppress(Failed, OSError):
+            clean()
+        raise
+    clean()
 
 
 def brief(drawing):
@@ -4457,11 +4472,14 @@ def check_drawing_plan(d):
         # Le plan nomme son auteur par le pion de son personnage (DP-11) : posé par l'hôte, comme au MJ humain. La table
         # ne pose le pion que d'un joueur présent, que le hub oublie après 90 s : dans la démo complète, bien plus.
         d.present('ia')
-        token = d.gm_write('ia', 'POST', '/tokens', {'source_ref': character, 'name': {'fr': 'joueur1'}, 'x': 2, 'y': 4,
-                                                     'visibility': 'public'}).get('id')
+        placed = d.gm_write('ia', 'POST', '/tokens', {'source_ref': character, 'name': {'fr': 'joueur1'}, 'x': 2, 'y': 4,
+                                                      'visibility': 'public'})
+        token = token_id(placed, character, d, 'ia')  # la table rend un reçu, sans le pion
     ident = str(uuid4())
-    try:
-        with Salle(d, 'ia', ['joueur1', 'joueur2']) as room:
+    # La partie ia sert à d'autres étapes : le plan et le pion posé ici en repartent, même après un échec.
+    with tidied(lambda: token and d.gm_write('ia', 'DELETE', f"/tokens/{token.split('/', 1)[1]}", {})):
+        with (Salle(d, 'ia', ['joueur1', 'joueur2']) as room,
+              tidied(lambda: room.answer('joueur1', 'drawing.delete', {'drawing_id': ident}, 'joueur1 retire sa flèche'))):
             room.answer('joueur1', 'drawing.create', {'drawing_id': ident, 'shape': 'arrow',
                                                       'points': arrow((2.5, 4.5), end)}, 'flèche de contournement de joueur1')
             pinned = room.answer('joueur2', 'drawing.pin', {'drawing_id': ident}, 'joueur2 épingle la flèche')
@@ -4485,11 +4503,6 @@ def check_drawing_plan(d):
                              f'tour (connexion {room.socks["joueur1"].closed or "ouverte"})')
             if pointed.get('author_sub') in (d.team['joueur1'].sub, d.team['joueur2'].sub):
                 raise Failed('le pointage vient d’un joueur, pas du MJ IA')
-            # La partie ia sert à d'autres étapes : le plan et le pion posé ici en repartent.
-            room.answer('joueur1', 'drawing.delete', {'drawing_id': ident}, 'joueur1 retire sa flèche')
-    finally:
-        if token:
-            d.gm_write('ia', 'DELETE', f"/tokens/{token.split('/', 1)[1]}", {})
     said = ' '.join(texts)
     if 'joueur1' not in said:  # l'auteur du plan n'est donné que par le plan lu (pion de joueur1), jamais par joueur2
         raise Failed(f'le MJ IA ne nomme pas l’auteur du plan épinglé : « {said[:200]} »')
