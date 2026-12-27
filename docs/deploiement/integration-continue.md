@@ -5,7 +5,8 @@ dépôt `rpg-*` lance deux workflows GitHub Actions, avec le faux fournisseur et
 
 - `tests` (`.github/workflows/tests.yml`) : la suite pytest du service (lot 0) ;
 - `verifications` (`.github/workflows/verifications.yml`) : son job `rapides` vérifie le style, les types, l'absence
-  de secret (lot 2) et les dépendances vulnérables (Trivy : CRITIQUE corrigeable = échec, HAUTE = avertissement).
+  de secret (lot 2) et les failles connues des dépendances et de l'image Docker (CI-11, voir
+  [Failles connues](#failles-connues-ci-11)). Il repasse aussi chaque lundi matin sur `main`.
 
 La **protection de la branche `main`** rend ces vérifications **obligatoires** : une demande de fusion dont un test échoue
 ne peut pas être fusionnée, et personne ne peut contourner la règle, ni Julien ni un agent. Julien l'active lui-même dans
@@ -78,6 +79,27 @@ Un envoi direct sur `main` est refusé de la même façon tant que le commit n'a
 Constaté le 15/12/2026 (YVE-352) sur la PR d'essai rpg-media#25, dont un test échouait exprès : `BLOCKED`, et la fusion
 par l'API avec l'identité administrateur des agents a été refusée (HTTP 405, « 2 of 2 required status checks are in
 progress », puis « Required status check "pytest" is failing »). La PR a été fermée sans fusion.
+
+## Failles connues (CI-11)
+
+Le job `rapides` analyse avec Trivy les dépendances du dépôt et son image Docker, construite pour l'occasion :
+
+- faille **critique ou haute qui a un correctif** : échec ; toutes les autres : signalées dans le journal ;
+- mauvaise configuration critique : échec ; haute : signalée ;
+- analyse impossible (base des failles injoignable, image qui ne se construit pas) : échec, jamais un vert par défaut.
+
+**Corriger** : monter la version de la dépendance ou de l'image de base. **Exception** : une ligne dans `.trivyignore`,
+avec sa raison et une date de fin (`exp:AAAA-MM-JJ`) ; à cette date, la faille bloque de nouveau.
+
+**`main` devient rouge un lundi sans modification** : une faille vient d'être publiée. La préprod refuse alors ce commit.
+Corriger par une PR et déployer le nouveau commit. Si la cause était une panne passagère, relancer l'exécution
+(`gh run rerun <numéro> -R julienyvenat/<dépôt> --failed`) : la relance remplace l'échec.
+
+**Ce que l'analyse ne voit pas** :
+
+- les images prises telles quelles (base de données, voix, serveurs du PC de calcul) : seules les nôtres sont analysées ;
+- l'image réellement en service : l'analyse porte sur une image fraîche, l'image en service peut être plus ancienne ;
+- GitHub arrête les passages programmés d'un dépôt public après 60 jours sans activité : les réactiver dans **Actions**.
 
 ## Préprod et page santé (lot 4)
 

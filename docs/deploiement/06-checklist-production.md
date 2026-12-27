@@ -28,7 +28,7 @@ CI lue par l'API GitHub, migrations jugées sur l'étape `deployer`, test de res
 démo de recette et banc de manipulation joués par l'agent de recette.
 
 2. **Tests automatiques** : pour chaque dépôt qui change, la CI GitHub Actions est verte sur le commit déployé : ses deux
-   workflows, `tests` et `verifications` (style, types, secrets), sont en succès
+   workflows, `tests` et `verifications` (style, types, secrets, failles), sont en succès
    (`gh run list -R julienyvenat/<dépôt> --commit <sha complet> --json workflowName,conclusion` → `success` pour chacun).
    Dépôt sans CI : sa suite complète lancée une fois sur ce commit (`python -m pytest -q`), sans échec nouveau par
    rapport à la production ; les échecs connus sont nommés dans le rapport.

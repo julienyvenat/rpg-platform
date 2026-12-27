@@ -85,6 +85,16 @@ def test_main_rouge_avec_le_test_en_echec():
         {'name': 'rapides', 'url': 'https://github.com/julienyvenat/rpg-hub/actions/runs/9/job/8', 'message': None}]
 
 
+def test_seule_la_derniere_execution_d_un_job_compte():
+    # Passage du lundi : `rapides` a deux exécutions sur le même commit, dans un ordre que GitHub ne garantit pas.
+    for ancien, recent, niveau in (('failure', 'success', 'green'), ('success', 'failure', 'red')):
+        ci, _ = releve(runs_main('rpg-hub', run('rapides', recent, ident=9), run('pytest', ident=2),
+                                 run('rapides', ancien, ident=3)))
+        (item,) = ci.lire()['items']
+        assert item['level'] == niveau
+        assert [echec['url'][-1] for echec in item['failed']] == (['9'] if niveau == 'red' else [])
+
+
 def test_en_cours_et_absente():
     reponses = {**runs_main('rpg-hub', run('pytest', None, 'in_progress')), **runs_main('rpg-rules'),
                 **runs_main('rpg-media', run('rapides')), **runs_main('rpg-codex', run('pytest', 'skipped'), run('rapides'))}

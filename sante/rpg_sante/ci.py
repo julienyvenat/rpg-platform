@@ -83,7 +83,10 @@ class EtatCI:
               and corps.get('total_count') != len(corps['check_runs'])):  # une seule page lue (100 jobs)
             nouveau = {'error': 'GitHub : réponse incomplète'}
         elif statut == 200 and isinstance(corps, dict) and isinstance(corps.get('check_runs'), list):
-            jobs = [j for j in corps['check_runs'] if isinstance(j, dict)]
+            derniers = {}  # un job relancé, ou repassé le lundi, a plusieurs exécutions sur ce commit : la dernière compte
+            for job in sorted((j for j in corps['check_runs'] if isinstance(j, dict)), key=lambda j: j.get('id') or 0):
+                derniers[job.get('name')] = job
+            jobs = list(derniers.values())
             sha = next((j.get('head_sha') for j in jobs if j.get('head_sha')), None)
             rouges = {j.get('name'): j for j in jobs if j.get('status') == 'completed' and j.get('conclusion') not in VERTS}
             en_cours = sorted({str(j.get('name')) for j in jobs if j.get('status') != 'completed'})
