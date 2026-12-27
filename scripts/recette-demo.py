@@ -37,10 +37,12 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
 import zlib
+from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlencode
@@ -366,7 +368,7 @@ class Prise:
             if got is None:
                 if time.monotonic() >= end:
                     break
-                self.sock.settimeout(max(0.05, end - time.monotonic()))
+                self.sock.settimeout(max(0.001, end - time.monotonic()))  # un court relevé n'attend pas plus
                 try:
                     chunk = self.sock.recv(65536)
                 except TimeoutError:
@@ -4203,6 +4205,434 @@ def check_dictation_listen(d):
                  'envoi (mesuré sur la pile locale par recette/test_saisie_vocale.py)')
 
 
+# ---- dessin et pointeur partagé (CDC Dessin et pointeur partagé, lot 4) ----
+# Contrat : rpg-table docs/drawing.md. Les écrans sont des navigateurs (connexion unique, présence) et la télé appairée ;
+# un pointage ou un trait n'a pas de réponse : il se constate chez les autres. L'outil au doigt sur 390 px :
+# recette/test_*.py de rpg-table et l'étape à la main.
+DRAW_MS = 150  # CDC § 7 : un trait ou un pointage chez les autres en moins de 150 ms (médiane des pointages de l'étape)
+DRAW_EPHEMERAL_S = 8  # DP-4 : un dessin fini s'efface seul au bout de 8 s
+PLAN_ACTION = "Nous suivons le plan d'attaque épinglé sur la carte : on contourne les naufrageurs par la gauche."
+
+
+def drawing_navs(d, game, roles):
+    """Navigateurs des rôles entrés à la partie et présents (« Rejoindre la session ») ; une connexion au hub par rôle et
+    par exécution (Traefik : 10 connexions par minute). La session de la table suit la dernière partie ouverte : un
+    navigateur passé par une autre partie y entre à nouveau."""
+    navs, inside = d.__dict__.setdefault('drawing_navs', {}), d.__dict__.setdefault('drawing_games', {})
+    for role in roles:
+        if role not in navs:
+            navs[role] = d.navigateur(role).login()
+        if inside.get(role) != game:
+            session = d.games[game]['session']
+            inside.pop(role, None)  # entré mais sans présence : la session de la table a tout de même suivi cette partie
+            expect(navs[role].enter(session), (200,), f'connexion unique de {role} à la table')
+            if not navs[role].join(session):
+                raise Failed(f'{role} : « Rejoindre la session » sans présence à la partie')
+            inside[role] = game
+    return {role: navs[role] for role in roles}
+
+
+class Salle:
+    """Écrans ouverts d'une partie, WebSocket après `resume` : un par rôle, plus la télé appairée par le MJ si `tv`.
+    `ready[rôle]` : la charge de `session.ready` (couleur du participant). Tout est fermé et la télé détachée en sortie."""
+
+    def __init__(self, d, game, roles, tv=False):
+        self.d, self.game, self.roles, self.tv = d, game, roles, tv
+        self.socks, self.ready, self.pairing, self.screen = {}, {}, None, None
+
+    def __enter__(self):
+        g = self.d.games[self.game]
+        try:
+            for role, nav in drawing_navs(self.d, self.game, self.roles).items():
+                self.socks[role] = nav.socket(g['session'])
+            if self.tv:
+                tv = self.screen = self.d.tele()
+                code, _ = tv.open()
+                self.pairing = self.d.table(self.game, g['gm'], 'POST', '/tv-pairings', {'code': code}, accepted=(201,),
+                                            what='appairage de la télé')
+                self.socks['tele'] = Prise(tv.origin, f"/api/v1/sessions/{g['session']}/ws", tv.cookie)
+                self.socks['tele'].send('resume', {'after_seq': 0, 'lang': 'fr', 'view': 'tv'})
+            for who, sock in self.socks.items():
+                frames, end = [], time.monotonic() + 10  # un NAS chargé peut tarder à répondre au `resume`
+                while time.monotonic() < end and not ({'state.snapshot', 'session.ready'} <= {f.get('type') for f in frames}):
+                    frames += sock.frames(0.25)
+                if not any(f.get('type') == 'state.snapshot' for f in frames):
+                    raise Failed(f'écran de {who} sans instantané : {[f.get("type") for f in frames][:8]}')
+                ready = next((f.get('payload') for f in frames if f.get('type') == 'session.ready'), None)
+                if not isinstance(ready, dict):
+                    raise Failed(f'écran de {who} sans session.ready : {[f.get("type") for f in frames][:8]}')
+                self.ready[who] = ready
+        except BaseException:
+            self.__exit__()
+            raise
+        return self
+
+    def __exit__(self, *_):
+        for sock in self.socks.values():
+            sock.close()
+        if self.pairing:
+            try:
+                self.d.table(self.game, self.d.games[self.game]['gm'], 'DELETE',
+                             f"/tv-pairings/{self.pairing['id'].split('/')[-1]}", accepted=(204,), what='détachement de la télé')
+            except (Failed, OSError):  # l'erreur d'origine reste celle qui est rapportée
+                pass
+
+    def tv_drawings(self):
+        """Dessins épinglés relus par la télé appairée elle-même (son cookie, sans compte) : identifiants."""
+        session = self.d.games[self.game]['session']
+        status, value, _ = self.screen.call('GET', f'/api/v1/sessions/{session}/drawings')
+        expect(status, (200,), 'dessins relus par la télé')
+        return [i.get('drawing_id') for i in value.get('items') or []]
+
+    def answer(self, who, kind, payload, what, refused=None):
+        """Commande avec réponse (`ack`, ou refus attendu `refused`) : la charge de la réponse ; Failed sinon."""
+        _, frame = voice_command(self.socks[who], kind, payload, what, refused)
+        return frame.get('payload') or {}
+
+    def refused(self, who, kind, payload, code, what):
+        """Commande en direct (pointage, tracé : pas d'`ack`) qui doit être refusée par `code`, connexion ouverte."""
+        rid, end = self.socks[who].send(kind, payload), time.monotonic() + 5
+        while time.monotonic() < end:
+            for frame in self.socks[who].frames(0.25):
+                if frame.get('request_id') == rid and frame.get('type') in ('ack', 'error'):
+                    got = error_code(frame.get('payload')) if frame['type'] == 'error' else 'accepté'
+                    if got != code:
+                        raise Failed(f'{what} : {got} ({code} attendu)')
+                    if self.socks[who].closed is not None:
+                        raise Failed(f'{what} : connexion fermée après le refus')
+                    return frame.get('payload') or {}
+        raise Failed(f'{what} : accepté (aucun refus en 5 s, {code} attendu)')
+
+    def seen(self, who, kind, probe, what, seconds=3.0):
+        """(charge, millisecondes depuis l'appel) du premier `kind` reçu par cet écran qui vérifie `probe`, ou Failed."""
+        begin = time.monotonic()
+        while time.monotonic() - begin < seconds:
+            for frame in self.socks[who].frames(0.005):
+                if frame.get('type') == kind and probe(frame.get('payload') or {}):
+                    return frame['payload'], (time.monotonic() - begin) * 1000
+        raise Failed(f'{what} : aucun {kind} chez {who} en {seconds:g} s')
+
+    def arrivals(self, whos, kind, probe, what, since, seconds=3.0):
+        """{écran: (charge, millisecondes depuis `since`)} du premier `kind` qui vérifie `probe`, chaque écran relu à tour
+        de rôle toutes les quelques millisecondes ; Failed si l'un ne l'a pas reçu."""
+        found = {}
+        while len(found) < len(whos) and time.monotonic() - since < seconds:
+            for who in [w for w in whos if w not in found]:
+                for frame in self.socks[who].frames(0.002):
+                    if who not in found and frame.get('type') == kind and probe(frame.get('payload') or {}):
+                        found[who] = frame['payload'], (time.monotonic() - since) * 1000
+        missing = [w for w in whos if w not in found]
+        if missing:
+            raise Failed(f'{what} : aucun {kind} chez {", ".join(missing)} en {seconds:g} s')
+        return found
+
+    def silent(self, markers, seconds=1.0, roles=None):
+        """Écrans (parmi `roles`) qui ont reçu une trame contenant l'un des `markers` dans les `seconds` suivantes ; une
+        seule lecture par écran (une lecture consomme les trames)."""
+        markers = (markers,) if isinstance(markers, str) else markers
+        leaked = []
+        end = time.monotonic() + seconds
+        for who in roles or list(self.socks):
+            frames = [json.dumps(f, ensure_ascii=False) for f in self.socks[who].frames(max(0.05, end - time.monotonic()))]
+            if any(marker in frame for frame in frames for marker in markers):
+                leaked.append(who)
+        return leaked
+
+    def serving(self, who, work):
+        """(résultat de `work()`, trames reçues par `who` pendant ce temps) : l'écran est lu tout du long, comme un
+        navigateur, pour répondre aux ping (uvicorn ferme sinon une connexion muette, code 1011)."""
+        done = {}
+
+        def run():
+            try:
+                done['value'] = work()
+            except BaseException as error:  # noqa: BLE001 - relevée dans le fil de l'étape
+                done['error'] = error
+        worker, frames = threading.Thread(target=run, daemon=True), []
+        worker.start()
+        while worker.is_alive():
+            frames += self.socks[who].frames(0.2)
+            if self.socks[who].closed is not None:
+                worker.join(0.2)  # connexion fermée : `frames` n'attend plus, la boucle tournerait à vide
+        frames += self.socks[who].frames(0.5)  # ce qui suit de peu la fin du tour
+        if 'error' in done:
+            raise done['error']
+        return done['value'], frames
+
+
+@contextmanager
+def tidied(clean):
+    """`clean()` en sortie, toujours. Après un échec de l'étape, c'est lui qui est rapporté, pas celui du rangement."""
+    try:
+        yield
+    except BaseException:
+        with suppress(Failed, OSError):
+            clean()
+        raise
+    clean()
+
+
+def brief(drawing):
+    """Charge d'un dessin ou d'un pointage pour un message d'échec, sans auteur ni partie (le rapport est partagé)."""
+    return json.dumps({k: v for k, v in drawing.items() if k not in ('author_sub', 'session_id')}, ensure_ascii=False)[:200]
+
+
+def drawings_of(d, game, role, **params):
+    """Dessins épinglés que relit cet écran (`GET /drawings`, comme à la reconnexion) : identifiants."""
+    query = f'?{urlencode(params)}' if params else ''
+    return [i.get('drawing_id') for i in d.table(game, role, 'GET', f'/drawings{query}').get('items') or []]
+
+
+def arrow(start, end):
+    return [{'x': start[0], 'y': start[1]}, {'x': end[0], 'y': end[1]}]
+
+
+def drawing_fog(d):
+    """Brouillard du MJ actif sur la partie au MJ humain (l'étape sentier-brouillard l'a levé autour des pions) : les cases
+    révélées vues par joueur1, la case cachée de Gwen et une case cachée vide. Sans brouillard (passage joué seul), il est
+    posé comme au sentier."""
+    fog = d.table('mj', 'joueur1', 'GET', '/state').get('fog') or {}
+    if not fog.get('enabled'):
+        d.gm_write('mj', 'PATCH', '/fog', {'enabled': True, 'revealed': [{'x': 0, 'y': 3, 'w': 4, 'h': 4}]})
+        fog = d.table('mj', 'joueur1', 'GET', '/state').get('fog') or {}
+    rects = fog.get('revealed') or []
+    shown = lambda x, y: any(r['x'] <= x < r['x'] + r['w'] and r['y'] <= y < r['y'] + r['h'] for r in rects)  # noqa: E731
+    gm_state = d.table('mj', 'mj', 'GET', '/state')
+    tokens = gm_state.get('tokens') or []
+    tokens = list(tokens.values()) if isinstance(tokens, dict) else tokens
+    gwen = next((t for t in tokens if t.get('source_ref') == 'codex:' + GWEN), None)
+    if not gwen or shown(int(gwen['x']), int(gwen['y'])):
+        raise Failed('Gwen n’est pas sous le brouillard : le refus sur une case occupée ne prouverait rien')
+    taken = {(int(t['x']), int(t['y'])) for t in tokens}
+    width, height = gm_state['map']['width'], gm_state['map']['height']
+    empty = next(((x, y) for y in range(height - 1, -1, -1) for x in range(width - 1, -1, -1)
+                  if not shown(x, y) and (x, y) not in taken), None)
+    if not shown(1, 4) or empty is None:
+        raise Failed(f'brouillard inattendu : zones révélées {rects}')
+    return (int(gwen['x']), int(gwen['y'])), empty
+
+
+def check_drawing_live(d):
+    """DP-1 à DP-4, DP-6 : joueur1 pointe, chez joueur2, le MJ et la télé, dans sa couleur, en moins de 150 ms ; son tracé
+    en cours puis sa flèche arrivent en direct ; la flèche, éphémère, s'efface au bout de 8 s et ne s'épingle plus."""
+    with Salle(d, 'mj', ['joueur1', 'joueur2', 'mj'], tv=True) as room:
+        colors = {who: room.ready[who].get('drawing_color') for who in ('joueur1', 'joueur2', 'mj')}
+        if None in colors.values() or len(set(colors.values())) != 3:
+            raise Failed(f'couleurs des participants : {colors} (trois couleurs distinctes attendues)')
+        if room.ready['tele'].get('drawing_color'):
+            raise Failed('la télé reçoit une couleur de dessin : elle montre, elle ne dessine pas')
+        delays = {'joueur2': [], 'mj': [], 'tele': []}
+        for index in range(5):
+            at = {'x': 1.5 + index * 0.25, 'y': 4.5}
+            since = time.monotonic()
+            room.socks['joueur1'].send('pointer.show', at)
+            got = room.arrivals(['joueur2', 'mj', 'tele'], 'pointer.shown',
+                                lambda p, at=at: (p.get('x'), p.get('y')) == (at['x'], at['y']), f'pointage {index + 1} de joueur1',
+                                since)
+            for who, (shown, ms) in got.items():
+                if shown.get('color') != colors['joueur1'] or shown.get('author_sub') != d.team['joueur1'].sub:
+                    raise Failed(f'pointage de joueur1 chez {who} sans sa couleur ni son auteur : {brief(shown)}')
+                delays[who].append(ms)
+        medians = {who: sorted(found)[len(found) // 2] for who, found in delays.items()}
+        slowest = max(medians, key=medians.get)
+        if medians[slowest] >= DRAW_MS:
+            raise Failed(f'pointage chez {slowest} en {medians[slowest]:.0f} ms (médiane de 5), {DRAW_MS} ms au plus')
+        ident, strokes = str(uuid4()), {'joueur2': [], 'mj': [], 'tele': []}
+        points = [{'x': 1.5, 'y': 4.5}]
+        for index in range(5):  # le tracé grandit point à point, comme sous le doigt
+            points.append({'x': 1.75 + index * 0.25, 'y': 5.0})
+            since = time.monotonic()
+            room.socks['joueur1'].send('drawing.stroke', {'drawing_id': ident, 'shape': 'freehand', 'points': points})
+            got = room.arrivals(['joueur2', 'mj', 'tele'], 'drawing.stroke',
+                                lambda p, n=len(points): p.get('drawing_id') == ident and len(p.get('points') or []) == n,
+                                f'tracé en cours {index + 1} de joueur1', since)
+            for who, (_, ms) in got.items():
+                strokes[who].append(ms)
+        stroke_medians = {who: sorted(found)[len(found) // 2] for who, found in strokes.items()}
+        stroke_ms = max(stroke_medians.values())
+        if stroke_ms >= DRAW_MS:
+            slow = max(stroke_medians, key=stroke_medians.get)
+            raise Failed(f'tracé en cours de joueur1 chez {slow} en {stroke_ms:.0f} ms (médiane de 5), {DRAW_MS} ms au plus')
+        made = room.answer('joueur1', 'drawing.create', {'drawing_id': ident, 'shape': 'arrow',
+                                                         'points': arrow((1.5, 4.5), (3.5, 5.5))}, 'flèche de joueur1')
+        made = made.get('drawing') or made
+        if made.get('pinned') or made.get('expires_in_ms') != DRAW_EPHEMERAL_S * 1000 or made.get('color') != colors['joueur1']:
+            raise Failed(f'flèche de joueur1 non éphémère ou sans sa couleur : {brief(made)}')
+        for who in ('joueur2', 'tele'):
+            room.seen(who, 'drawing.created', lambda p: p.get('drawing_id') == ident, 'flèche de joueur1')
+        d.sleep(DRAW_EPHEMERAL_S + 1)
+        room.answer('joueur2', 'drawing.pin', {'drawing_id': ident}, 'flèche effacée épinglée', refused='drawing_not_found')
+    shown = ', '.join(f'{who} {ms:.0f} ms' for who, ms in medians.items())
+    return (f'trois couleurs distinctes (joueur1 {colors["joueur1"]}), la télé sans couleur ; 5 pointages de joueur1 chez '
+            f'joueur2, le MJ et la télé dans sa couleur, médianes {shown} ; 5 tracés en cours '
+            f'reçus en {stroke_ms:.0f} ms au plus (médiane par écran) ; flèche éphémère (8 s) chez tous, effacée ensuite : l’épingler est refusé '
+            '(drawing_not_found)')
+
+
+def check_drawing_plan(d):
+    """DP-4, DP-10, DP-11 : joueur1 trace un contournement, joueur2 l'épingle (le groupe valide), il reste ; joueur2 annonce
+    le plan au MJ IA, qui lit les dessins épinglés, pointe où mène la flèche et cite le plan et son auteur."""
+    end, g, token = (9.5, 3.5), d.games['ia'], None
+    character = g['characters']['joueur1']
+    if not any(t.get('source_ref') == character for t in state_tokens(d, 'ia', 'hote')):
+        # Le plan nomme son auteur par le pion de son personnage (DP-11) : posé par l'hôte, comme au MJ humain. La table
+        # ne pose le pion que d'un joueur présent, que le hub oublie après 90 s : dans la démo complète, bien plus.
+        d.present('ia')
+        placed = d.gm_write('ia', 'POST', '/tokens', {'source_ref': character, 'name': {'fr': 'joueur1'}, 'x': 2, 'y': 4,
+                                                      'visibility': 'public'})
+        token = token_id(placed, character, d, 'ia')  # la table rend un reçu, sans le pion
+    ident = str(uuid4())
+    # La partie ia sert à d'autres étapes : le plan et le pion posé ici en repartent, même après un échec.
+    with tidied(lambda: token and d.gm_write('ia', 'DELETE', f"/tokens/{token.split('/', 1)[1]}", {})):
+        with (Salle(d, 'ia', ['joueur1', 'joueur2']) as room,
+              tidied(lambda: room.answer('joueur1', 'drawing.delete', {'drawing_id': ident}, 'joueur1 retire sa flèche'))):
+            room.answer('joueur1', 'drawing.create', {'drawing_id': ident, 'shape': 'arrow',
+                                                      'points': arrow((2.5, 4.5), end)}, 'flèche de contournement de joueur1')
+            pinned = room.answer('joueur2', 'drawing.pin', {'drawing_id': ident}, 'joueur2 épingle la flèche')
+            pinned = pinned.get('drawing') or pinned
+            if not pinned.get('pinned') or pinned.get('author_sub') != d.team['joueur1'].sub:
+                raise Failed(f'flèche épinglée par joueur2 sans rester à joueur1 : {brief(pinned)}')
+            room.seen('joueur1', 'drawing.pinned', lambda p: p.get('drawing_id') == ident, 'flèche épinglée')
+            d.sleep(DRAW_EPHEMERAL_S + 1)
+            if ident not in drawings_of(d, 'ia', 'joueur1'):
+                raise Failed('la flèche épinglée ne reste pas au-delà de 8 s')
+            # Un tour peut durer bien plus que le délai de ping d'uvicorn (vrai Claude) : l'écran de joueur1 est lu
+            # pendant tout le tour, le pointage du MJ IA cherché ensuite parmi ses trames.
+            (status, texts), frames = room.serving('joueur1', lambda: ai_action(d, 'joueur2', PLAN_ACTION))
+            if status != 'completed':
+                raise Failed(f'tour du MJ IA {status}')
+            at = (int(end[0]), int(end[1]))
+            pointed = next((f['payload'] for f in frames if f.get('type') == 'pointer.shown'
+                            and (int((f.get('payload') or {}).get('x', -1)), int(f['payload'].get('y', -1))) == at), None)
+            if pointed is None:
+                raise Failed('pointage du MJ IA dans la case où mène le plan : aucun pointer.shown chez joueur1 pendant le '
+                             f'tour (connexion {room.socks["joueur1"].closed or "ouverte"})')
+            if pointed.get('author_sub') in (d.team['joueur1'].sub, d.team['joueur2'].sub):
+                raise Failed('le pointage vient d’un joueur, pas du MJ IA')
+    said = ' '.join(texts)
+    if 'joueur1' not in said:  # l'auteur du plan n'est donné que par le plan lu (pion de joueur1), jamais par joueur2
+        raise Failed(f'le MJ IA ne nomme pas l’auteur du plan épinglé : « {said[:200]} »')
+    cited = said[max(0, said.find('joueur1') - 80):][:200]
+    return (f'flèche de joueur1 épinglée par joueur2, toujours là après 8 s ; le MJ IA lit le plan, pointe en '
+            f'({pointed["x"]}, {pointed["y"]}) chez joueur1 et raconte : « …{cited} »')
+
+
+def check_drawing_fog(d):
+    """DP-8 : sous le brouillard du MJ, joueur1 ne pointe ni ne dessine : même refus (hidden_area) sur la case de Gwen et
+    sur une case vide, rien chez joueur2 ni la télé, l'identifiant refusé reste libre ; sur une case révélée, il pointe ;
+    le MJ pointe partout."""
+    gwen, empty = drawing_fog(d)
+    with Salle(d, 'mj', ['joueur1', 'joueur2', 'mj'], tv=True) as room:
+        since = time.monotonic()
+        room.socks['joueur1'].send('pointer.show', {'x': 1.5, 'y': 4.5})  # témoin : une case révélée
+        room.arrivals(['joueur2', 'tele'], 'pointer.shown', lambda p: p.get('x') == 1.5,
+                      'pointage de joueur1 sur une case révélée', since)
+        answers = {}
+        for what, cell in (('case de Gwen', gwen), ('case vide', empty)):
+            at = {'x': cell[0] + 0.5, 'y': cell[1] + 0.5}
+            refusal = room.refused('joueur1', 'pointer.show', at, 'hidden_area', f'pointage de joueur1 sur la {what}')
+            answers[what] = refusal.get('error')  # sans l'identifiant de la requête, propre à chacune
+        if answers['case de Gwen'] != answers['case vide']:
+            raise Failed(f'refus différents selon la case : {answers}')
+        ident = str(uuid4())
+        room.refused('joueur1', 'drawing.create', {'drawing_id': ident, 'shape': 'line',
+                                                   'points': arrow((1.5, 4.5), (gwen[0] + 0.5, gwen[1] + 0.5))},
+                     'hidden_area', 'trait de joueur1 vers la case de Gwen')
+        leaked = room.silent(('pointer.shown', ident), roles=['joueur2', 'tele'])
+        if leaked:
+            raise Failed(f'pointage ou trait refusé reçu par : {sorted(set(leaked))}')
+        room.answer('joueur1', 'drawing.create', {'drawing_id': ident, 'shape': 'line', 'points': arrow((1.5, 4.5), (2.5, 4.5))},
+                    'trait de joueur1 sur des cases révélées, même identifiant')
+        room.socks['mj'].send('pointer.show', {'x': gwen[0] + 0.5, 'y': gwen[1] + 0.5})
+        room.seen('joueur2', 'pointer.shown', lambda p: p.get('author_sub') == d.team['mj'].sub, 'pointage du MJ sous le brouillard')
+    return ('joueur1 pointe sur une case révélée ; sur la case cachée de Gwen et sur une case cachée vide, même refus '
+            '(hidden_area, connexion ouverte), son trait vers Gwen aussi, rien chez joueur2 ni la télé, identifiant resté '
+            'libre ; le MJ pointe sous le brouillard')
+
+
+def check_drawing_private(d):
+    """DP-7 : le MJ épingle un dessin privé (préparer une embuscade) ; il l'a, mais aucun joueur ni la télé, en direct, en
+    relisant les dessins ou en se reconnectant ; « Montrer au groupe » le donne à tous."""
+    with Salle(d, 'mj', ['joueur1', 'joueur2', 'mj'], tv=True) as room:
+        ident = str(uuid4())
+        made = room.answer('mj', 'drawing.create', {'drawing_id': ident, 'shape': 'circle', 'pinned': True,
+                                                    'visibility': 'private', 'points': arrow((3.0, 5.0), (4.5, 5.0))},
+                           'dessin privé du MJ')
+        made = made.get('drawing') or made
+        if made.get('visibility') != 'private' or ident not in drawings_of(d, 'mj', 'mj'):
+            raise Failed(f'dessin privé absent chez le MJ : le contrôle ne prouverait rien ({made.get("visibility")})')
+        leaked = room.silent(ident, roles=['joueur1', 'joueur2', 'tele'])
+        reads = {role: drawings_of(d, 'mj', role) for role in ('joueur1', 'joueur2')}
+        reads['télé'] = room.tv_drawings()
+        leaked += [f'GET /drawings de {who}' for who, items in reads.items() if ident in items]
+        again = drawing_navs(d, 'mj', ['joueur1'])['joueur1'].socket(d.games['mj']['session'])
+        tv = Prise(room.screen.origin, f"/api/v1/sessions/{d.games['mj']['session']}/ws", room.screen.cookie)
+        try:
+            if ident in json.dumps(snapshot(again.frames(2))):
+                leaked.append('instantané de joueur1 à la reconnexion')
+            tv.send('resume', {'after_seq': 0, 'lang': 'fr', 'view': 'tv'})
+            if ident in json.dumps(snapshot(tv.frames(2))):
+                leaked.append('instantané de la télé à la reconnexion')
+        finally:
+            again.close()
+            tv.close()
+        if leaked:
+            raise Failed(f'dessin privé du MJ chez : {leaked}')
+        room.answer('joueur1', 'drawing.show', {'drawing_id': ident}, 'joueur1 montre le dessin du MJ', refused='forbidden')
+        room.answer('mj', 'drawing.show', {'drawing_id': ident}, 'le MJ montre son dessin au groupe')
+        for who in ('joueur1', 'joueur2', 'tele'):
+            room.seen(who, 'drawing.pinned', lambda p: p.get('drawing_id') == ident and p.get('visibility') == 'shared',
+                      'dessin montré par le MJ')
+    return ('cercle privé épinglé par le MJ : chez lui seul ; rien chez joueur1, joueur2 ni la télé (direct, GET /drawings, '
+            'vue télé, instantané à la reconnexion) ; joueur1 ne peut pas le montrer (forbidden) ; « Montrer au groupe » '
+            'le donne à tous, télé comprise')
+
+
+def check_drawing_control(d):
+    """DP-9 : le MJ efface tout d'un geste, chez chacun ; il coupe le dessin des joueurs (drawing_disabled), dessine
+    encore, puis le rouvre."""
+    with Salle(d, 'mj', ['joueur1', 'joueur2', 'mj'], tv=True) as room:
+        ident = str(uuid4())
+        room.answer('joueur1', 'drawing.create', {'drawing_id': ident, 'shape': 'line', 'pinned': True,
+                                                  'points': arrow((1.5, 4.5), (2.5, 5.5))}, 'trait épinglé de joueur1')
+        private = str(uuid4())
+        room.answer('mj', 'drawing.create', {'drawing_id': private, 'shape': 'line', 'pinned': True, 'visibility': 'private',
+                                             'points': arrow((2.5, 5.5), (3.5, 5.5))}, 'trait privé épinglé du MJ')
+        before = drawings_of(d, 'mj', 'joueur2')
+        if ident not in before or private not in drawings_of(d, 'mj', 'mj'):
+            raise Failed('trait épinglé de joueur1 ou privé du MJ absent : l’effacement ne prouverait rien')
+        room.answer('mj', 'drawing.clear', {}, 'le MJ efface tout')
+        for who in ('joueur1', 'joueur2', 'tele'):
+            room.seen(who, 'drawings.cleared', lambda p: True, 'effacement par le MJ')
+        left = {role: drawings_of(d, 'mj', role) for role in ('mj', 'joueur1', 'joueur2')}
+        if any(left.values()):
+            raise Failed(f'dessins restés après « Tout effacer » : {left}')
+        d.gm_write('mj', 'PATCH', '/player-drawing', {'enabled': False})
+        try:
+            room.refused('joueur1', 'pointer.show', {'x': 1.5, 'y': 4.5}, 'drawing_disabled', 'pointage de joueur1, dessin coupé')
+            room.refused('joueur1', 'drawing.create', {'drawing_id': str(uuid4()), 'shape': 'line',
+                                                       'points': arrow((1.5, 4.5), (2.5, 4.5))},
+                         'drawing_disabled', 'trait de joueur1, dessin coupé')
+            room.socks['mj'].send('pointer.show', {'x': 2.5, 'y': 4.5})
+            room.seen('joueur1', 'pointer.shown', lambda p: p.get('author_sub') == d.team['mj'].sub, 'pointage du MJ, dessin coupé')
+        finally:
+            d.gm_write('mj', 'PATCH', '/player-drawing', {'enabled': True})
+        room.socks['joueur1'].send('pointer.show', {'x': 3.5, 'y': 4.5})
+        room.seen('joueur2', 'pointer.shown', lambda p: p.get('x') == 3.5, 'pointage de joueur1, dessin rouvert')
+    return (f'« Tout effacer » : {len(before)} dessin(s) épinglé(s) partagé(s) et le privé du MJ retirés de chaque écran, '
+            'télé comprise, plus rien à '
+            'relire ; dessin coupé : pointage et trait de joueur1 refusés (drawing_disabled), le MJ pointe encore ; '
+            'rouvert, joueur1 pointe à nouveau')
+
+
+def check_drawing_touch(d):
+    """Ergonomie (CDC § 7) : au doigt, sur 390 px, FR et EN ; seule la main le juge."""
+    raise Manual('sur un téléphone (390 px), à la partie au MJ humain : appui long sur une case vide, le signal apparaît '
+                 'chez tous et sur la télé ; « ✏️ Dessiner », flèche tracée au doigt sans déplacer de jeton, effacée au bout '
+                 'de 8 s, « 📌 Épingler » la garde ; couleurs lisibles, distinctes du rouge et du vert de la charte ; '
+                 'mêmes libellés en anglais (rpg-table : tests du navigateur de l’outil Dessiner)')
+
+
 SETUPS['observateur'] = setup_observers
 SETUPS['musique'] = setup_music
 
@@ -4296,6 +4726,12 @@ CHECKS = {
     'saisie-vocale-mj-ia': ('ia', 'ia', check_dictation_ai),
     'saisie-vocale-secours': ('mj', 'mj', check_dictation_fallback),
     'saisie-vocale-ecoute': ('ia', 'ia', check_dictation_listen),
+    'dessin-pointeur': ('mj', 'mj', check_drawing_live),
+    'dessin-plan-mj-ia': ('ia', 'ia', check_drawing_plan),
+    'dessin-brouillard': ('mj', 'mj', check_drawing_fog),
+    'dessin-prive-mj': ('mj', 'mj', check_drawing_private),
+    'dessin-effacer-couper': ('mj', 'mj', check_drawing_control),
+    'dessin-au-doigt': ('mj', 'mj', check_drawing_touch),
 }
 
 
