@@ -1287,7 +1287,8 @@ class TurnTable:
 
 
 @pytest.mark.parametrize('frame, gm, expected', [
-    (True, 'hote', 'failed (conflict : Authoritative context changed ; requête req-42)'),
+    # YVE-487 : la raison de gm-agents (details[0].code) nomme le service en cause, journaux de gm-agents perdus
+    (True, 'hote', 'failed (conflict : Authoritative context changed ; requête req-42) ; raison context_changed'),
     (True, 'joueur1', 'failed (conflict)'),  # trame masquée (démo : son MJ n'est qu'un joueur) : code de la table
     (False, 'hote', 'failed (conflict)'),
 ])
@@ -1302,6 +1303,21 @@ def test_un_tour_du_mj_ia_en_echec_dit_pourquoi(frame, gm, expected):
     assert (status, texts) == (expected, [])
     with pytest.raises(rd.Failed, match=r'tour du MJ IA failed \(conflict'):
         rd.check_narration(d)
+
+
+@pytest.mark.parametrize('data, expected', [
+    ('Agent turn failed', ' (conflict)'),
+    (['x'], ' (conflict)'),
+    ({'error': {'code': 'service_unavailable', 'message': 'm', 'details': 5}}, ' (service_unavailable : m)'),
+    ({'error': {'code': 'service_unavailable', 'message': 'm', 'details': ['x']}}, ' (service_unavailable : m)'),
+    ({'error': 'boom'}, ' (conflict)'),
+])
+def test_une_trame_d_erreur_mal_formee_ne_remplace_pas_le_statut_du_tour(data, expected):
+    """YVE-487 : la raison est un diagnostic au mieux, jamais une exception à la place du statut du tour."""
+    d = demo()
+    d.games['ia'] = {'gm': 'hote'}
+    d.events = lambda game, role, after=0: [{'type': 'agent.error', 'payload': {'data': data}}]
+    assert rd.turn_error(d, 'ia', {'error_code': 'conflict'}, 0) == expected
 
 
 def test_une_erreur_d_un_service_donne_son_identifiant_de_requete_pour_ses_journaux():
