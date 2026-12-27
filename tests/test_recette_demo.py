@@ -3716,6 +3716,7 @@ class FakeDrawing:
 
     def __init__(self, **faults):
         self.faults, self.sockets, self.drawings, self.enabled, self.detached = faults, [], {}, True, 0
+        self.present, self.placed = set(), False
 
     @staticmethod
     def fogged(x, y):
@@ -3835,8 +3836,14 @@ class FakeDrawing:
         if path == '/state':
             return {'version': 3, 'fog': {'enabled': True, 'revealed': [{'x': 0, 'y': 3, 'w': 12, 'h': 4}]},
                     'map': {'width': 20, 'height': 10},
-                    'tokens': [{'source_ref': 'codex:' + rd.GWEN, 'x': self.GWEN[0], 'y': self.GWEN[1]},
-                               {'source_ref': 'characters:character/1', 'x': 1, 'y': 4}]}
+                    'tokens': [{'source_ref': 'codex:' + rd.GWEN, 'x': self.GWEN[0], 'y': self.GWEN[1]}] + (
+                        [] if self.faults.get('no_token') and not self.placed else
+                        [{'source_ref': 'characters:character/1', 'x': 1, 'y': 4}])}
+        if path == '/tokens':
+            if game not in self.present:  # la table refuse le pion d'un joueur que le hub ne voit plus (90 s)
+                raise rd.Failed('POST table /tokens : HTTP 422 (validation_error)')
+            self.placed = True
+            return {}
         if path.startswith('/drawings'):
             kind = 'tv' if 'view=tv' in path else 'gm' if role == 'mj' else 'player'
             return {'items': [self.public(i) for i, v in self.drawings.items()
@@ -3898,7 +3905,7 @@ def drawing_demo(monkeypatch, **faults):
 
         def call(self, method, path, body=None, headers=None):
             return 200, world.table('mj', 'tele', 'GET', '/drawings?view=tv'), {}
-    d.tele = Tv
+    d.tele, d.present = Tv, world.present.add
     d.games['mj'] = {'gm': 'mj', 'players': ['joueur1', 'joueur2'], 'session': 's'}
     d.games['ia'] = {'gm': 'hote', 'players': ['joueur1', 'joueur2'], 'session': 'a',
                      'characters': {'joueur1': 'characters:character/1'}}
@@ -3929,6 +3936,8 @@ def test_le_plan_epingle_reste_et_le_mj_ia_le_lit_pointe_et_le_cite(monkeypatch)
     d, _ = drawing_demo(monkeypatch, ai_silent=True)
     with pytest.raises(rd.Failed, match='pointage du MJ IA'):
         rd.check_drawing_plan(d)
+    d, world = drawing_demo(monkeypatch, no_token=True)  # démo complète : le pion est posé après plus de 90 s sans présence
+    assert 'pointe en (9.5, 3.5)' in rd.check_drawing_plan(d) and world.placed
     d, _ = drawing_demo(monkeypatch, no_expire=True)  # le plan n'a besoin que d'un épinglé : l'éphémère n'y est pas testé
     assert 'toujours là après 8 s' in rd.check_drawing_plan(d)
 
@@ -3947,7 +3956,7 @@ def test_le_dessin_prive_du_mj_ne_va_chez_aucun_joueur_ni_la_tele_jusqu_a_ce_qu_
     d, _ = drawing_demo(monkeypatch)
     assert '« Montrer au groupe »' in rd.check_drawing_private(d)
     d, _ = drawing_demo(monkeypatch, leak_private=True)
-    with pytest.raises(rd.Failed, match='dessin privé du MJ chez : .*joueur1.*GET /drawings de joueur1.*instantané'):
+    with pytest.raises(rd.Failed, match='dessin privé du MJ chez : .*joueur1.*GET /drawings de joueur1.*instantané de joueur1.*instantané de la télé'):
         rd.check_drawing_private(d)
 
 

@@ -4416,7 +4416,9 @@ def check_drawing_plan(d):
     end, g = (9.5, 3.5), d.games['ia']
     character = g['characters']['joueur1']
     if not any(t.get('source_ref') == character for t in state_tokens(d, 'ia', 'hote')):
-        # Le plan nomme son auteur par le pion de son personnage (DP-11) : posé par l'hôte, comme au MJ humain.
+        # Le plan nomme son auteur par le pion de son personnage (DP-11) : posé par l'hôte, comme au MJ humain. La table
+        # ne pose le pion que d'un joueur présent, que le hub oublie après 90 s : dans la démo complète, bien plus.
+        d.present('ia')
         d.gm_write('ia', 'POST', '/tokens', {'source_ref': character, 'name': {'fr': 'joueur1'}, 'x': 2, 'y': 4,
                                              'visibility': 'public'})
     with Salle(d, 'ia', ['joueur1', 'joueur2']) as room:
@@ -4434,7 +4436,7 @@ def check_drawing_plan(d):
         status, texts = ai_action(d, 'joueur2', PLAN_ACTION)
         if status != 'completed':
             raise Failed(f'tour du MJ IA {status}')
-        pointed, _ = room.seen('joueur1', 'pointer.shown', lambda p: (int(p.get('x', -1)), int(p.get('y', -1))) == (9, 3),
+        pointed, _ = room.seen('joueur1', 'pointer.shown', lambda p: (int(p.get('x', -1)), int(p.get('y', -1))) == (int(end[0]), int(end[1])),
                                'pointage du MJ IA dans la case où mène le plan', seconds=5)
         if pointed.get('author_sub') in (d.team['joueur1'].sub, d.team['joueur2'].sub):
             raise Failed('le pointage vient d’un joueur, pas du MJ IA')
@@ -4495,11 +4497,16 @@ def check_drawing_private(d):
         reads['télé'] = room.tv_drawings()
         leaked += [f'GET /drawings de {who}' for who, items in reads.items() if ident in items]
         again = drawing_navs(d, 'mj', ['joueur1'])['joueur1'].socket(d.games['mj']['session'])
+        tv = Prise(room.screen.origin, f"/api/v1/sessions/{d.games['mj']['session']}/ws", room.screen.cookie)
         try:
             if ident in json.dumps(snapshot(again.frames(2))):
                 leaked.append('instantané de joueur1 à la reconnexion')
+            tv.send('resume', {'after_seq': 0, 'lang': 'fr', 'view': 'tv'})
+            if ident in json.dumps(snapshot(tv.frames(2))):
+                leaked.append('instantané de la télé à la reconnexion')
         finally:
             again.close()
+            tv.close()
         if leaked:
             raise Failed(f'dessin privé du MJ chez : {leaked}')
         room.answer('joueur1', 'drawing.show', {'drawing_id': ident}, 'joueur1 montre le dessin du MJ', refused='forbidden')
