@@ -3851,6 +3851,8 @@ class FakeDrawing:
             def catch_up(self, reads):
                 """L'historique rejoué avance de `reads` relevés ; le `pong` attendu part une fois l'écran dans la salle."""
                 self.lag = max(0, self.lag - reads)
+                if self.lag == 0 and self.pong and world.faults.get('catching_up') == 'drop' and who == 'mj':
+                    self.closed, self.pong = 1013, None  # file pleine côté table pendant le rejeu
                 if self.lag == 0 and self.pong:
                     self.inbox.append({'type': 'pong', 'request_id': self.pong, 'payload': {}})
                     self.pong = None
@@ -3992,6 +3994,10 @@ def test_le_pointage_et_la_fleche_arrivent_chez_tous_dans_sa_couleur_puis_la_fle
     # YVE-499 : l'écran du MJ a son instantané mais rejoue encore l'historique ; on attend qu'il soit dans la salle.
     d, world = drawing_demo(monkeypatch, catching_up=True)
     assert 'trois couleurs distinctes' in rd.check_drawing_live(d) and world.sockets == []
+    d, world = drawing_demo(monkeypatch, catching_up='drop')
+    with pytest.raises(rd.Failed, match=r'écran de mj : connexion fermée \(1013\) pendant le rejeu'):
+        rd.check_drawing_live(d)
+    assert world.sockets == [] and world.detached == 1
 
 
 def test_les_echecs_du_dessin_ne_recopient_ni_auteur_ni_session(monkeypatch):

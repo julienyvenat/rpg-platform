@@ -4284,15 +4284,18 @@ class Salle:
                 if not isinstance(ready, dict):
                     raise Failed(f'écran de {who} sans session.ready : {[f.get("type") for f in frames][:8]}')
                 self.ready[who] = ready
-            for who, sock in self.socks.items():
-                # Après l'instantané, la table rejoue encore l'historique de la partie à l'écran, qui n'entre dans la salle
-                # (et ne reçoit les images en direct) qu'à la fin ; son `pong` suit ce rejeu (YVE-499).
-                rid, end = sock.send('ping', {}), time.monotonic() + 30
-                while not any(f.get('type') == 'pong' and f.get('request_id') == rid for f in sock.frames(0.25)):
-                    if sock.closed is not None:
+            # Après l'instantané, la table rejoue encore l'historique de la partie à l'écran, qui n'entre dans la salle (et
+            # ne reçoit les images en direct) qu'à la fin ; son `pong` suit ce rejeu (YVE-499). Tous lus à tour de rôle.
+            waiting, end = {who: sock.send('ping', {}) for who, sock in self.socks.items()}, time.monotonic() + 30
+            while waiting:
+                for who in list(waiting):
+                    sock = self.socks[who]
+                    if any(f.get('type') == 'pong' and f.get('request_id') == waiting[who] for f in sock.frames(0.05)):
+                        del waiting[who]
+                    elif sock.closed is not None:
                         raise Failed(f'écran de {who} : connexion fermée ({sock.closed}) pendant le rejeu de l’historique')
-                    if time.monotonic() >= end:
-                        raise Failed(f'écran de {who} : historique de la partie toujours rejoué au bout de 30 s')
+                if waiting and time.monotonic() >= end:
+                    raise Failed(f'historique de la partie toujours rejoué au bout de 30 s chez {", ".join(waiting)}')
         except BaseException:
             self.__exit__()
             raise
