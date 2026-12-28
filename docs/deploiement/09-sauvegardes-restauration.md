@@ -22,7 +22,9 @@ Attendu : un dossier `backups/<projet>-<horodatage>/` (700) avec `db/<base>.dump
 `media`, `characters`, `gm_agents`), `volumes/<volume>.tar.age` par volume de données (dont les médias, `media_data`),
 `SHA256SUMS` et `MANIFEST`, fichiers en 600. `MANIFEST` note le projet, l'horodatage et la **version déployée** : une ligne
 `version_<dépôt>=<commit>` par dépôt (celle que lit le [retour arrière](08-retour-arriere.md)). Une sauvegarde échouée est
-supprimée et la commande sort en erreur.
+supprimée et la commande sort en erreur. La pile reste démarrée : chaque service qui a un volume monté est figé
+(`docker pause`) le temps de l'archive de ce volume, quelques secondes (plus pour les médias), puis relancé, même en cas
+d'échec. Ses requêtes attendent pendant ce temps.
 
 Hors archives, à sauvegarder à part, chiffrés et hors NAS : `.env` / `.env.production`, `compose.override.yaml`, les dossiers
 `.local/hub-identity/` et `secrets-prod/`.

@@ -362,8 +362,9 @@ scripts/platform.sh up && scripts/platform.sh smoke      # après le restore : a
   `postgres_data` n'est pas copié : les dumps font foi. Dossier en 700, fichiers en 600. Une sauvegarde échouée est supprimée.
 - Volumes : table = PostgreSQL **et** volume `table_data` (SQLite persistant, migrations, événements, reçus, cf.
   `rpg-table/docs/docker.md`) ; media, characters et gm-agents = SQLite sur volume (leur base Postgres est provisionnée mais
-  pas encore utilisée) ; hub et codex = Postgres + volume (clés / données). Pour une copie strictement cohérente des SQLite
-  (media, characters, gm-agents, table), arrêter les services applicatifs avant ; les dumps Postgres sont cohérents à chaud.
+  pas encore utilisée) ; hub et codex = Postgres + volume (clés / données). `backup.sh` fige (`docker pause`) les services
+  qui ont un volume monté le temps de l'archive de ce volume : copie cohérente des SQLite (media, characters, gm-agents,
+  table) sans arrêt ; les dumps Postgres sont cohérents à chaud.
 - Restauration : vérifie la liste blanche des noms de fichiers (regex + noms connus ; aucun nom n'est interprété par un shell,
   les noms de base sont passés en arguments positionnels) et les sommes de contrôle, déchiffre **tout** vers un espace
   temporaire en mode 700 (`RPG_RESTORE_TMPDIR`, défaut `$XDG_RUNTIME_DIR` sinon `/tmp`) supprimé en sortie quoi qu'il arrive,
