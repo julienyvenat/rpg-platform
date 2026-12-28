@@ -4,6 +4,9 @@ Aucun appel réseau : un faux client rend ce que l'API Gemini rendrait.
 """
 import base64
 import importlib.util
+import io
+import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -32,10 +35,16 @@ def test_budget_refuse_avant_de_depasser():
     assert budget.reserve_eur == pytest.approx(0.272)
 
 
+def test_banc_complet_tient_sous_3_euros():
+    total = sum(len(pg.PNJ) * (pg.PROPOSITIONS * pg.cout_majorant(m, False) + len(pg.VARIANTES) * pg.cout_majorant(m, True))
+                for m in pg.MODELES)
+    assert total < 3
+
+
 def test_cout_majorant_compte_l_image_de_reference():
-    assert pg.cout_majorant('gemini-nano-banana-3', reference=False) == pytest.approx(0.0336 + pg.ENTREE_TEXTE_USD)
-    assert pg.cout_majorant('gemini-3-pro-image', reference=True) == pytest.approx(
-        0.134 + pg.ENTREE_TEXTE_USD + pg.ENTREE_IMAGE_USD)
+    fixe = pg.ENTREE_TEXTE_USD + pg.REFLEXION_USD
+    assert pg.cout_majorant('gemini-nano-banana-3', reference=False) == pytest.approx(0.0336 + fixe)
+    assert pg.cout_majorant('gemini-3-pro-image', reference=True) == pytest.approx(0.134 + fixe + pg.ENTREE_IMAGE_USD)
 
 
 def test_modele_hors_table_refuse():
@@ -68,7 +77,7 @@ def test_reponse_sans_image_est_un_echec():
         pg.image_de({'candidates': [{'content': {'parts': [{'text': 'refus'}]}, 'finishReason': 'SAFETY'}]})
 
 
-def test_banc_s_arrete_au_plafond_et_n_ecrit_jamais_la_cle(tmp_path):
+def test_banc_s_arrete_au_plafond(tmp_path):
     appels = []
 
     def faux_client(modele, corps):
@@ -77,7 +86,7 @@ def test_banc_s_arrete_au_plafond_et_n_ecrit_jamais_la_cle(tmp_path):
 
     budget = pg.Budget(plafond_eur=0.5, usd_vers_eur=1.0)
     lignes = pg.lancer(faux_client, budget, tmp_path, modeles=['gemini-3-pro-image'])
-    # 0,5 € ne paie que 3 images Pro (0,136 à 0,138 chacune) : la 4e est refusée avant l'appel.
+    # 0,5 € ne paie que 3 images Pro (0,155 à 0,158 chacune) : la 4e est refusée avant l'appel.
     assert len(appels) == 3
     assert [ligne['statut'] for ligne in lignes].count('budget_epuise') >= 1
     assert all(ligne['statut'] in ('ok', 'budget_epuise') for ligne in lignes)
@@ -110,5 +119,55 @@ def test_premier_echec_arrete_le_banc(tmp_path):
     lignes = pg.lancer(faux_client, budget, tmp_path / 'neuf', modeles=pg.MODELES)
     assert len(appels) == 1
     assert lignes == [{'modele': 'gemini-nano-banana-3', 'image': 'nain-1', 'reference': False, 'statut': 'echec',
-                       'detail': 'HTTP 400 : requête invalide'}]
+                       'detail': 'RuntimeError : HTTP 400 : requête invalide'}]
     assert (tmp_path / 'neuf').is_dir()
+
+
+CLE = 'AIza-test-' + 'x' * 29  # gitleaks:allow
+
+
+def test_cle_en_en_tete_jamais_dans_l_url_ni_les_resultats(tmp_path, monkeypatch):
+    vues = []
+
+    class Reponse(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def faux_urlopen(requete, timeout):
+        vues.append(requete)
+        return Reponse(json.dumps(reponse()).encode())
+
+    monkeypatch.setattr(pg.urllib.request, 'urlopen', faux_urlopen)
+    monkeypatch.setenv('GEMINI_API_KEY', CLE)
+    monkeypatch.setattr(sys, 'argv', ['banc', '--sortie', str(tmp_path), '--plafond-eur', '0.2'])
+    assert pg.main() == 1  # 0,2 € ne paie pas tout le banc
+    assert vues and all(r.get_header('X-goog-api-key') == CLE and CLE not in r.full_url for r in vues)
+    ecrit = (tmp_path / 'resultats.json').read_text()
+    assert CLE not in ecrit
+
+
+def test_plafond_cumule_entre_deux_lancements(tmp_path, monkeypatch):
+    appels = []
+    monkeypatch.setattr(pg, 'client_gemini', lambda cle: lambda modele, corps: appels.append(1) or reponse())
+    monkeypatch.setenv('GEMINI_API_KEY', CLE)
+    monkeypatch.setattr(sys, 'argv', ['banc', '--sortie', str(tmp_path), '--plafond-eur', '0.2'])
+    pg.main()
+    premier = len(appels)
+    pg.main()
+    assert premier > 0 and len(appels) == premier
+    assert json.loads((tmp_path / 'resultats.json').read_text())['reserve_eur'] <= 0.2
+
+
+def test_reponse_illisible_ecrit_quand_meme_les_resultats(tmp_path, monkeypatch):
+    def illisible(modele, corps):
+        raise json.JSONDecodeError('coupé', '', 0)
+
+    monkeypatch.setattr(pg, 'client_gemini', lambda cle: illisible)
+    monkeypatch.setenv('GEMINI_API_KEY', CLE)
+    monkeypatch.setattr(sys, 'argv', ['banc', '--sortie', str(tmp_path)])
+    assert pg.main() == 1
+    lignes = json.loads((tmp_path / 'resultats.json').read_text())['images']
+    assert [ligne['statut'] for ligne in lignes] == ['echec']

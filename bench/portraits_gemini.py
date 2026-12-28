@@ -5,7 +5,8 @@ voleuse) : par PNJ, 4 portraits proposés puis 2 variantes faites depuis le port
 Modèles : Nano Banana 3 et Nano Banana Pro, 1K, format 3:4.
 
 Appels payants : le prix maximum de chaque image est réservé sur le plafond avant l'appel ; le banc s'arrête avant de
-le dépasser et ne relance jamais un appel envoyé. La clé est lue dans `GEMINI_API_KEY` et n'est jamais écrite.
+le dépasser et ne relance jamais un appel envoyé. Le plafond est cumulé entre deux lancements dans le même dossier de
+sortie (`resultats.json` garde le montant déjà réservé). La clé est lue dans `GEMINI_API_KEY` et n'est jamais écrite.
 
     GEMINI_API_KEY=… python3 bench/portraits_gemini.py --sortie /tmp/banc-portraits --plafond-eur 3
 """
@@ -24,9 +25,11 @@ from pathlib import Path
 API = 'https://generativelanguage.googleapis.com/v1beta/models'
 # Prix public d'une image 1K en dollars (aistudio.google.com/docs/pricing, lu le 28/12/2026).
 PRIX_IMAGE_USD = {'gemini-nano-banana-3': 0.0336, 'gemini-3-pro-image': 0.134}
-# Entrée : texte négligeable, environ 0,2 centime par image de référence ; majorés.
+# Entrée : texte négligeable, environ 0,2 centime par image de référence ; majorés. Les jetons de réflexion (Pro) sont
+# facturés en sortie : majorant de 2 centimes par appel.
 ENTREE_TEXTE_USD = 0.001
 ENTREE_IMAGE_USD = 0.003
+REFLEXION_USD = 0.02
 MODELES = list(PRIX_IMAGE_USD)
 
 PNJ = [
@@ -69,7 +72,7 @@ class Budget:
 
 
 def cout_majorant(modele: str, reference: bool) -> float:
-    return PRIX_IMAGE_USD[modele] + ENTREE_TEXTE_USD + (ENTREE_IMAGE_USD if reference else 0.0)
+    return PRIX_IMAGE_USD[modele] + ENTREE_TEXTE_USD + REFLEXION_USD + (ENTREE_IMAGE_USD if reference else 0.0)
 
 
 def corps_requete(texte: str, reference: bytes | None) -> dict:
@@ -122,8 +125,8 @@ def lancer(client, budget: Budget, sortie: Path, modeles=MODELES) -> list[dict]:
         try:
             reponse = client(modele, corps_requete(texte, reference))
             png = image_de(reponse)
-        except (RuntimeError, SansImage, OSError) as e:
-            lignes.append({**ligne, 'statut': 'echec', 'detail': str(e)})
+        except Exception as e:  # toute erreur arrête le banc ; l'appel peut avoir été payé, il reste réservé
+            lignes.append({**ligne, 'statut': 'echec', 'detail': f'{type(e).__name__} : {e}'})
             raise Arret from e
         (sortie / modele).mkdir(parents=True, exist_ok=True)
         (sortie / modele / f'{nom}.png').write_bytes(png)
@@ -161,10 +164,17 @@ def main() -> int:
     if not cle:
         print('GEMINI_API_KEY manquante', file=sys.stderr)
         return 2
+    fichier = args.sortie / 'resultats.json'
+    precedent = json.loads(fichier.read_text()) if fichier.exists() else {'reserve_eur': 0.0, 'images': []}
     budget = Budget(args.plafond_eur, args.usd_vers_eur)
-    lignes = lancer(client_gemini(cle), budget, args.sortie)
-    resultat = {'plafond_eur': args.plafond_eur, 'reserve_eur': round(budget.reserve_eur, 4), 'images': lignes}
-    (args.sortie / 'resultats.json').write_text(json.dumps(resultat, ensure_ascii=False, indent=2))
+    budget.reserve_eur = precedent['reserve_eur']
+    lignes: list[dict] = []
+    try:
+        lignes = lancer(client_gemini(cle), budget, args.sortie)
+    finally:
+        resultat = {'plafond_eur': args.plafond_eur, 'reserve_eur': round(budget.reserve_eur, 4),
+                    'images': precedent['images'] + lignes}
+        fichier.write_text(json.dumps(resultat, ensure_ascii=False, indent=2))
     ok = sum(ligne['statut'] == 'ok' for ligne in lignes)
     print(f'{ok}/{len(lignes)} images, {budget.reserve_eur:.2f} € réservés sur {args.plafond_eur} €')
     return 0 if ok == len(lignes) else 1
