@@ -4067,3 +4067,27 @@ def test_le_mj_efface_tout_et_coupe_le_dessin_des_joueurs_puis_le_rouvre(monkeyp
     assert world.enabled  # rouvert même après l'échec
     with pytest.raises(rd.Manual, match='390 px'):
         rd.check_drawing_touch(d)
+
+
+# ------------------------------------------------------------------------------------------------ portrait animé (ID-14)
+def animated_demo(animated):
+    d = demo()
+    said = []
+
+    def table(game, role, method, path, body=None, **kw):
+        npc = {'id': rd.CORENTIN, 'portrait': True, 'voice': 'line' if body.get('key') else 'narrator'}
+        if body.get('key') and animated or not body.get('key') and animated == 'toujours':
+            npc['animated'] = True
+        said.append({'seq': len(said) + 1, 'type': 'narration.published', 'payload': {'npc': npc}})
+        return {}
+    d.table = table
+    d.events = lambda game, role, after=0: [e for e in said if e['seq'] > after]
+    return d
+
+
+def test_portrait_anime_verifie_sur_la_reponse_de_la_table():
+    assert 'animé' in rd.check_npc_animated(animated_demo(True))
+    with pytest.raises(rd.Manual):  # pas encore de nuit, ou pas de PC de calcul (préprod)
+        rd.check_npc_animated(animated_demo(False))
+    with pytest.raises(rd.Failed):  # une réplique improvisée n'est jamais animée
+        rd.check_npc_animated(animated_demo('toujours'))

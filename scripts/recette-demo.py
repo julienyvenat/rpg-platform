@@ -1140,6 +1140,28 @@ def check_npc_voice(d):
     return f"Corentin parle à la table avec son portrait et sa voix ({npc.get('voice')})"
 
 
+def check_npc_animated(d):
+    """ID-14 : une réplique improvisée garde le portrait fixe ; une réplique fétiche pré-générée annonce son portrait
+    animé, fait la nuit par le PC de calcul (sans PC, comme en préprod, ou avant la nuit : à vérifier à la main)."""
+    def said(body, what):
+        after = max([0] + [e.get('seq', 0) for e in d.events('mj', 'joueur1')])
+        d.table('mj', 'mj', 'POST', '/npc/say', {'operation_id': str(uuid4()), 'npc_id': CORENTIN, 'lang': 'fr', **body},
+                what=what)
+        lines = [e['payload']['npc'] for e in d.events('mj', 'joueur1', after) if e.get('type') == 'narration.published'
+                 and ((e.get('payload') or {}).get('npc') or {}).get('id') == CORENTIN]
+        if not lines:
+            raise Failed(f"le joueur n'a reçu aucune {what}")
+        return lines[-1]
+    improvised = said({'text': 'Pas un mot de plus, la marée monte.'}, 'réplique improvisée de Corentin')
+    if improvised.get('animated'):
+        raise Failed(f'réplique improvisée annoncée animée : {json.dumps(improvised, ensure_ascii=False)}')
+    line = said({'key': 'accueil'}, 'réplique fétiche de Corentin')
+    if not line.get('animated'):
+        raise Manual("portrait animé pas encore fait (la nuit, par le PC de calcul) : sur la télé, la réplique "
+                     "« accueil » de Corentin joue son portrait animé puis revient au portrait fixe")
+    return 'réplique fétiche de Corentin annoncée animée sur la TV ; réplique improvisée au portrait fixe'
+
+
 def check_clue(d):
     g, base = d.games['mj'], f"/api/v1/universes/{d.slugs['mj']}"
     d.note('révélation', resource=CLUE)
@@ -4653,6 +4675,7 @@ CHECKS = {
     'garde-fous-corriger': ('ia', 'ia', check_correction),
     'garde-fous-annuler': ('ia', 'ia', check_undo),
     'taverne-pnj-voix': ('mj', 'mj', check_npc_voice),
+    'taverne-pnj-portrait-anime': ('mj', 'mj', check_npc_animated),
     'taverne-indice': ('mj', 'mj', check_clue),
     'taverne-pupitre': ('mj', 'mj', check_tavern_ambiance),
     'taverne-une-partie': ('mj', 'mj', check_one_active_game),
