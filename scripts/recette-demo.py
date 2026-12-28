@@ -4750,6 +4750,16 @@ def send_timing(sock, kind, seconds):
         raise Failed(f'mesure {kind} refusée par la table : {errors or "pas de pong en 30 s"}')
 
 
+def settle(sock):
+    """Écran gardé jusqu'à son `pong`, comme le navigateur qui reste sur la table le temps de recevoir l'historique, puis
+    fermé : l'ouverture suivante ne mesure pas l'abandon d'un écran par le script."""
+    try:
+        if pong(sock) is None:
+            raise Failed('écran de joueur1 sans pong en 30 s après son ouverture')
+    finally:
+        sock.close()
+
+
 def check_quick_resume(d):
     """ART-1 à ART-6 : joueur1, à la partie au MJ IA, trouve la partie au MJ humain sur l'accueil du hub ; « Reprendre »
     ouvre sa table, sans nouvelle connexion, en moins de 3 s (médiane de 3, de l'autre partie à celle-ci) ; la mesure part
@@ -4766,22 +4776,22 @@ def check_quick_resume(d):
     cache = headers.get('Cache-Control') or ''
     if status != 200 or 'public' not in cache or 'max-age' not in cache:
         raise Failed(f'paquet de la table sans cache (préchargement du hub perdu) : HTTP {status}, Cache-Control {cache!r}')
-    times, timed, sock = [], [], None
+    times, timed = [], []
     for index in range(QUICK_TRIES):
-        if sock:
-            sock.close()
         if index:
-            open_table(d, nav, 'joueur1', 'ia')[1].close()
+            settle(open_table(d, nav, 'joueur1', 'ia')[1])
         seconds, sock = open_table(d, nav, 'joueur1', 'mj')
         times.append(seconds)
         timed.append(d.quick_phases[-1])
+        if index < QUICK_TRIES - 1:
+            settle(sock)
     try:
         send_timing(sock, 'table_open', median(times))
     finally:
         sock.close()
     if median(times) > QUICK_OPEN:
-        raise Failed(f'table ouverte en {median(times):.2f} s après « Reprendre » (médiane), {QUICK_OPEN:g} s au plus '
-                     f'({phases(timed)})')
+        raise Failed(f'table ouverte en {median(times):.2f} s après « Reprendre » (médiane), {QUICK_OPEN:g} s au plus ; '
+                     f"essais {', '.join(f'{t:.2f}' for t in times)} s ({phases(timed)})")
     return (f'« Reprendre » sur l’accueil ; table ouverte en {median(times):.2f} s (médiane de {QUICK_TRIES}), sans '
             'nouvelle connexion ; mesure reçue par la table pour la page santé')
 
@@ -4802,7 +4812,7 @@ def check_quick_switch(d):
     times = []
     for game in ('ia', 'mj') * QUICK_TRIES:
         seconds, sock = open_table(d, nav, 'joueur1', game)
-        sock.close()
+        settle(sock)
         times.append(seconds)
     if median(times) > QUICK_SWITCH:
         raise Failed(f'changement de partie en {median(times):.2f} s (médiane), {QUICK_SWITCH:g} s au plus '
@@ -4849,11 +4859,34 @@ def ambush(d):
     g = d.games['mj']
     if 'acces' in g:
         return g['acces']
+    if 'acces_error' in g:  # une seule attente : les étapes suivantes du passage échouent sur la même raison
+        raise Failed(g['acces_error'])
+    try:
+        g['acces'] = prepare_ambush(d)
+    except Failed as error:
+        g['acces_error'] = str(error)
+        raise
+    return g['acces']
+
+
+def prepare_ambush(d):
+    g = d.games['mj']
     quick_running(d)
     gm, slug = g['gm'], g['slug']
     after = latest(d, 'mj')
     watch, frames = screen(d, drawing_navs(d, 'mj', ['joueur1'])['joueur1'], 'mj', after, d.clock())
-    acces = g['acces'] = {'after': after, 'items': [], 'watch': watch, 'frames': frames, 'after_frames': []}
+    acces = {'after': after, 'items': [], 'watch': watch, 'frames': frames, 'after_frames': []}
+    try:
+        acces['items'] = ambush_items(d, acces)
+    except BaseException:
+        watch.close()
+        raise
+    return acces
+
+
+def ambush_items(d, acces):
+    g = d.games['mj']
+    gm, slug, watch = g['gm'], g['slug'], acces['watch']
     if d.table('mj', gm, 'GET', '/scenes').get('current') != DOOR_SCENE:
         d.table('mj', gm, 'POST', '/scenes/la-porte/launch', {'operation_id': str(uuid4()), 'lang': 'fr'},
                 what='lancement de la scène de la porte')
@@ -4869,12 +4902,10 @@ def ambush(d):
         battle = next((i for i in items if i.get('kind') == 'image' and str(i.get('key')).startswith('encounter/')), None)
         return items if story and story['ready'] and story['text'] and battle and battle['ready'] else None
     try:
-        acces['items'] = d.wait('narration et carte de combat de l’embuscade prêtes dans « À venir »', ready,
-                                timeout=240, every=3)
+        return d.wait('narration et carte de combat de l’embuscade prêtes dans « À venir »', ready, timeout=240, every=3)
     except Failed as error:
         raise Failed(f"{error} ; {[(i.get('kind'), i.get('ready')) for i in (last.get('scène') or {}).get('items') or []]} ; "
                      f"{seen(last)}") from None
-    return acces
 
 
 def check_quick_upcoming(d):
@@ -4938,7 +4969,12 @@ def check_quick_door(d):
         raise Failed('écran neuf de joueur1 sans pong en 30 s : rien à inspecter avant la porte')
     acces['frames'] += received + [{'type': f'GET {path}', 'payload': d.table('mj', 'joueur1', 'GET', path)}
                                    for path in ('/state', '/scenes/stage')]
-    acces['launch_after'] = after = latest(d, 'mj')
+    after = latest(d, 'mj')
+    acces['frames'] += watch.frames(0.2)  # ce qui est arrivé pendant l'inspection compte encore « avant la porte »
+    if watch.closed is not None:
+        watch.close()
+        raise Failed(f'écran de joueur1 fermé par la table avant la porte ({watch.closed}) : fuites non relevables')
+    acces['launch_after'] = after
     try:
         begin = d.clock()
         d.table('mj', g['gm'], 'POST', '/scenes/l-embuscade/launch', {'operation_id': str(uuid4()), 'lang': 'fr'},

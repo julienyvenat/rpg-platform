@@ -4100,16 +4100,16 @@ class QuickWorld:
     table sans cache), `timing_error` (mesure refusée), `lost_view` (vue jamais reçue), `player_status` (panneau lu par un
     joueur), `preload` (la porte envoie la narration de l'embuscade), `uncorrected` (la scène jouée ignore la correction),
     `changed_to_player` (`upcoming.changed` chez joueur1), `missing_game` (une partie absente de « Mes parties »),
-    `snapshot_leak` (la réplique de Gwen dans l'instantané d'un écran de joueur1)."""
+    `snapshot_leak` (la réplique de Gwen dans l'instantané d'un écran de joueur1), `unprepared` (l'embuscade jamais prête)."""
 
     def __init__(self, open=1.0, view=0.2, cache='public, max-age=300', timing_error=False, lost_view=False,
                  player_status=403, preload=False, uncorrected=False, changed_to_player=False, missing_game=False,
-                 snapshot_leak=False):
+                 snapshot_leak=False, unprepared=False):
         self.clock, self.open, self.view, self.cache = 0.0, open, view, cache
         self.timing_error, self.lost_view, self.player_status = timing_error, lost_view, player_status
         self.preload, self.uncorrected, self.changed_to_player, self.missing_game = preload, uncorrected, changed_to_player, missing_game
         self.mode, self.current, self.events, self.sockets, self.timings, self.entered = 'combat', None, [], {}, [], []
-        self.paused, self.resumed, self.snapshot_leak = False, [], snapshot_leak
+        self.paused, self.resumed, self.snapshot_leak, self.unprepared = False, [], snapshot_leak, unprepared
         self.items = [
             {'id': 'prepared/l-embuscade-narration-1', 'kind': 'narration', 'key': 'main', 'text': "Des silhouettes surgissent."},
             {'id': 'prepared/l-embuscade-image-2', 'kind': 'image', 'key': 'encounter/naufrageurs', 'text': ''},
@@ -4119,7 +4119,7 @@ class QuickWorld:
 
     def push(self, who, frame):
         for sock in self.sockets.get(who, []):
-            if not sock.closed:
+            if sock.closed is None:
                 sock.queue.append(frame)
 
     def emit(self, kind, **payload):
@@ -4127,7 +4127,7 @@ class QuickWorld:
         self.events.append({'seq': len(self.events) + 1, 'type': kind, 'created_at': stamp, 'payload': payload})
 
     def panel(self):
-        return {'scene_id': self.current, 'items': [i | {'scene_id': rd.AMBUSH_SCENE, 'distance': 1, 'ready': True,
+        return {'scene_id': self.current, 'items': [i | {'scene_id': rd.AMBUSH_SCENE, 'distance': 1, 'ready': not self.unprepared,
                                                           'status': self.status[i['id']]} for i in self.items]}
 
     def table(self, game, role, method, path, body=None, **kw):
@@ -4176,7 +4176,7 @@ class QuickSocket:
     def __init__(self, world, who):
         leak = world.items[2]['text'] if world.snapshot_leak and who == 'joueur1' else None
         self.world, self.queue, self.closed = world, [{'type': 'session.ready'}, {'type': 'state.snapshot', 'payload': {
-            'line': leak}}], False
+            'line': leak}}], None
         world.sockets.setdefault(who, []).append(self)
 
     def frames(self, seconds=2.0):
@@ -4195,7 +4195,7 @@ class QuickSocket:
         return rid
 
     def close(self):
-        self.closed = True
+        self.closed = 1000
 
 
 class QuickNav:
@@ -4256,7 +4256,7 @@ def test_reprendre_ouvre_la_table_en_moins_de_3_s_et_envoie_la_mesure_a_la_page_
     assert world.timings == [{'kind': 'table_open', 'duration_ms': 1250}]
     assert world.entered == ['s-mj', 's-ia', 's-mj', 's-ia', 's-mj']  # de l'autre partie à celle-ci, trois fois
     assert set(world.navs['joueur1'].after) == {0}  # chaque ouverture repart de 0, comme le navigateur
-    for faults, message in (({'open': 3.4}, 'table ouverte en 3.45 s .*3 s au plus \\(connexion unique 3.40 s \\(max 3.40\\), présence 0.00 s'),
+    for faults, message in (({'open': 3.4}, 'table ouverte en 3.45 s .*3 s au plus ; essais 3.45, 3.45, 3.45 s \\(connexion unique 3.40 s \\(max 3.40\\)'),
                             ({'cache': 'no-store'}, 'paquet de la table sans cache'),
                             ({'timing_error': True}, 'mesure table_open refusée')):
         d, _ = quick_demo(monkeypatch, **faults)
@@ -4356,3 +4356,21 @@ def test_une_replique_de_gwen_dans_l_instantane_d_un_ecran_neuf_est_une_fuite_me
     with pytest.raises(rd.Failed, match='reçu par joueur1 avant la porte : \\[.Personne ne « passe »'):
         rd.check_quick_secrets(d)
     assert rd.leaked(['a "b"\nc'], [{'payload': 'a "b"\nc'}]) == ['a "b"\nc']
+
+
+def test_une_embuscade_jamais_prete_fait_echouer_les_etapes_sans_interrompre_la_demo(monkeypatch):
+    d, world = quick_demo(monkeypatch, unprepared=True)
+    for check in (rd.check_quick_upcoming, rd.check_quick_door, rd.check_quick_secrets):
+        with pytest.raises(rd.Failed, match='prêtes dans « À venir » : rien après 240 s'):
+            check(d)
+    assert world.sockets['joueur1'][0].closed and len(world.sockets['joueur1']) == 1  # une seule attente, écran fermé
+
+
+def test_un_ecran_de_joueur1_ferme_par_la_table_avant_la_porte_ne_laisse_pas_passer_les_fuites(monkeypatch):
+    d, world = quick_demo(monkeypatch)
+    rd.check_quick_upcoming(d)
+    world.sockets['joueur1'][0].closed = 1006
+    with pytest.raises(rd.Failed, match='fermé par la table avant la porte'):
+        rd.check_quick_door(d)
+    with pytest.raises(rd.Failed, match='pas de témoin'):
+        rd.check_quick_secrets(d)
