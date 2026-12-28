@@ -4256,7 +4256,7 @@ def test_reprendre_ouvre_la_table_en_moins_de_3_s_et_envoie_la_mesure_a_la_page_
     assert world.timings == [{'kind': 'table_open', 'duration_ms': 1250}]
     assert world.entered == ['s-mj', 's-ia', 's-mj', 's-ia', 's-mj']  # de l'autre partie à celle-ci, trois fois
     assert set(world.navs['joueur1'].after) == {0}  # chaque ouverture repart de 0, comme le navigateur
-    for faults, message in (({'open': 3.4}, 'table ouverte en 3.45 s .*3 s au plus \\(connexion unique 3.40 s, présence 0.00 s, WebSocket 0.05 s'),
+    for faults, message in (({'open': 3.4}, 'table ouverte en 3.45 s .*3 s au plus \\(connexion unique 3.40 s \\(max 3.40\\), présence 0.00 s'),
                             ({'cache': 'no-store'}, 'paquet de la table sans cache'),
                             ({'timing_error': True}, 'mesure table_open refusée')):
         d, _ = quick_demo(monkeypatch, **faults)

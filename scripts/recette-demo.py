@@ -4723,10 +4723,9 @@ def open_table(d, nav, role, game):
     return d.clock() - begin, sock
 
 
-def phases(d, count):
-    """Médiane de chaque phase des `count` dernières ouvertures de table."""
-    last = d.quick_phases[-count:]
-    return ', '.join(f'{name} {median([p[i] for p in last]):.2f} s'
+def phases(timed):
+    """Médiane et maximum de chaque phase des ouvertures chronométrées."""
+    return ', '.join(f'{name} {median([p[i] for p in timed]):.2f} s (max {max(p[i] for p in timed):.2f})'
                      for i, name in enumerate(('connexion unique', 'présence', 'WebSocket')))
 
 
@@ -4767,7 +4766,7 @@ def check_quick_resume(d):
     cache = headers.get('Cache-Control') or ''
     if status != 200 or 'public' not in cache or 'max-age' not in cache:
         raise Failed(f'paquet de la table sans cache (préchargement du hub perdu) : HTTP {status}, Cache-Control {cache!r}')
-    times, sock = [], None
+    times, timed, sock = [], [], None
     for index in range(QUICK_TRIES):
         if sock:
             sock.close()
@@ -4775,13 +4774,14 @@ def check_quick_resume(d):
             open_table(d, nav, 'joueur1', 'ia')[1].close()
         seconds, sock = open_table(d, nav, 'joueur1', 'mj')
         times.append(seconds)
+        timed.append(d.quick_phases[-1])
     try:
         send_timing(sock, 'table_open', median(times))
     finally:
         sock.close()
     if median(times) > QUICK_OPEN:
         raise Failed(f'table ouverte en {median(times):.2f} s après « Reprendre » (médiane), {QUICK_OPEN:g} s au plus '
-                     f'({phases(d, 2 * QUICK_TRIES - 1)})')
+                     f'({phases(timed)})')
     return (f'« Reprendre » sur l’accueil ; table ouverte en {median(times):.2f} s (médiane de {QUICK_TRIES}), sans '
             'nouvelle connexion ; mesure reçue par la table pour la page santé')
 
@@ -4806,7 +4806,7 @@ def check_quick_switch(d):
         times.append(seconds)
     if median(times) > QUICK_SWITCH:
         raise Failed(f'changement de partie en {median(times):.2f} s (médiane), {QUICK_SWITCH:g} s au plus '
-                     f'({phases(d, len(times))})')
+                     f'({phases(d.quick_phases[-len(times):])})')
     return (f'« Mes parties » : 2 parties ; changement de partie en {median(times):.2f} s (médiane de '
             f'{len(times)}, max {max(times):.2f} s)')
 
