@@ -4107,6 +4107,7 @@ class QuickWorld:
         self.timing_error, self.lost_view, self.player_status = timing_error, lost_view, player_status
         self.preload, self.uncorrected, self.changed_to_player, self.missing_game = preload, uncorrected, changed_to_player, missing_game
         self.mode, self.current, self.events, self.sockets, self.timings, self.entered = 'combat', None, [], {}, [], []
+        self.paused, self.resumed = False, []
         self.items = [
             {'id': 'prepared/l-embuscade-narration-1', 'kind': 'narration', 'key': 'main', 'text': "Des silhouettes surgissent."},
             {'id': 'prepared/l-embuscade-image-2', 'kind': 'image', 'key': 'encounter/naufrageurs', 'text': ''},
@@ -4118,13 +4119,15 @@ class QuickWorld:
         self.events.append({'seq': len(self.events) + 1, 'type': kind, 'created_at': stamp, 'payload': payload})
 
     def panel(self):
-        return {'scene_id': self.current, 'items': [i | {'scene_id': rd.AMBUSH, 'distance': 1, 'ready': True,
+        return {'scene_id': self.current, 'items': [i | {'scene_id': rd.AMBUSH_SCENE, 'distance': 1, 'ready': True,
                                                           'status': self.status[i['id']]} for i in self.items]}
 
     def table(self, game, role, method, path, body=None, **kw):
         story = self.items[0]
         if (method, path) == ('GET', '/state'):
             return {'mode': self.mode, 'version': 4}
+        if (method, path) == ('POST', '/mode') and self.paused:
+            raise rd.Failed('vue : HTTP 409 (session_paused)')
         if (method, path) == ('POST', '/mode'):
             self.clock += self.view
             self.mode = body['mode']
@@ -4134,7 +4137,7 @@ class QuickWorld:
         if (method, path) == ('GET', '/scenes'):
             return {'current': self.current}
         if path == '/scenes/la-porte/launch':
-            self.current = rd.DOOR
+            self.current = rd.DOOR_SCENE
             self.emit('scene.stage', title='La porte', preload=story['text'] if self.preload else None)
             return {}
         if path.startswith('/scenes/upcoming?'):
@@ -4149,7 +4152,7 @@ class QuickWorld:
                 self.sockets[who].queue.append({'type': 'upcoming.changed', 'payload': {}})
             return {'status': self.status[body['element_id']]}
         if path == '/scenes/l-embuscade/launch':
-            self.current = rd.AMBUSH
+            self.current = rd.AMBUSH_SCENE
             self.emit('scene.stage', title="L'embuscade")
             self.emit('narration.published', text=story['text'], prepared={'element_id': story['id']})
             self.status[story['id']] = 'appeared'
@@ -4215,6 +4218,15 @@ def quick_demo(monkeypatch, **faults):
     d.games = {'mj': {'gm': 'mj', 'session': 's-mj', 'slug': 'cote', 'campaign': 'campaign/c', 'players': ['joueur1']},
                'ia': {'session': 's-ia'}}
     d.table, d.prepare = world.table, lambda owners: {}
+    d.call = lambda role, method, service, path, body=None, **kw: {'items': [
+        {'session_id': 'session/s-mj', 'paused': world.paused}]}
+    d.present = lambda game: None
+
+    def start_paused(game, path, body=None):
+        world.resumed.append(path)
+        world.paused = False
+        return 200, {'paused': False}
+    d.start_paused = start_paused
     d.events = lambda game, role, after=0: [e for e in world.events if e['seq'] > after]
     d.team = {'joueur1': type('Member', (), {'api': lambda self, *a: (world.player_status, {})})()}
     nav = QuickNav(world)
@@ -4275,7 +4287,7 @@ def test_l_embuscade_prete_corrigee_dans_a_venir_arrive_sans_attente_et_rien_ava
     d, world = quick_demo(monkeypatch)
     upcoming, door, secrets = play_door(d)
     assert 'narration corrigée' in upcoming and '(403)' in upcoming
-    assert 'narration corrigée par le MJ' in door and world.current == rd.AMBUSH
+    assert 'narration corrigée par le MJ' in door and world.current == rd.AMBUSH_SCENE
     assert 'jamais reçus par joueur1 avant la porte' in secrets
     assert world.corrected.startswith('Des silhouettes surgissent. (Corrigé à la table, recette ')
     d, world = quick_demo(monkeypatch)
@@ -4312,3 +4324,18 @@ def test_une_porte_sans_la_correction_ou_sans_temoin_ne_passe_pas(monkeypatch):
         rd.check_quick_secrets(d)
     with pytest.raises(rd.Manual, match='téléphone milieu de gamme'):
         rd.check_quick_phone(d)
+
+
+def test_la_partie_au_mj_humain_mise_en_pause_par_l_observateur_est_reprise_avant_le_passage(monkeypatch):
+    d, world = quick_demo(monkeypatch)
+    world.paused = True  # pile locale : l'hôte, qui a lancé la partie de l'observateur, est aussi le MJ
+    rd.check_quick_view(d)
+    assert world.resumed == ['/api/v1/games/s-mj/resume']
+    rd.check_quick_view(d)
+    assert len(world.resumed) == 1  # en cours : rien à reprendre
+
+
+def test_les_scenes_de_l_acces_rapide_n_ecrasent_pas_la_porte_des_murs():
+    """La porte de la scène (`scene/la-porte`) n'est pas la porte des murs du passage vision (`porte-du-phare`)."""
+    assert rd.vision_walls('closed')[1]['id'] == rd.DOOR == 'porte-du-phare'
+    assert (rd.DOOR_SCENE, rd.AMBUSH_SCENE) == ('scene/la-porte', 'scene/l-embuscade')

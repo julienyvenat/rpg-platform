@@ -4661,7 +4661,7 @@ def check_drawing_touch(d):
 # un NAS chargé ralentit parfois une ouverture isolée.
 QUICK_OPEN, QUICK_SWITCH, QUICK_VIEW, QUICK_TRIES = 3.0, 2.0, 1.0, 3
 MODES = ('narration', 'exploration', 'combat')
-DOOR, AMBUSH = 'scene/la-porte', 'scene/l-embuscade'
+DOOR_SCENE, AMBUSH_SCENE = 'scene/la-porte', 'scene/l-embuscade'
 # Correction du MJ dans « À venir » : la narration préparée de l'embuscade, suivie de cette marque. Le texte corrigé reste
 # dans l'univers (ART-18) : la marque d'une exécution précédente est retirée avant d'ajouter la nouvelle.
 CORRECTION = re.compile(r'\s*\(Corrigé à la table, recette [0-9a-f]{8}\.\)$')
@@ -4669,6 +4669,19 @@ CORRECTION = re.compile(r'\s*\(Corrigé à la table, recette [0-9a-f]{8}\.\)$')
 
 def median(values):
     return sorted(values)[len(values) // 2]
+
+
+def quick_running(d):
+    """La partie au MJ humain reprise si elle est en pause : sur la pile locale, l'hôte et le MJ sont un même compte, et
+    la partie de l'observateur, lancée ensuite par l'hôte, l'a mise en pause (ART-10). Reprise comme le propose le salon :
+    la partie de l'observateur passe à son tour en pause."""
+    g = d.games['mj']
+    items = d.call(g['gm'], 'GET', 'hub', '/api/v1/games/current', what='parties en cours du MJ')['items']
+    if any(i.get('session_id') == 'session/' + g['session'] and i.get('paused') for i in items):
+        status, value = d.start_paused('mj', f"/api/v1/games/{g['session']}/resume")
+        if status != 200:
+            raise Failed(f'reprise de la partie au MJ humain en pause : HTTP {status}{reason(value)}')
+        d.present('mj')
 
 
 def open_table(d, nav, role, game):
@@ -4707,6 +4720,7 @@ def check_quick_resume(d):
     """ART-1 à ART-6 : joueur1, à la partie au MJ IA, trouve la partie au MJ humain sur l'accueil du hub ; « Reprendre »
     ouvre sa table, sans nouvelle connexion, en moins de 3 s (médiane de 3, de l'autre partie à celle-ci) ; la mesure part
     à la page santé. Le paquet de la table est gardé en cache, pour que le préchargement du hub serve (ART-4)."""
+    quick_running(d)
     nav = drawing_navs(d, 'ia', ['joueur1'])['joueur1']
     session = d.games['mj']['session']
     status, current = nav.call('hub', 'GET', '/api/v1/games/current')
@@ -4764,6 +4778,7 @@ def check_quick_view(d):
     """ART-11, ART-12 : le MJ passe la table d'une vue à l'autre (narration, exploration, combat) ; l'écran de joueur1
     reçoit chaque vue en moins de 1 s (médiane de 3), sans rechargement ; la mesure part à la page santé."""
     g = d.games['mj']
+    quick_running(d)
     nav = drawing_navs(d, 'mj', ['joueur1'])['joueur1']
     after = max([0] + [e.get('seq', 0) for e in d.events('mj', 'joueur1')])
     sock = nav.socket(g['session'], after)
@@ -4797,18 +4812,19 @@ def ambush(d):
     g = d.games['mj']
     if 'acces' in g:
         return g['acces']
+    quick_running(d)
     gm, slug = g['gm'], g['slug']
     acces = g['acces'] = {'after': max([0] + [e.get('seq', 0) for e in d.events('mj', 'joueur1')]), 'items': []}
-    if d.table('mj', gm, 'GET', '/scenes').get('current') != DOOR:
+    if d.table('mj', gm, 'GET', '/scenes').get('current') != DOOR_SCENE:
         d.table('mj', gm, 'POST', '/scenes/la-porte/launch', {'operation_id': str(uuid4()), 'lang': 'fr'},
                 what='lancement de la scène de la porte')
-    owners = [f'universe/{slug}:{DOOR}', f'universe/{slug}:{AMBUSH}']
+    owners = [f'universe/{slug}:{DOOR_SCENE}', f'universe/{slug}:{AMBUSH_SCENE}']
     last = {}
 
     def ready():
         last['préparation'] = d.prepare(owners)
         last['scène'] = panel = d.table('mj', gm, 'GET', '/scenes/upcoming?lang=fr', what='panneau « À venir »')
-        items = [i for i in panel.get('items') or [] if i.get('scene_id') == AMBUSH and i.get('distance') == 1]
+        items = [i for i in panel.get('items') or [] if i.get('scene_id') == AMBUSH_SCENE and i.get('distance') == 1]
         story = next((i for i in items if i.get('kind') == 'narration'), None)
         battle = next((i for i in items if i.get('kind') == 'image' and str(i.get('key')).startswith('encounter/')), None)
         return items if story and story['ready'] and story['text'] and battle and battle['ready'] else None
@@ -4852,7 +4868,7 @@ def check_quick_upcoming(d):
                      f"{(panel.get(story['id']) or {}).get('status')}")
     session, slug = g['session'], g['slug']
     refused = (d.team['joueur1'].api('GET', 'table', f'/api/v1/sessions/{session}/scenes/upcoming?lang=fr')[0],
-               d.team['joueur1'].api('GET', 'codex', f"/api/v1/universes/{slug}/upcoming?scene_id={DOOR}"
+               d.team['joueur1'].api('GET', 'codex', f"/api/v1/universes/{slug}/upcoming?scene_id={DOOR_SCENE}"
                                      f"&campaign_ref={g['campaign']}")[0])
     if refused != (403, 403):
         raise Failed(f'« À venir » lu par un joueur : table HTTP {refused[0]}, codex HTTP {refused[1]} (403 attendu)')
