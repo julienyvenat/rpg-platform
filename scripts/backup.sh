@@ -83,7 +83,8 @@ for vol in hub_data rules_data media_data characters_data codex_data gm_agents_d
   full="${PROJECT}_${vol}"
   docker volume inspect "$full" >/dev/null 2>&1 || { echo "volume $full absent : ignoré"; continue; }
   # Un service qui écrit pendant l'archive la ferait échouer (« file changed as we read it », YVE-493) ou incohérente.
-  mapfile -t PAUSED < <(docker ps -q --filter "volume=$full" --filter status=running)
+  ids="$(docker ps -q --filter "volume=$full" --filter status=running)"   # docker ps en échec : sauvegarde en échec
+  [ -z "$ids" ] || mapfile -t PAUSED <<< "$ids"
   [ ${#PAUSED[@]} -eq 0 ] || docker pause "${PAUSED[@]}" >/dev/null
   # Lecture seule, sans réseau, sans capacité sauf contournement des droits de lecture ; flux tar -> age -> fichier.
   docker run --rm --network none --read-only --cap-drop ALL --cap-add DAC_READ_SEARCH --cap-add DAC_OVERRIDE \
