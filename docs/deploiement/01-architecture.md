@@ -78,6 +78,13 @@ le collecteur, les sept services et le hub), `alertes` (sortie vers `api.pushove
   Aucun service, secret ni variable nouveaux. Pour chanter, le serveur du **PC à GTX 1080** doit être reconstruit depuis
   rpg-media (`docker/gpu-worker`, route `/music` avec paroles) ; un serveur plus ancien refuse la chanson
   (`provider_unavailable`), les morceaux instrumentaux continuent.
+- **Voix des PNJ par Fish Speech** (identité v1.2, YVE-496) : sur le **PC à GTX 1080**, les répliques des PNJ sont
+  clonées par Fish Speech S1-mini fp32 (poids CC-BY-NC-SA 4.0, usage privé seulement) ; la conception d'une voix reste
+  sur Qwen3-TTS. Les répliques fétiches de peur, de colère et de menace portent `speech.emotion` (rpg-gm-agents →
+  rpg-media) : **rpg-media avant ou avec rpg-gm-agents**, un rpg-media plus ancien refuse ce champ. Le serveur du PC est
+  reconstruit par `maj-serveur` (gpu-bancs) ; il lit les poids, protégés sur Hugging Face, dans le volume du banc
+  `rpg-gpu-bench_hf-cache` (lecture seule) : aucun secret nouveau. Aucun service, secret, migration ni variable
+  obligatoire nouveaux sur le NAS. Contrat : `docs/local-gpu.md` de rpg-media.
 - **Saisie vocale** (lot 1) : rpg-media transcrit une phrase dictée avec Whisper sur le **PC à GTX 1080**
   (`POST /api/v1/transcriptions`, appelée par la table seulement ; contrat : `docs/transcription.md` de rpg-media). C'est
   synchrone et sans job : l'audio reste en mémoire et n'est jamais écrit. Sur le PC, le serveur passe la transcription
