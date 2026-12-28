@@ -4660,6 +4660,7 @@ def check_drawing_touch(d):
 # (ART-6), changement de partie en moins de 2 s (§ 7), changement de vue en moins de 1 s (ART-12). Médiane de 3 essais :
 # un NAS chargé ralentit parfois une ouverture isolée.
 QUICK_OPEN, QUICK_SWITCH, QUICK_VIEW, QUICK_TRIES = 3.0, 2.0, 1.0, 3
+QUICK_SERVED = 10  # secondes au plus, après l'affichage, pour qu'une table ouverte serve sa première commande
 MODES = ('narration', 'exploration', 'combat')
 DOOR_SCENE, AMBUSH_SCENE = 'scene/la-porte', 'scene/l-embuscade'
 # Correction du MJ dans « À venir » : la narration préparée de l'embuscade, suivie de cette marque. Le texte corrigé reste
@@ -4706,9 +4707,10 @@ def screen(d, nav, game, after, begin):
 def open_table(d, nav, role, game):
     """Ouvre la table de `game` dans le navigateur de `role`, comme « Reprendre » ou « Mes parties » : connexion unique à
     la partie (aucun mot de passe), « Rejoindre la session », WebSocket reprise à 0 comme le navigateur à chaque
-    ouverture, jusqu'à l'instantané et `session.ready`, ce qu'il faut pour afficher la scène et la fiche (le paquet de la
-    page est en cache). Rend (secondes, prise ouverte) ; la durée de chaque phase s'ajoute à `d.quick_phases`, pour dire
-    où passe le temps quand l'ouverture est trop lente."""
+    ouverture, jusqu'à l'instantané et `session.ready` (scène et fiche affichées ; le paquet de la page est en cache),
+    puis jusqu'au `pong` d'un `ping` : la table est utilisable quand elle sert une commande du joueur, pas seulement
+    quand elle s'affiche. Rend (secondes, prise ouverte) ; la durée de chaque phase s'ajoute à `d.quick_phases`, pour
+    dire où passe le temps quand l'ouverture est trop lente."""
     session = d.games[game]['session']
     begin = d.clock()
     d.__dict__.setdefault('drawing_games', {}).pop(role, None)
@@ -4719,21 +4721,26 @@ def open_table(d, nav, role, game):
     d.drawing_games[role] = game
     joined = d.clock()
     sock, _ = screen(d, nav, game, 0, begin)
-    d.__dict__.setdefault('quick_phases', []).append((entered - begin, joined - entered, d.clock() - joined))
+    shown = d.clock()
+    if pong(sock, QUICK_SERVED, d.clock) is None:
+        sock.close()
+        raise Failed(f'table de la partie {game} affichée en {shown - begin:.2f} s, mais aucune commande servie '
+                     f'{QUICK_SERVED:g} s plus tard (historique rejoué avant, YVE-500)')
+    d.__dict__.setdefault('quick_phases', []).append((entered - begin, joined - entered, shown - joined, d.clock() - shown))
     return d.clock() - begin, sock
 
 
 def phases(timed):
     """Médiane et maximum de chaque phase des ouvertures chronométrées."""
     return ', '.join(f'{name} {median([p[i] for p in timed]):.2f} s (max {max(p[i] for p in timed):.2f})'
-                     for i, name in enumerate(('connexion unique', 'présence', 'WebSocket')))
+                     for i, name in enumerate(('connexion unique', 'présence', 'affichage', 'première commande')))
 
 
-def pong(sock, wait=30):
+def pong(sock, wait=30, clock=time.monotonic):
     """Trames lues jusqu'au `pong` d'un `ping` envoyé maintenant : tout ce que la table avait à envoyer avant, l'historique
     rejoué d'une ouverture compris. None sans `pong` en `wait` secondes."""
-    ping, frames, end = sock.send('ping', {}), [], time.monotonic() + wait
-    while time.monotonic() < end:
+    ping, frames, end = sock.send('ping', {}), [], clock() + wait
+    while clock() < end:
         frames += sock.frames(0.1)
         if any(f.get('type') == 'pong' and f.get('request_id') == ping for f in frames):
             return frames
@@ -4748,16 +4755,6 @@ def send_timing(sock, kind, seconds):
     errors = [f.get('payload') for f in frames or [] if f.get('type') == 'error']
     if errors or frames is None:
         raise Failed(f'mesure {kind} refusée par la table : {errors or "pas de pong en 30 s"}')
-
-
-def settle(sock):
-    """Écran gardé jusqu'à son `pong`, comme le navigateur qui reste sur la table le temps de recevoir l'historique, puis
-    fermé : l'ouverture suivante ne mesure pas l'abandon d'un écran par le script."""
-    try:
-        if pong(sock) is None:
-            raise Failed('écran de joueur1 sans pong en 30 s après son ouverture')
-    finally:
-        sock.close()
 
 
 def check_quick_resume(d):
@@ -4779,12 +4776,12 @@ def check_quick_resume(d):
     times, timed = [], []
     for index in range(QUICK_TRIES):
         if index:
-            settle(open_table(d, nav, 'joueur1', 'ia')[1])
+            open_table(d, nav, 'joueur1', 'ia')[1].close()
         seconds, sock = open_table(d, nav, 'joueur1', 'mj')
         times.append(seconds)
         timed.append(d.quick_phases[-1])
         if index < QUICK_TRIES - 1:
-            settle(sock)
+            sock.close()
     try:
         send_timing(sock, 'table_open', median(times))
     finally:
@@ -4812,7 +4809,7 @@ def check_quick_switch(d):
     times = []
     for game in ('ia', 'mj') * QUICK_TRIES:
         seconds, sock = open_table(d, nav, 'joueur1', game)
-        settle(sock)
+        sock.close()
         times.append(seconds)
     if median(times) > QUICK_SWITCH:
         raise Failed(f'changement de partie en {median(times):.2f} s (médiane), {QUICK_SWITCH:g} s au plus '
@@ -4959,16 +4956,20 @@ def check_quick_door(d):
     et le panneau la dit « apparue »."""
     acces, g = ambush(d), d.games['mj']
     watch = acces['watch']
-    acces['frames'] += watch.frames(0.2)
-    inspection, _ = screen(d, drawing_navs(d, 'mj', ['joueur1'])['joueur1'], 'mj', 0, d.clock())
     try:
-        received = pong(inspection)
-    finally:
-        inspection.close()
-    if received is None:
-        raise Failed('écran neuf de joueur1 sans pong en 30 s : rien à inspecter avant la porte')
-    acces['frames'] += received + [{'type': f'GET {path}', 'payload': d.table('mj', 'joueur1', 'GET', path)}
-                                   for path in ('/state', '/scenes/stage')]
+        acces['frames'] += watch.frames(0.2)
+        inspection, _ = screen(d, drawing_navs(d, 'mj', ['joueur1'])['joueur1'], 'mj', 0, d.clock())
+        try:
+            received = pong(inspection)
+        finally:
+            inspection.close()
+        if received is None:
+            raise Failed('écran neuf de joueur1 sans pong en 30 s : rien à inspecter avant la porte')
+        acces['frames'] += received + [{'type': f'GET {path}', 'payload': d.table('mj', 'joueur1', 'GET', path)}
+                                       for path in ('/state', '/scenes/stage')]
+    except BaseException:
+        watch.close()
+        raise
     after = latest(d, 'mj')
     acces['frames'] += watch.frames(0.2)  # ce qui est arrivé pendant l'inspection compte encore « avant la porte »
     if watch.closed is not None:

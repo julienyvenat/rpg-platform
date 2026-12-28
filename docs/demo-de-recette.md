@@ -296,7 +296,9 @@ est toujours à la main : téléphone de 390 px, appui long, flèche au doigt sa
 transitions sans attente ; contrats : `docs/browser.md` et `docs/modes.md` de rpg-table, `/upcoming` du codex). Joué en
 dernier, sur la partie au MJ humain : il lance la porte puis l'embuscade, ce qu'aucun autre passage n'attend. joueur1
 est un navigateur (connexion unique, « Rejoindre la session », WebSocket reprise à 0 comme le vrai navigateur à chaque
-ouverture, chrono arrêté à l'instantané et `session.ready`, que la table envoie avant de rejouer l'historique).
+ouverture). Une table est utilisable quand elle s'affiche (instantané et `session.ready`) **et** sert une première
+commande (`pong` d'un `ping`, 10 s au plus après l'affichage) : la table rejoue tout l'historique avant de servir les
+commandes, ce qui la bloque en fin de séance (YVE-500).
 Depuis la partie au MJ IA, « Reprendre » sur l'accueil du hub ouvre la table de la taverne en moins de 3 s (médiane de
 3), sans mot de passe ; le paquet de la table est gardé en cache pour le préchargement du hub ; la mesure part à la page
 santé par la trame `timing` (`acces-rapide-reprendre`). « Mes parties » liste les deux parties ; six changements, médiane

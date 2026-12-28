@@ -4100,16 +4100,17 @@ class QuickWorld:
     table sans cache), `timing_error` (mesure refusée), `lost_view` (vue jamais reçue), `player_status` (panneau lu par un
     joueur), `preload` (la porte envoie la narration de l'embuscade), `uncorrected` (la scène jouée ignore la correction),
     `changed_to_player` (`upcoming.changed` chez joueur1), `missing_game` (une partie absente de « Mes parties »),
-    `snapshot_leak` (la réplique de Gwen dans l'instantané d'un écran de joueur1), `unprepared` (l'embuscade jamais prête)."""
+    `snapshot_leak` (la réplique de Gwen dans l'instantané d'un écran de joueur1), `unprepared` (l'embuscade jamais prête),
+    `deaf` (une table affichée qui ne sert aucune commande)."""
 
     def __init__(self, open=1.0, view=0.2, cache='public, max-age=300', timing_error=False, lost_view=False,
                  player_status=403, preload=False, uncorrected=False, changed_to_player=False, missing_game=False,
-                 snapshot_leak=False, unprepared=False):
+                 snapshot_leak=False, unprepared=False, deaf=False):
         self.clock, self.open, self.view, self.cache = 0.0, open, view, cache
         self.timing_error, self.lost_view, self.player_status = timing_error, lost_view, player_status
         self.preload, self.uncorrected, self.changed_to_player, self.missing_game = preload, uncorrected, changed_to_player, missing_game
         self.mode, self.current, self.events, self.sockets, self.timings, self.entered = 'combat', None, [], {}, [], []
-        self.paused, self.resumed, self.snapshot_leak, self.unprepared = False, [], snapshot_leak, unprepared
+        self.paused, self.resumed, self.snapshot_leak, self.unprepared, self.deaf = False, [], snapshot_leak, unprepared, deaf
         self.items = [
             {'id': 'prepared/l-embuscade-narration-1', 'kind': 'narration', 'key': 'main', 'text': "Des silhouettes surgissent."},
             {'id': 'prepared/l-embuscade-image-2', 'kind': 'image', 'key': 'encounter/naufrageurs', 'text': ''},
@@ -4190,7 +4191,7 @@ class QuickSocket:
             self.world.timings.append(payload)
             if self.world.timing_error:
                 self.queue.append({'type': 'error', 'payload': {'code': 'validation_error'}})
-        if kind == 'ping':
+        if kind == 'ping' and not self.world.deaf:
             self.queue.append({'type': 'pong', 'request_id': rid})
         return rid
 
@@ -4252,13 +4253,14 @@ def quick_demo(monkeypatch, **faults):
 
 def test_reprendre_ouvre_la_table_en_moins_de_3_s_et_envoie_la_mesure_a_la_page_sante(monkeypatch):
     d, world = quick_demo(monkeypatch, open=1.2)
-    assert 'table ouverte en 1.25 s' in rd.check_quick_resume(d)  # lecture de l'instantané comprise
-    assert world.timings == [{'kind': 'table_open', 'duration_ms': 1250}]
+    assert 'table ouverte en 1.35 s' in rd.check_quick_resume(d)  # lecture de l'instantané comprise
+    assert world.timings == [{'kind': 'table_open', 'duration_ms': 1350}]
     assert world.entered == ['s-mj', 's-ia', 's-mj', 's-ia', 's-mj']  # de l'autre partie à celle-ci, trois fois
     assert set(world.navs['joueur1'].after) == {0}  # chaque ouverture repart de 0, comme le navigateur
-    for faults, message in (({'open': 3.4}, 'table ouverte en 3.45 s .*3 s au plus ; essais 3.45, 3.45, 3.45 s \\(connexion unique 3.40 s \\(max 3.40\\)'),
+    for faults, message in (({'open': 3.4}, 'table ouverte en 3.55 s .*3 s au plus ; essais 3.55, 3.55, 3.55 s \\(connexion unique 3.40 s \\(max 3.40\\)'),
                             ({'cache': 'no-store'}, 'paquet de la table sans cache'),
-                            ({'timing_error': True}, 'mesure table_open refusée')):
+                            ({'timing_error': True}, 'mesure table_open refusée'),
+                            ({'deaf': True}, 'affichée en 1.05 s, mais aucune commande servie 10 s plus tard')):
         d, _ = quick_demo(monkeypatch, **faults)
         with pytest.raises(rd.Failed, match=message):
             rd.check_quick_resume(d)
@@ -4266,9 +4268,9 @@ def test_reprendre_ouvre_la_table_en_moins_de_3_s_et_envoie_la_mesure_a_la_page_
 
 def test_mes_parties_change_de_partie_en_moins_de_2_s(monkeypatch):
     d, world = quick_demo(monkeypatch, open=0.8)
-    assert 'changement de partie en 0.85 s (médiane de 6' in rd.check_quick_switch(d)
+    assert 'changement de partie en 0.95 s (médiane de 6' in rd.check_quick_switch(d)
     assert world.entered[-1] == 's-mj'  # retour à la partie au MJ humain, où le passage continue
-    for faults, message in (({'open': 2.3}, 'changement de partie en 2.35 s'),
+    for faults, message in (({'open': 2.3}, 'changement de partie en 2.45 s'),
                             ({'missing_game': True}, '« Mes parties » sans la partie ia')):
         d, _ = quick_demo(monkeypatch, **faults)
         with pytest.raises(rd.Failed, match=message):
