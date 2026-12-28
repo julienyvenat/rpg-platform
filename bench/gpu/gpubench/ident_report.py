@@ -198,7 +198,9 @@ def portraits_metrics(result: dict) -> dict:
             "load_s": result.get("load_s"), "images": len(pc.plan()), "images_ok": len(ok),
             "black": sum(1 for s in ok if s["black"]), "first_s": _mean(first), "second_s": _mean(second),
             "variant_s": _mean(variants),
-            "encoder_s": _mean(first) - _mean(second) if first and second else None,
+            # Sans cache (SD 1.5), les deux graines refont tout : l'écart n'est que du bruit.
+            "encoder_s": _mean(first) - _mean(second) if first and second and result["id"] != pc.CASES[0]["id"]
+            else None,
             "vram_peak_mib": vram.get("peak_mib"), "vram_delta_mib": vram.get("delta_mib"),
             "ram_peak_mib": result.get("ram_peak_mib"),
             "universe_s": with_encoder * ic.PORTRAITS_PER_UNIVERSE if with_encoder is not None else None,
@@ -217,7 +219,8 @@ def render_portraits(meta: dict, portraits: list[dict]) -> str:
              f"FLUX.2 klein : {pc.FLUX2_KLEIN['label']}, {pc.FLUX['width']}×{pc.FLUX['height']}, {pc.FLUX['steps']} "
              "pas, calcul en fp32 (Pascal).", "",
              "Temps par image, modèles déjà chargés. « 1re graine » compte l'encodeur de texte ; pour FLUX.2, la "
-             "« 2e graine » réutilise l'encodage (cache de ComfyUI), la différence est le coût de l'encodeur. "
+             "« 2e graine » réutilise l'encodage (cache de ComfyUI), la différence est le coût de l'encodeur, va-et-vient "
+             "des modèles entre RAM et VRAM compris. "
              "SD 1.5 tourne sans cache, comme au banc du 26/12. VRAM : pic de la carte entière (bureau Windows "
              f"compris). Univers type : {ic.PORTRAITS_PER_UNIVERSE} images au temps « avec encodeur ».", "",
              "| Cas | Statut | Images | Noires | Chargement | 1re graine | 2e graine | Encodeur | Variante | "

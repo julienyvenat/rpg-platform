@@ -57,7 +57,8 @@ def test_variante_sd15_en_image_a_image():
 
 def test_flux_texte_vers_image_d_apres_le_modele_officiel():
     recette = pc.flux_workflow('dwarf', 22, 'nain-rich-seed22')
-    assert recette['1']['inputs'] == {'unet_name': 'flux-2-klein-4b-fp8.safetensors', 'weight_dtype': 'fp8_e4m3fn'}
+    assert recette['1']['inputs'] == {'unet_name': 'flux-2-klein-4b-fp8.safetensors', 'weight_dtype': 'default'}
+    assert recette['2']['inputs']['clip_name'] == Path(pc.FLUX2_KLEIN['text_encoder_file']).name
     assert recette['2']['inputs']['type'] == 'flux2' and recette['9']['inputs']['noise_seed'] == 22
     assert recette['7']['inputs']['steps'] == 4 and recette['10']['inputs']['cfg'] == 1.0
     assert not any(node['class_type'] == 'LoadImage' for node in recette.values())
@@ -74,7 +75,7 @@ def test_flux_variante_joint_le_portrait_aux_deux_conditionnements():
 def test_cas_portraits_dans_l_etape_comfy():
     assert [c['id'] for c in pc.CASES] == ident_run.STAGES['comfy'][1:]
     assert pc.FLUX2_KLEIN['license'] == 'apache-2.0'
-    for cle in ('diffusion_revision', 'support_revision'):
+    for cle in ('diffusion_revision', 'support_revision', 'text_encoder_revision'):
         assert len(pc.FLUX2_KLEIN[cle]) == 40
 
 
@@ -171,3 +172,20 @@ def test_identifiants_jamais_ecrits_et_plafond_cumule(tmp_path, monkeypatch):
     premier = json.loads(resultats)['reserve_neurons']
     assert cf.main() == 1  # le plafond cumulé arrête le 2e lancement
     assert json.loads((tmp_path / 'resultats.json').read_text())['reserve_neurons'] <= 2000 < 2 * premier
+
+
+def test_manque_de_memoire_arrete_le_cas_et_garde_les_images_faites(tmp_path):
+    from gpubench import ident_case
+
+    class Plein(ident_case.SimEngine):
+        appels = 0
+
+        def comfy_run(self, server, recipe):
+            self.appels += 1
+            if self.appels == 4:  # préchauffage, puis 2 images réussies
+                raise RuntimeError('ComfyUI : OutOfMemoryError: CUDA out of memory. Tried to allocate 2.00 GiB')
+            return super().comfy_run(server, recipe)
+
+    resultat = ident_case.run_portraits(Plein(), pc.CASES[1], tmp_path)
+    assert resultat['status'] == 'oom'
+    assert [s['status'] for s in resultat['samples']] == ['ok', 'ok', 'oom']

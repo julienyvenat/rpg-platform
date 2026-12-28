@@ -159,11 +159,11 @@ class RealEngine:
         if case.get("model") == "flux2":
             k = pc.FLUX2_KLEIN
             files = [("diffusion_models", k["diffusion_repo"], k["diffusion_file"], k["diffusion_revision"]),
-                     ("text_encoders", k["support_repo"], k["text_encoder_file"], k["support_revision"]),
+                     ("text_encoders", k["text_encoder_repo"], k["text_encoder_file"], k["text_encoder_revision"]),
                      ("vae", k["support_repo"], k["vae_file"], k["support_revision"])]
-            # Poids stockés en fp8 (diffusion et encodeur de texte), calculs en fp32 (Pascal) ; cache de nœuds
-            # gardé : la 2e graine d'un même prompt réutilise l'encodage, ce qui isole le coût de l'encodeur.
-            flags = ["--fp8_e4m3fn-text-enc"]
+            # Poids fp8, calculs en fp32 (Pascal, choix automatique de ComfyUI). Cache classique, indépendant de la
+            # RAM libre : la 2e graine d'un même prompt réutilise toujours l'encodage du texte.
+            flags = ["--cache-classic"]
         else:
             files = [("checkpoints", ic.COMFY["repo"], ic.COMFY["checkpoint"], ic.COMFY["revision"])]
             # Pascal : fp32 imposé comme au serveur GPU ; aucun cache de nœuds, pour recalculer chaque reproduction.
@@ -224,7 +224,10 @@ class RealEngine:
             if entry and entry.get("status", {}).get("completed"):
                 break
             if entry and entry.get("status", {}).get("status_str") == "error":
-                raise RuntimeError(f"ComfyUI : {json.dumps(entry['status'].get('messages'))[-1500:]}")
+                # Type et message de l'exception en tête : un manque de mémoire doit rester reconnaissable.
+                errors = [m[1] for m in entry["status"].get("messages", []) if m[0] == "execution_error"]
+                detail = "; ".join(f"{e.get('exception_type')}: {e.get('exception_message')}" for e in errors)
+                raise RuntimeError(f"ComfyUI : {detail or json.dumps(entry['status'].get('messages'))}"[:1500])
             time.sleep(0.5)
         image = next(img for node in entry["outputs"].values() for img in node.get("images", []))
         return server["output"] / image.get("subfolder", "") / image["filename"]
@@ -496,9 +499,12 @@ def run_portraits(engine, case: dict, out: Path) -> dict:
     made: dict[str, Path] = {}
     samples: list[dict] = []
     ram_mib = None
+    status = "ok"
     try:
         # Préchauffage hors mesure : chargement des modèles dans ComfyUI.
         _, load_s = _timed(engine.comfy_run, server, workflow("warm-up portrait", 1, "prechauffage"))
+        if sim:
+            load_s = engine.LOAD_S
         for item in pc.plan():
             text = pc.text_for(item, case["model"])
             sample = {k: item[k] for k in ("name", "npc", "kind", "seed", "variant")}
@@ -517,13 +523,15 @@ def run_portraits(engine, case: dict, out: Path) -> dict:
                 failure.pop("traceback", None)
                 samples.append({**sample, **failure})
                 if failure["status"] == "oom":
-                    raise
+                    # Ça ne tient pas : le cas s'arrête, les images déjà faites restent dans le rapport.
+                    status = "oom"
+                    break
                 continue
             samples.append(sample)
         ram_mib = engine.ram_peak_mib(server)
     finally:
         engine.comfy_stop(server)
-    return {"status": "ok", "start_s": start_s, "load_s": load_s, "ram_peak_mib": ram_mib, "samples": samples}
+    return {"status": status, "start_s": start_s, "load_s": load_s, "ram_peak_mib": ram_mib, "samples": samples}
 
 
 # --- LivePortrait --------------------------------------------------------------------------------------------------

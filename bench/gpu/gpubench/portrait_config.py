@@ -17,14 +17,18 @@ from . import ident_config as ic
 # --- Modèles (révisions figées le 28/12/2026) -------------------------------------------------------------------------
 
 FLUX2_KLEIN = {
-    "label": "FLUX.2 klein 4B distillé (4 pas), poids fp8, encodeur de texte Qwen3 4B stocké en fp8",
+    "label": "FLUX.2 klein 4B distillé (4 pas), poids fp8 de BFL, encodeur de texte Qwen3 4B fp8",
     "diffusion_repo": "black-forest-labs/FLUX.2-klein-4b-fp8",
     "diffusion_revision": "5b4408e59397a4a37ccb46afe426d8ed86379441",
     "diffusion_file": "flux-2-klein-4b-fp8.safetensors",
     "support_repo": "Comfy-Org/Flux-2-Klein-4B",
     "support_revision": "5b3abca5c0dc1ecd4eaf3340868d09063fc1c965",
-    "text_encoder_file": "split_files/text_encoders/qwen_3_4b.safetensors",
     "vae_file": "split_files/vae/flux2-vae.safetensors",
+    # Version fp8 du même Qwen3 4B (le bf16 de ce dépôt a la même empreinte que celui de Flux-2-Klein-4B) : ComfyUI
+    # garde le format du fichier pour l'encodeur de FLUX.2, un drapeau de démarrage ne le convertit pas.
+    "text_encoder_repo": "Comfy-Org/Z-Image-Turbo",
+    "text_encoder_revision": "6fc90a3b1b653e935a0d175e260736de25b84df5",
+    "text_encoder_file": "split_files/text_encoders/qwen_3_4b_fp8_mixed.safetensors",
     "license": "apache-2.0",
     "license_url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4b-fp8",
     "license_note": "FLUX.2 klein 4B et Qwen3 4B : Apache 2.0 (poids et code), usage commercial permis.",
@@ -106,9 +110,10 @@ def flux_workflow(text: str, seed: int, prefix: str, reference: str | None = Non
     """FLUX.2 klein 4B distillé, d'après les modèles officiels ComfyUI « Text to Image » et « Image Edit (Distilled) »."""
     w, h = FLUX["width"], FLUX["height"]
     recipe = {
+        # Poids tels que publiés (fp8, couches sensibles gardées en bf16/fp32), comme le modèle officiel.
         "1": {"class_type": "UNETLoader", "inputs": {"unet_name": FLUX2_KLEIN["diffusion_file"],
-                                                     "weight_dtype": "fp8_e4m3fn"}},
-        "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": "qwen_3_4b.safetensors", "type": "flux2",
+                                                     "weight_dtype": "default"}},
+        "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": "qwen_3_4b_fp8_mixed.safetensors", "type": "flux2",
                                                      "device": "default"}},
         "3": {"class_type": "VAELoader", "inputs": {"vae_name": "flux2-vae.safetensors"}},
         "4": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 0], "text": text}},

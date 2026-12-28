@@ -6,7 +6,8 @@ sous 512 px (limite de Cloudflare pour une image d'entrée) et joint en `input_i
 
 Gratuit seulement : chaque image réserve d'abord ses neurons sur un plafond pris bien sous les 10 000 neurons offerts
 chaque jour. Le banc s'arrête avant de le dépasser, ne relance jamais un appel et s'arrête à la première erreur. Le
-plafond est cumulé entre deux lancements dans le même dossier (`resultats.json`). Identifiants lus dans
+plafond est cumulé entre deux lancements dans le même dossier (`resultats.json`), quel que soit le jour : un nouveau
+dossier repart de zéro. Identifiants lus dans
 `CLOUDFLARE_ACCOUNT_ID` et `CLOUDFLARE_API_TOKEN`, jamais écrits.
 
     python3 bench/portraits_cloudflare.py --sortie /tmp/banc-portraits-cloudflare
@@ -42,14 +43,10 @@ class BudgetEpuise(Exception):
     pass
 
 
-class Arret(Exception):
-    pass
-
-
 def neurons(largeur: int, hauteur: int, entree: tuple[int, int] | None) -> float:
     """Majorant des neurons d'un appel (arrondi au neuron supérieur)."""
-    sortie = max(1.0, largeur * hauteur / 1024 / 1024) * NEURONS_PAR_MPX_SORTIE
-    ajout = entree[0] * entree[1] / 1024 / 1024 * NEURONS_PAR_MPX_ENTREE if entree else 0.0
+    sortie = max(1.0, largeur * hauteur / 1e6) * NEURONS_PAR_MPX_SORTIE
+    ajout = entree[0] * entree[1] / 1e6 * NEURONS_PAR_MPX_ENTREE if entree else 0.0
     return float(math.ceil(sortie + ajout))
 
 
