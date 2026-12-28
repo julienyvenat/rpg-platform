@@ -186,6 +186,7 @@ Sous Linux : `docker compose --profile identite build`, puis `docker compose --p
 Les verdicts automatiques ne jugent que la vitesse, la mémoire et la reproduction des portraits. L'émotion des voix se juge à l'oreille : remplis `ecoute-identite.md`.
 
 Banc du 26/12/2026 : ComfyUI utilisable (portraits refaits à l'identique), Fish Speech seul utilisable (RTF ≤ 10), choix de la voix après écoute ; LivePortrait ~12 s de calcul par seconde de vidéo (voir `docs/banc-identite-gtx1080-2026-12-26.md`).
+Portraits jugés trop faibles par Julien le 28/12 : étude d'un générateur payant dans `docs/etude-portraits-nano-banana-2026-12-28.md`.
 
 Tests sans GPU (CI) : `python -m pytest tests/test_ident_bench.py`, qui fait aussi tourner tout le kit en mode simulé (`python -m gpubench.ident_run --simulate --out <dossier>`).
 
