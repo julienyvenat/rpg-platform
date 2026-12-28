@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 
 from . import ident_config as ic
+from . import portrait_config as pc
 
 
 def voice_metrics(result: dict) -> dict:
@@ -179,6 +180,65 @@ def render_listening(voices: list[dict]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _mean(values: list[float]) -> float | None:
+    return sum(values) / len(values) if values else None
+
+
+def portraits_metrics(result: dict) -> dict:
+    """Temps par image : 1re graine d'un prompt (encodeur de texte compris), 2e graine (encodage réutilisé par le
+    cache de ComfyUI quand il est actif), variantes (nouveau texte, image de référence encodée)."""
+    samples = result.get("samples") or []
+    ok = [s for s in samples if s["status"] == "ok"]
+    first = [s["gen_s"] for s in ok if not s["variant"] and s["seed"] == pc.SEEDS[0]]
+    second = [s["gen_s"] for s in ok if not s["variant"] and s["seed"] != pc.SEEDS[0]]
+    variants = [s["gen_s"] for s in ok if s["variant"]]
+    vram = result.get("vram") or {}
+    with_encoder = _mean(first + variants)
+    return {"id": result["id"], "status": result.get("status", "error"), "error": result.get("error"),
+            "load_s": result.get("load_s"), "images": len(pc.plan()), "images_ok": len(ok),
+            "black": sum(1 for s in ok if s["black"]), "first_s": _mean(first), "second_s": _mean(second),
+            "variant_s": _mean(variants),
+            "encoder_s": _mean(first) - _mean(second) if first and second else None,
+            "vram_peak_mib": vram.get("peak_mib"), "vram_delta_mib": vram.get("delta_mib"),
+            "ram_peak_mib": result.get("ram_peak_mib"),
+            "universe_s": with_encoder * ic.PORTRAITS_PER_UNIVERSE if with_encoder is not None else None,
+            "failed": {s["name"]: s["status"] for s in samples if s["status"] != "ok"}}
+
+
+def render_portraits(meta: dict, portraits: list[dict]) -> str:
+    gpu = meta.get("gpu") or {}
+    lines = ["# Portraits gratuits sur la GTX 1080 : SD 1.5 et FLUX.2 klein 4B (YVE-495)", "",
+             f"- Date : {meta.get('date', '—')}{' (simulation, aucun GPU)' if meta.get('simulate') else ''}",
+             f"- Carte : {gpu.get('name', '—')}, {gpu.get('memory_total_mib', '—')} Mio", "",
+             f"Par PNJ ({', '.join(n['id'] for n in pc.NPCS)}) et par prompt (court du 26/12, riche) : graines "
+             f"{' et '.join(map(str, pc.SEEDS))}, puis les variantes {', '.join(v['id'] for v in pc.VARIANTS)} faites "
+             f"depuis le portrait de la graine {pc.SEEDS[0]}. SD 1.5 fp32 {pc.SD15['width']}×{pc.SD15['height']}, "
+             f"{pc.SD15['steps']} pas, variantes en image à image (débruitage {pc.SD15['variant_denoise']}). "
+             f"FLUX.2 klein : {pc.FLUX2_KLEIN['label']}, {pc.FLUX['width']}×{pc.FLUX['height']}, {pc.FLUX['steps']} "
+             "pas, calcul en fp32 (Pascal).", "",
+             "Temps par image, modèles déjà chargés. « 1re graine » compte l'encodeur de texte ; pour FLUX.2, la "
+             "« 2e graine » réutilise l'encodage (cache de ComfyUI), la différence est le coût de l'encodeur. "
+             "SD 1.5 tourne sans cache, comme au banc du 26/12. VRAM : pic de la carte entière (bureau Windows "
+             f"compris). Univers type : {ic.PORTRAITS_PER_UNIVERSE} images au temps « avec encodeur ».", "",
+             "| Cas | Statut | Images | Noires | Chargement | 1re graine | 2e graine | Encodeur | Variante | "
+             "VRAM pic (delta) | RAM du serveur | Univers type | Échecs |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    for m in portraits:
+        failed = ", ".join(f"{k} ({v})" for k, v in m["failed"].items()) or "—"
+        lines.append(f"| {m['id']} | {m['status']} | {m['images_ok']}/{m['images']} | {m['black']} | "
+                     f"{_fmt(m['load_s'], ' s')} | {_fmt(m['first_s'], ' s')} | {_fmt(m['second_s'], ' s')} | "
+                     f"{_fmt(m['encoder_s'], ' s')} | {_fmt(m['variant_s'], ' s')} | "
+                     f"{_fmt(m['vram_peak_mib'], ' Mio', 0)} ({_fmt(m['vram_delta_mib'], ' Mio', 0)}) | "
+                     f"{_fmt(m['ram_peak_mib'], ' Mio', 0)} | {_duration(m['universe_s'])} | {failed} |")
+    for m in portraits:
+        if m["status"] != "ok":
+            lines.append(f"\n- **{m['id']}** ({m['status']}) : {m.get('error') or 'voir cases/' + m['id'] + '.json'}")
+    if not portraits:
+        lines.append("\nNon mesuré.")
+    lines += ["", "La qualité ne se mesure pas automatiquement : Julien juge sur la planche comparative.", ""]
+    return "\n".join(lines)
+
+
 def build(out: Path, meta: dict) -> dict:
     cases = out / "cases"
 
@@ -190,8 +250,11 @@ def build(out: Path, meta: dict) -> dict:
     comfy_result = load(ic.COMFY_CASE["id"])
     comfy = comfy_metrics(comfy_result) if comfy_result else None
     lp = [lp_metrics(r) for r in (load(c["id"]) for c in ic.LP_CASES) if r]
-    report = {"meta": meta, "voices": voices, "comfy": comfy, "comfy_verdict": comfy_verdict(comfy), "liveportrait": lp}
+    portraits = [portraits_metrics(r) for r in (load(c["id"]) for c in pc.CASES) if r]
+    report = {"meta": meta, "voices": voices, "comfy": comfy, "comfy_verdict": comfy_verdict(comfy), "liveportrait": lp,
+              "portraits": portraits}
     (out / "rapport-identite.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
     (out / "rapport-identite.md").write_text(render_markdown(meta, voices, comfy, lp), encoding="utf-8")
+    (out / "rapport-portraits.md").write_text(render_portraits(meta, portraits), encoding="utf-8")
     (out / "ecoute-identite.md").write_text(render_listening(voices), encoding="utf-8")
     return report

@@ -156,6 +156,7 @@ Complète le banc des PNJ ci-dessus pour la v1.2 du CDC « Identité visuelle et
 - **Licence de Fish Speech** : code Apache 2.0, poids CC-BY-NC-SA 4.0, donc usage non commercial seulement ; acceptable pour l'usage privé entre amis (CDC §7), à revoir si l'usage s'élargit. Le dépôt Hugging Face est protégé : il faut un compte qui a accepté ses conditions sur <https://huggingface.co/fishaudio/s1-mini> et un jeton en lecture seule.
 - **Images** : **ComfyUI** v0.49.3 avec le modèle déjà retenu (SD 1.5 fp32, 512×768, 25 pas). Chaque portrait est refait depuis la recette (workflow et graine) que ComfyUI enregistre dans le PNG, ce qui vérifie qu'on peut refaire une variante à l'identique, puis décliné en variante (même graine, un détail du texte change). Vitesse comparée aux 17,4 s par image de diffusers.
 - **Portrait animé** : **LivePortrait**, mesure seulement (vitesse en secondes de calcul par seconde de vidéo, mémoire), en fp32 et en fp16, sur un portrait produit par ComfyUI et une vidéo de conduite livrée avec LivePortrait.
+- **Portraits gratuits comparés** (YVE-495) : la partie `comfy` fait aussi `portraits-sd15-fp32` et `portraits-flux2-klein-fp8` (FLUX.2 klein 4B distillé, poids et encodeur Qwen3 4B stockés en fp8, calcul fp32, ~12 Go de téléchargement). Mêmes PNJ, prompts court et riche, deux graines et deux variantes faites depuis le portrait (`gpubench/portrait_config.py`, mêmes images que `bench/portraits_cloudflare.py` sur Cloudflare). Mesures dans `rapport-portraits.md` : temps par image avec et sans encodeur de texte, VRAM, RAM du serveur.
 
 Chaque candidat a sa propre image Docker : leurs dépendances ne s'installent pas ensemble.
 
@@ -180,6 +181,7 @@ Sous Linux : `docker compose --profile identite build`, puis `docker compose --p
 | `refs/` | Voix de référence (VoiceDesign) clonées par les deux moteurs |
 | `audio/<cas>/<voix>-<réplique>[-marqueur].ogg` | Répliques produites |
 | `images/comfy-sd15-fp32/` | Portraits, leur reproduction depuis la recette et leur variante (recette dans chaque PNG) |
+| `rapport-portraits.md`, `images/portraits-*/` | Portraits gratuits comparés (SD 1.5, FLUX.2 klein) et leurs mesures |
 | `videos/<cas>/` | Portraits animés par LivePortrait |
 | `cases/<cas>.json`, `logs/<cas>.log`, `console.log` | Mesures brutes et journaux |
 
