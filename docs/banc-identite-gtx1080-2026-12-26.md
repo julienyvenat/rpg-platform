@@ -15,9 +15,11 @@ de l'image. rpg-platform#138 retire triton de l'image (il ne sert pas sur une ca
 
 ## Verdict
 
-- **Voix : Fish Speech S1-mini en fp32, avec marqueurs d'émotion** (choix de Julien à l'écoute, voir « Décision »).
+- **Voix : Fish Speech S1-mini en fp32, avec marqueurs d'émotion** (choix de Julien à l'écoute,
+  voir « Décision après écoute et regard »).
   Fish Speech tient la cadence de nuit, Qwen3-TTS Base non.
-- **Images : ComfyUI utilisable** comme moteur local, mais la qualité de SD 1.5 ne convient pas (voir « Décision »). 4 portraits sur 4 refaits **à l'identique** (écart 0,00) depuis
+- **Images : ComfyUI utilisable** comme moteur local, mais la qualité de SD 1.5 ne
+  convient pas (voir « Décision après écoute et regard »). 4 portraits sur 4 refaits **à l'identique** (écart 0,00) depuis
   la recette et la graine enregistrées dans le PNG ; la variante reprend la même graine. 19,4 s par image, 12 % plus lent que
   diffusers (17,4 s au banc du 27/11), chargement compris.
 - **LivePortrait : mesure seulement**, comme le demande le CDC. Environ 12 s de calcul par seconde de vidéo : un univers
@@ -65,7 +67,8 @@ réplique neutre et trois d'émotion (peur, colère, menace). Fish Speech les di
   demande 5 h 14 pour un univers type.
 - **Fish Speech fp32 frôle aussi le plein** (8 032 Mio). Le fp16 est un peu plus lent (sur Pascal, le fp16 n'accélère
   pas le calcul) mais laisse 2 Gio libres : c'est lui qui pourrait cohabiter avec Whisper (1,2 Gio,
-  `banc-whisper-gtx1080-2026-12-26.md`). D'où la proposition fp16, sous réserve que l'écoute ne le pénalise pas.
+  `banc-whisper-gtx1080-2026-12-26.md`). D'où la proposition fp16, faite sous réserve de l'écoute ; à l'écoute, Julien a retenu le fp32
+  (voir « Décision après écoute et regard »).
 - L'émotion et la ressemblance ne se mesurent pas automatiquement : la grille `ecoute-identite.md` les note de 1 à 5.
 
 ## Images : ComfyUI (ID-13)
