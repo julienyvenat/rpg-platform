@@ -4187,8 +4187,8 @@ class QuickSocket:
 class QuickNav:
     origins = {'hub': 'https://hub', 'table': 'https://table'}
 
-    def __init__(self, world):
-        self.world = world
+    def __init__(self, world, role='joueur1'):
+        self.world, self.role, self.after = world, role, []
 
     def call(self, service, method, path, body=None):
         games = [('s-mj', 'human')] + ([] if self.world.missing_game else [('s-ia', 'ai')])
@@ -4209,14 +4209,15 @@ class QuickNav:
         return True
 
     def socket(self, session, after=0):
-        return QuickSocket(self.world, 'joueur1')
+        self.after.append(after)
+        return QuickSocket(self.world, self.role)
 
 
 def quick_demo(monkeypatch, **faults):
     world = QuickWorld(**faults)
     d = demo(clock=lambda: world.clock)
     d.games = {'mj': {'gm': 'mj', 'session': 's-mj', 'slug': 'cote', 'campaign': 'campaign/c', 'players': ['joueur1']},
-               'ia': {'session': 's-ia'}}
+               'ia': {'gm': 'hote', 'session': 's-ia'}}
     d.table, d.prepare = world.table, lambda owners: {}
     d.call = lambda role, method, service, path, body=None, **kw: {'items': [
         {'session_id': 'session/s-mj', 'paused': world.paused}]}
@@ -4229,19 +4230,8 @@ def quick_demo(monkeypatch, **faults):
     d.start_paused = start_paused
     d.events = lambda game, role, after=0: [e for e in world.events if e['seq'] > after]
     d.team = {'joueur1': type('Member', (), {'api': lambda self, *a: (world.player_status, {})})()}
-    nav = QuickNav(world)
-    monkeypatch.setattr(rd, 'drawing_navs', lambda d, game, roles: {'joueur1': nav})
-
-    class Room:
-        def __init__(self, d, game, roles, tv=False):
-            self.socks = {who: QuickSocket(world, who) for who in roles}
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_):
-            pass
-    monkeypatch.setattr(rd, 'Salle', Room)
+    world.navs = {role: QuickNav(world, role) for role in ('mj', 'joueur1')}
+    monkeypatch.setattr(rd, 'drawing_navs', lambda d, game, roles: {role: world.navs[role] for role in roles})
     return d, world
 
 
@@ -4290,6 +4280,7 @@ def test_l_embuscade_prete_corrigee_dans_a_venir_arrive_sans_attente_et_rien_ava
     assert 'narration corrigée par le MJ' in door and world.current == rd.AMBUSH_SCENE
     assert 'jamais reçus par joueur1 avant la porte' in secrets
     assert world.corrected.startswith('Des silhouettes surgissent. (Corrigé à la table, recette ')
+    assert world.navs['mj'].after == [1]  # écrans repris au dernier événement (la porte), sans tout rejouer
     d, world = quick_demo(monkeypatch)
     world.items[0]['text'] += ' (Corrigé à la table, recette 0123abcd.)'  # correction d'une exécution précédente
     rd.check_quick_upcoming(d)

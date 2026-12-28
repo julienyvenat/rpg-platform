@@ -4684,12 +4684,30 @@ def quick_running(d):
         d.present('mj')
 
 
+def latest(d, game):
+    """Dernier événement de la partie (vu du MJ) : un écran revenu à sa table reprend là, comme le navigateur qui garde
+    son état (ART-8), sans rejouer tout l'historique avant les nouvelles trames."""
+    return max([0] + [e.get('seq', 0) for e in d.events(game, d.games[game]['gm'])])
+
+
+def screen(d, nav, game, after, begin):
+    """WebSocket du navigateur `nav` à la partie, reprise après `after`, lue jusqu'à l'instantané et `session.ready`
+    (10 s au plus depuis `begin`)."""
+    sock, seen = nav.socket(d.games[game]['session'], after), set()
+    while not {'state.snapshot', 'session.ready'} <= seen:
+        if d.clock() - begin > 10:
+            sock.close()
+            raise Failed(f'table de la partie {game} sans instantané ni session.ready après 10 s : {sorted(seen)}')
+        seen |= {f.get('type') for f in sock.frames(0.05)}
+    return sock
+
+
 def open_table(d, nav, role, game):
     """Ouvre la table de `game` dans le navigateur de `role`, comme « Reprendre » ou « Mes parties » : connexion unique à
     la partie (aucun mot de passe), « Rejoindre la session », WebSocket jusqu'à l'instantané et `session.ready`, ce
     qu'il faut au navigateur pour afficher la scène et la fiche. Rend (secondes, prise ouverte) ; la durée de chaque
     phase s'ajoute à `d.quick_phases`, pour dire où passe le temps quand l'ouverture est trop lente."""
-    session = d.games[game]['session']
+    session, after = d.games[game]['session'], latest(d, game)
     begin = d.clock()
     d.__dict__.setdefault('drawing_games', {}).pop(role, None)
     expect(nav.enter(session), (200,), f'connexion unique de {role} à la partie {game}')
@@ -4698,12 +4716,7 @@ def open_table(d, nav, role, game):
         raise Failed(f'{role} : « Rejoindre la session » sans présence à la partie {game}')
     d.drawing_games[role] = game
     joined = d.clock()
-    sock, seen = nav.socket(session), set()
-    while not {'state.snapshot', 'session.ready'} <= seen:
-        if d.clock() - begin > 10:
-            sock.close()
-            raise Failed(f'table de la partie {game} sans instantané ni session.ready après 10 s : {sorted(seen)}')
-        seen |= {f.get('type') for f in sock.frames(0.05)}
+    sock = screen(d, nav, game, after, begin)
     d.__dict__.setdefault('quick_phases', []).append((entered - begin, joined - entered, d.clock() - joined))
     return d.clock() - begin, sock
 
@@ -4793,10 +4806,8 @@ def check_quick_view(d):
     g = d.games['mj']
     quick_running(d)
     nav = drawing_navs(d, 'mj', ['joueur1'])['joueur1']
-    after = max([0] + [e.get('seq', 0) for e in d.events('mj', 'joueur1')])
-    sock = nav.socket(g['session'], after)
+    sock = screen(d, nav, 'mj', latest(d, 'mj'), d.clock())
     try:
-        sock.frames(0.5)
         start = d.table('mj', g['gm'], 'GET', '/state')['mode']
         times = []
         for mode in [m for m in MODES if m != start] + [start]:  # retour à la vue de départ
@@ -4860,16 +4871,25 @@ def check_quick_upcoming(d):
     if line is None:
         raise Failed(f"aucune réplique de PNJ préparée pour l’embuscade : {[i['kind'] for i in acces['items']]}")
     text = f"{CORRECTION.sub('', story['text'])} (Corrigé à la table, recette {uuid4().hex[:8]}.)"
-    with Salle(d, 'mj', ['mj', 'joueur1']) as room:
-        for socket in room.socks.values():
-            socket.frames(0.3)
+    navs, after, socks = drawing_navs(d, 'mj', ['mj', 'joueur1']), latest(d, 'mj'), {}
+    frames = {'mj': [], 'joueur1': []}
+    try:
+        for who, nav in navs.items():
+            socks[who] = screen(d, nav, 'mj', after, d.clock())
         for path, body, status in (('validate', {}, 'validated'), ('correct', {'text': text, 'lang': 'fr'}, 'corrected')):
             item = line if path == 'validate' else story
             answer = d.table('mj', g['gm'], 'POST', f'/scenes/upcoming/{path}',
                              {'operation_id': str(uuid4()), 'element_id': item['id'], **body}, what=f'« À venir » : {path}')
             if answer.get('status') != status:
                 raise Failed(f'« À venir » : {path} rendu {answer.get("status")}, {status} attendu')
-        frames = {who: room.socks[who].frames(1.5) for who in ('mj', 'joueur1')}
+        begin = d.clock()  # les deux signalements au MJ, l'écran du joueur lu au moins 1,5 s
+        while d.clock() - begin < 5 and (d.clock() - begin < 1.5 or
+                                         sum(f.get('type') == 'upcoming.changed' for f in frames['mj']) < 2):
+            for who, sock in socks.items():
+                frames[who] += sock.frames(0.05)
+    finally:
+        for sock in socks.values():
+            sock.close()
     acces['corrected'], acces['frames'] = text, frames['joueur1']
     acces['gm_changed'] = sum(f.get('type') == 'upcoming.changed' for f in frames['mj'])
     if not acces['gm_changed']:
