@@ -21,10 +21,12 @@ from pathlib import Path
 
 from . import ident_config as ic
 from . import ident_report
+from . import portrait_config as pc
 from .vram import gpu_info
 
-STAGES = {"qwen": [ic.QWEN_CASE["id"]], "fish": [c["id"] for c in ic.FISH_CASES], "comfy": [ic.COMFY_CASE["id"]],
+STAGES = {"qwen": [ic.QWEN_CASE["id"]], "fish": [c["id"] for c in ic.FISH_CASES], "comfy": [ic.COMFY_CASE["id"], *[c["id"] for c in pc.CASES]],
           "liveportrait": [c["id"] for c in ic.LP_CASES]}
+ALL_CASES = [*ic.VOICE_CASES, ic.COMFY_CASE, *pc.CASES, *ic.LP_CASES]
 STAGES["all"] = [case for stage in list(STAGES.values()) for case in stage]
 
 
@@ -43,7 +45,7 @@ def _record_failure(out: Path, case_id: str, status: str, detail: str) -> None:
     path = out / "cases" / f"{case_id}.json"
     if path.exists():
         return
-    case = next(c for c in [*ic.VOICE_CASES, ic.COMFY_CASE, *ic.LP_CASES] if c["id"] == case_id)
+    case = next(c for c in ALL_CASES if c["id"] == case_id)
     path.write_text(json.dumps({"id": case_id, "case": case, "status": status, "error": detail}, indent=2,
                                ensure_ascii=False), encoding="utf-8")
 
@@ -92,7 +94,7 @@ def main(argv: list[str] | None = None) -> int:
     common = ["--cache", str(args.cache), "--device", args.device] + (["--simulate"] if args.simulate else [])
     start = time.perf_counter()
     for case_id in STAGES[args.only]:
-        case = next(c for c in [*ic.VOICE_CASES, ic.COMFY_CASE, *ic.LP_CASES] if c["id"] == case_id)
+        case = next(c for c in ALL_CASES if c["id"] == case_id)
         run_case(args.out, case_id, common, min(args.timeout, case.get("timeout", args.timeout)))
     meta["elapsed_s"] = time.perf_counter() - start
 
