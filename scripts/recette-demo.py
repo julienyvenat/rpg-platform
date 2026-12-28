@@ -4687,21 +4687,32 @@ def quick_running(d):
 def open_table(d, nav, role, game):
     """Ouvre la table de `game` dans le navigateur de `role`, comme « Reprendre » ou « Mes parties » : connexion unique à
     la partie (aucun mot de passe), « Rejoindre la session », WebSocket jusqu'à l'instantané et `session.ready`, ce
-    qu'il faut au navigateur pour afficher la scène et la fiche. Rend (secondes, prise ouverte)."""
+    qu'il faut au navigateur pour afficher la scène et la fiche. Rend (secondes, prise ouverte) ; la durée de chaque
+    phase s'ajoute à `d.quick_phases`, pour dire où passe le temps quand l'ouverture est trop lente."""
     session = d.games[game]['session']
     begin = d.clock()
     d.__dict__.setdefault('drawing_games', {}).pop(role, None)
     expect(nav.enter(session), (200,), f'connexion unique de {role} à la partie {game}')
+    entered = d.clock()
     if not nav.join(session):
         raise Failed(f'{role} : « Rejoindre la session » sans présence à la partie {game}')
     d.drawing_games[role] = game
+    joined = d.clock()
     sock, seen = nav.socket(session), set()
     while not {'state.snapshot', 'session.ready'} <= seen:
         if d.clock() - begin > 10:
             sock.close()
             raise Failed(f'table de la partie {game} sans instantané ni session.ready après 10 s : {sorted(seen)}')
         seen |= {f.get('type') for f in sock.frames(0.05)}
+    d.__dict__.setdefault('quick_phases', []).append((entered - begin, joined - entered, d.clock() - joined))
     return d.clock() - begin, sock
+
+
+def phases(d, count):
+    """Médiane de chaque phase des `count` dernières ouvertures de table."""
+    last = d.quick_phases[-count:]
+    return ', '.join(f'{name} {median([p[i] for p in last]):.2f} s'
+                     for i, name in enumerate(('connexion unique', 'présence', 'WebSocket')))
 
 
 def send_timing(sock, kind, seconds):
@@ -4745,7 +4756,8 @@ def check_quick_resume(d):
     finally:
         sock.close()
     if median(times) > QUICK_OPEN:
-        raise Failed(f'table ouverte en {median(times):.2f} s après « Reprendre » (médiane), {QUICK_OPEN:g} s au plus')
+        raise Failed(f'table ouverte en {median(times):.2f} s après « Reprendre » (médiane), {QUICK_OPEN:g} s au plus '
+                     f'({phases(d, 2 * QUICK_TRIES - 1)})')
     return (f'« Reprendre » sur l’accueil ; table ouverte en {median(times):.2f} s (médiane de {QUICK_TRIES}), sans '
             'nouvelle connexion ; mesure reçue par la table pour la page santé')
 
@@ -4769,7 +4781,8 @@ def check_quick_switch(d):
         sock.close()
         times.append(seconds)
     if median(times) > QUICK_SWITCH:
-        raise Failed(f'changement de partie en {median(times):.2f} s (médiane), {QUICK_SWITCH:g} s au plus')
+        raise Failed(f'changement de partie en {median(times):.2f} s (médiane), {QUICK_SWITCH:g} s au plus '
+                     f'({phases(d, len(times))})')
     return (f'« Mes parties » : 2 parties ; changement de partie en {median(times):.2f} s (médiane de '
             f'{len(times)}, max {max(times):.2f} s)')
 

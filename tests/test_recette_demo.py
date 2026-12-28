@@ -4250,7 +4250,7 @@ def test_reprendre_ouvre_la_table_en_moins_de_3_s_et_envoie_la_mesure_a_la_page_
     assert 'table ouverte en 1.25 s' in rd.check_quick_resume(d)  # lecture de l'instantané comprise
     assert world.timings == [{'kind': 'table_open', 'duration_ms': 1250}]
     assert world.entered == ['s-mj', 's-ia', 's-mj', 's-ia', 's-mj']  # de l'autre partie à celle-ci, trois fois
-    for faults, message in (({'open': 3.4}, 'table ouverte en 3.45 s .*3 s au plus'),
+    for faults, message in (({'open': 3.4}, 'table ouverte en 3.45 s .*3 s au plus \\(connexion unique 3.40 s, présence 0.00 s, WebSocket 0.05 s'),
                             ({'cache': 'no-store'}, 'paquet de la table sans cache'),
                             ({'timing_error': True}, 'mesure table_open refusée')):
         d, _ = quick_demo(monkeypatch, **faults)
