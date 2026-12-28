@@ -78,6 +78,18 @@ le collecteur, les sept services et le hub), `alertes` (sortie vers `api.pushove
   Aucun service, secret ni variable nouveaux. Pour chanter, le serveur du **PC à GTX 1080** doit être reconstruit depuis
   rpg-media (`docker/gpu-worker`, route `/music` avec paroles) ; un serveur plus ancien refuse la chanson
   (`provider_unavailable`), les morceaux instrumentaux continuent.
+- **Voix des PNJ par Fish Speech** (identité v1.2, YVE-496) : sur le **PC à GTX 1080**, les répliques des PNJ sont
+  clonées par Fish Speech S1-mini fp32 (poids CC-BY-NC-SA 4.0, usage privé seulement) ; la conception d'une voix reste
+  sur Qwen3-TTS. Les répliques fétiches de peur, de colère et de menace portent `speech.emotion` (rpg-gm-agents →
+  rpg-media → serveur du PC) : ordre **serveur du PC, puis rpg-media, puis (ou avec) rpg-gm-agents**. Un rpg-media plus
+  ancien refuse ce champ dès la demande de rpg-gm-agents (422) ; un serveur du PC plus ancien le refuse aussi, et
+  rpg-media marque ces répliques `provider_unavailable`. Le serveur du PC est reconstruit par le workflow `maj-serveur`
+  du dépôt privé gpu-bancs ; il lit les poids, protégés sur Hugging Face, dans le volume du banc
+  `rpg-gpu-bench_hf-cache` (lecture seule) : aucun secret nouveau, mais ce volume doit exister (sur un nouveau PC,
+  lancer d'abord la partie voix du banc d'identité), sinon le serveur ne démarre pas. En fp32, Fish occupe presque toute
+  la carte (8 032 Mio sur 8 192) : il décharge Whisper et l'image, la dictée passe d'abord, d'où la génération des
+  répliques la nuit. Aucun service, secret, migration ni variable obligatoire nouveaux sur le NAS. Contrat :
+  `docs/local-gpu.md` de rpg-media.
 - **Portrait animé des PNJ** (identité des PNJ v1.2, lot 6, ID-14) : la nuit, le **PC à GTX 1080** anime le portrait
   confirmé d'un PNJ pendant chacune de ses répliques fétiches enregistrées (LivePortrait, job `animation` de rpg-media
   en dernière priorité, jamais pendant une partie, PC éteint : il attend) ; la table joue la vidéo (WebM) sur la TV, sinon
