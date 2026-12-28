@@ -4685,29 +4685,31 @@ def quick_running(d):
 
 
 def latest(d, game):
-    """Dernier événement de la partie (vu du MJ) : un écran revenu à sa table reprend là, comme le navigateur qui garde
-    son état (ART-8), sans rejouer tout l'historique avant les nouvelles trames."""
+    """Dernier événement de la partie (vu du MJ). Un écran déjà ouvert l'a reçu et reprend là ; une ouverture de table,
+    elle, repart de 0 comme le navigateur (`open_table`)."""
     return max([0] + [e.get('seq', 0) for e in d.events(game, d.games[game]['gm'])])
 
 
 def screen(d, nav, game, after, begin):
-    """WebSocket du navigateur `nav` à la partie, reprise après `after`, lue jusqu'à l'instantané et `session.ready`
-    (10 s au plus depuis `begin`)."""
-    sock, seen = nav.socket(d.games[game]['session'], after), set()
-    while not {'state.snapshot', 'session.ready'} <= seen:
+    """WebSocket du navigateur `nav` à la partie, reprise après `after`, lue jusqu'à l'instantané et `session.ready` (10 s
+    au plus depuis `begin`), que la table envoie avant de rejouer l'historique. Rend (prise, trames lues)."""
+    sock, frames = nav.socket(d.games[game]['session'], after), []
+    while not {'state.snapshot', 'session.ready'} <= {f.get('type') for f in frames}:
         if d.clock() - begin > 10:
             sock.close()
-            raise Failed(f'table de la partie {game} sans instantané ni session.ready après 10 s : {sorted(seen)}')
-        seen |= {f.get('type') for f in sock.frames(0.05)}
-    return sock
+            raise Failed(f"table de la partie {game} sans instantané ni session.ready après 10 s : "
+                         f"{sorted({f.get('type') for f in frames})}")
+        frames += sock.frames(0.05)
+    return sock, frames
 
 
 def open_table(d, nav, role, game):
     """Ouvre la table de `game` dans le navigateur de `role`, comme « Reprendre » ou « Mes parties » : connexion unique à
-    la partie (aucun mot de passe), « Rejoindre la session », WebSocket jusqu'à l'instantané et `session.ready`, ce
-    qu'il faut au navigateur pour afficher la scène et la fiche. Rend (secondes, prise ouverte) ; la durée de chaque
-    phase s'ajoute à `d.quick_phases`, pour dire où passe le temps quand l'ouverture est trop lente."""
-    session, after = d.games[game]['session'], latest(d, game)
+    la partie (aucun mot de passe), « Rejoindre la session », WebSocket reprise à 0 comme le navigateur à chaque
+    ouverture, jusqu'à l'instantané et `session.ready`, ce qu'il faut pour afficher la scène et la fiche (le paquet de la
+    page est en cache). Rend (secondes, prise ouverte) ; la durée de chaque phase s'ajoute à `d.quick_phases`, pour dire
+    où passe le temps quand l'ouverture est trop lente."""
+    session = d.games[game]['session']
     begin = d.clock()
     d.__dict__.setdefault('drawing_games', {}).pop(role, None)
     expect(nav.enter(session), (200,), f'connexion unique de {role} à la partie {game}')
@@ -4716,7 +4718,7 @@ def open_table(d, nav, role, game):
         raise Failed(f'{role} : « Rejoindre la session » sans présence à la partie {game}')
     d.drawing_games[role] = game
     joined = d.clock()
-    sock = screen(d, nav, game, after, begin)
+    sock, _ = screen(d, nav, game, 0, begin)
     d.__dict__.setdefault('quick_phases', []).append((entered - begin, joined - entered, d.clock() - joined))
     return d.clock() - begin, sock
 
@@ -4728,16 +4730,25 @@ def phases(d, count):
                      for i, name in enumerate(('connexion unique', 'présence', 'WebSocket')))
 
 
+def pong(sock, wait=30):
+    """Trames lues jusqu'au `pong` d'un `ping` envoyé maintenant : tout ce que la table avait à envoyer avant, l'historique
+    rejoué d'une ouverture compris. None sans `pong` en `wait` secondes."""
+    ping, frames, end = sock.send('ping', {}), [], time.monotonic() + wait
+    while time.monotonic() < end:
+        frames += sock.frames(0.1)
+        if any(f.get('type') == 'pong' and f.get('request_id') == ping for f in frames):
+            return frames
+    return None
+
+
 def send_timing(sock, kind, seconds):
     """Mesure envoyée à la page santé comme le navigateur (trame `timing`, lot 1) ; le `pong` qui suit prouve qu'elle a
     été traitée sans erreur."""
     sock.send('timing', {'kind': kind, 'duration_ms': round(seconds * 1000)})
-    ping, frames, end = sock.send('ping', {}), [], time.monotonic() + 5
-    while time.monotonic() < end and not any(f.get('type') == 'pong' and f.get('request_id') == ping for f in frames):
-        frames += sock.frames(0.1)
-    errors = [f.get('payload') for f in frames if f.get('type') == 'error']
-    if errors or not any(f.get('type') == 'pong' for f in frames):
-        raise Failed(f'mesure {kind} refusée par la table : {errors or "pas de pong en 5 s"}')
+    frames = pong(sock)
+    errors = [f.get('payload') for f in frames or [] if f.get('type') == 'error']
+    if errors or frames is None:
+        raise Failed(f'mesure {kind} refusée par la table : {errors or "pas de pong en 30 s"}')
 
 
 def check_quick_resume(d):
@@ -4801,12 +4812,13 @@ def check_quick_switch(d):
 
 
 def check_quick_view(d):
-    """ART-11, ART-12 : le MJ passe la table d'une vue à l'autre (narration, exploration, combat) ; l'écran de joueur1
-    reçoit chaque vue en moins de 1 s (médiane de 3), sans rechargement ; la mesure part à la page santé."""
+    """ART-11, ART-12 : sur l'écran déjà ouvert de joueur1, le MJ passe la table aux deux autres vues (narration,
+    exploration, combat) puis revient à la première ; chaque vue arrive en moins de 1 s (médiane des 3), sans
+    rechargement ; la mesure part à la page santé."""
     g = d.games['mj']
     quick_running(d)
     nav = drawing_navs(d, 'mj', ['joueur1'])['joueur1']
-    sock = screen(d, nav, 'mj', latest(d, 'mj'), d.clock())
+    sock, _ = screen(d, nav, 'mj', latest(d, 'mj'), d.clock())
     try:
         start = d.table('mj', g['gm'], 'GET', '/state')['mode']
         times = []
@@ -4826,19 +4838,22 @@ def check_quick_view(d):
     if median(times) > QUICK_VIEW:
         raise Failed(f'changement de vue en {median(times):.2f} s (médiane), {QUICK_VIEW:g} s au plus')
     return (f'vues {", ".join(m for m in MODES if m != start)} puis {start} reçues par joueur1 en {median(times):.2f} s '
-            '(médiane) ; mesure reçue par la table pour la page santé')
+            f'(médiane, max {max(times):.2f} s) ; mesure reçue par la table pour la page santé')
 
 
 def ambush(d):
     """La porte : sa scène lancée dans la partie au MJ humain, l'embuscade (scène suivante, distance 1) préparée jusqu'à
-    sa narration et sa carte de combat prêtes dans « À venir » (ART-13 à ART-15). Rend l'état partagé des étapes du
-    passage ; `after` : dernier événement de joueur1 avant la porte, d'où part la recherche de fuites."""
+    sa narration et sa carte de combat prêtes dans « À venir » (ART-13 à ART-15). L'écran de joueur1 reste ouvert de la
+    porte jusqu'à l'embuscade (`watch`), ses trames gardées dans `frames` pour la recherche de fuites, comme les
+    événements depuis `after`. Rend l'état partagé des étapes du passage."""
     g = d.games['mj']
     if 'acces' in g:
         return g['acces']
     quick_running(d)
     gm, slug = g['gm'], g['slug']
-    acces = g['acces'] = {'after': max([0] + [e.get('seq', 0) for e in d.events('mj', 'joueur1')]), 'items': []}
+    after = latest(d, 'mj')
+    watch, frames = screen(d, drawing_navs(d, 'mj', ['joueur1'])['joueur1'], 'mj', after, d.clock())
+    acces = g['acces'] = {'after': after, 'items': [], 'watch': watch, 'frames': frames, 'after_frames': []}
     if d.table('mj', gm, 'GET', '/scenes').get('current') != DOOR_SCENE:
         d.table('mj', gm, 'POST', '/scenes/la-porte/launch', {'operation_id': str(uuid4()), 'lang': 'fr'},
                 what='lancement de la scène de la porte')
@@ -4847,6 +4862,7 @@ def ambush(d):
 
     def ready():
         last['préparation'] = d.prepare(owners)
+        acces['frames'] += watch.frames(0.05)
         last['scène'] = panel = d.table('mj', gm, 'GET', '/scenes/upcoming?lang=fr', what='panneau « À venir »')
         items = [i for i in panel.get('items') or [] if i.get('scene_id') == AMBUSH_SCENE and i.get('distance') == 1]
         story = next((i for i in items if i.get('kind') == 'narration'), None)
@@ -4864,18 +4880,15 @@ def ambush(d):
 def check_quick_upcoming(d):
     """ART-16 : le MJ valide une réplique de Gwen et corrige la narration de l'embuscade dans « À venir », avant la porte.
     `upcoming.changed` n'arrive qu'à son écran ; le panneau dit « validé » et « corrigé ». Un joueur ne lit ni le panneau
-    ni ce que le codex prépare (403)."""
+    ni ce que le codex prépare (403), que le MJ lit (200)."""
     acces, g = ambush(d), d.games['mj']
     story = next(i for i in acces['items'] if i['kind'] == 'narration')
-    line = next((i for i in acces['items'] if i['kind'] == 'npc_line'), None)
+    line = next((i for i in acces['items'] if i['kind'] == 'npc_line' and i.get('npc_id') == GWEN), None)
     if line is None:
-        raise Failed(f"aucune réplique de PNJ préparée pour l’embuscade : {[i['kind'] for i in acces['items']]}")
+        raise Failed(f"aucune réplique de Gwen préparée pour l’embuscade : {[i['kind'] for i in acces['items']]}")
     text = f"{CORRECTION.sub('', story['text'])} (Corrigé à la table, recette {uuid4().hex[:8]}.)"
-    navs, after, socks = drawing_navs(d, 'mj', ['mj', 'joueur1']), latest(d, 'mj'), {}
-    frames = {'mj': [], 'joueur1': []}
+    sock, mine = screen(d, drawing_navs(d, 'mj', ['mj'])['mj'], 'mj', latest(d, 'mj'), d.clock())
     try:
-        for who, nav in navs.items():
-            socks[who] = screen(d, nav, 'mj', after, d.clock())
         for path, body, status in (('validate', {}, 'validated'), ('correct', {'text': text, 'lang': 'fr'}, 'corrected')):
             item = line if path == 'validate' else story
             answer = d.table('mj', g['gm'], 'POST', f'/scenes/upcoming/{path}',
@@ -4884,14 +4897,13 @@ def check_quick_upcoming(d):
                 raise Failed(f'« À venir » : {path} rendu {answer.get("status")}, {status} attendu')
         begin = d.clock()  # les deux signalements au MJ, l'écran du joueur lu au moins 1,5 s
         while d.clock() - begin < 5 and (d.clock() - begin < 1.5 or
-                                         sum(f.get('type') == 'upcoming.changed' for f in frames['mj']) < 2):
-            for who, sock in socks.items():
-                frames[who] += sock.frames(0.05)
+                                         sum(f.get('type') == 'upcoming.changed' for f in mine) < 2):
+            mine += sock.frames(0.05)
+            acces['frames'] += acces['watch'].frames(0.05)
     finally:
-        for sock in socks.values():
-            sock.close()
-    acces['corrected'], acces['frames'] = text, frames['joueur1']
-    acces['gm_changed'] = sum(f.get('type') == 'upcoming.changed' for f in frames['mj'])
+        sock.close()
+    acces['corrected'] = text
+    acces['gm_changed'] = sum(f.get('type') == 'upcoming.changed' for f in mine)
     if not acces['gm_changed']:
         raise Failed('aucun upcoming.changed à l’écran du MJ après sa validation et sa correction')
     panel = {i['id']: i for i in d.table('mj', g['gm'], 'GET', '/scenes/upcoming?lang=fr').get('items') or []}
@@ -4899,29 +4911,48 @@ def check_quick_upcoming(d):
             or (panel.get(story['id']) or {}).get('text') != text[:600]:
         raise Failed(f"panneau après validation et correction : {(panel.get(line['id']) or {}).get('status')}, "
                      f"{(panel.get(story['id']) or {}).get('status')}")
-    session, slug = g['session'], g['slug']
-    refused = (d.team['joueur1'].api('GET', 'table', f'/api/v1/sessions/{session}/scenes/upcoming?lang=fr')[0],
-               d.team['joueur1'].api('GET', 'codex', f"/api/v1/universes/{slug}/upcoming?scene_id={DOOR_SCENE}"
-                                     f"&campaign_ref={g['campaign']}")[0])
-    if refused != (403, 403):
-        raise Failed(f'« À venir » lu par un joueur : table HTTP {refused[0]}, codex HTTP {refused[1]} (403 attendu)')
+    paths = (('table', f"/api/v1/sessions/{g['session']}/scenes/upcoming?lang=fr"),
+             ('codex', f"/api/v1/universes/{g['slug']}/upcoming?scene_id={DOOR_SCENE}&campaign_ref={g['campaign']}"))
+    seen_by = {role: tuple(d.team[role].api('GET', service, path)[0] for service, path in paths) for role in (g['gm'], 'joueur1')}
+    if seen_by != {g['gm']: (200, 200), 'joueur1': (403, 403)}:
+        raise Failed(f'« À venir » et préparation du codex : {seen_by} (200 au MJ, 403 au joueur attendus)')
     return (f"{len(acces['items'])} éléments de l’embuscade prêts avant la porte, carte de combat comprise ; réplique de Gwen "
-            "validée, narration corrigée, upcoming.changed au MJ seul ; panneau et préparation refusés au joueur (403)")
+            "validée, narration corrigée, upcoming.changed au MJ seul ; panneau et préparation lus par le MJ, refusés au "
+            "joueur (403)")
 
 
 def check_quick_door(d):
-    """ART-13, ART-15 : la porte s'ouvre, le MJ lance l'embuscade ; narration et décor préparés arrivent chez joueur1 en
-    moins de 1 s, sans génération ; la narration est celle que le MJ a corrigée, et le panneau la dit « apparue »."""
+    """ART-13, ART-15 : juste avant la porte, tout ce que joueur1 peut recevoir est relevé (écran neuf repris à 0 jusqu'à
+    son `pong`, `/state`, `/scenes/stage`) ; la porte s'ouvre, le MJ lance l'embuscade ; narration et décor préparés
+    arrivent à l'écran ouvert de joueur1 en moins de 1 s, sans génération ; la narration est celle que le MJ a corrigée,
+    et le panneau la dit « apparue »."""
     acces, g = ambush(d), d.games['mj']
-    acces['launch_after'] = after = max([0] + [e.get('seq', 0) for e in d.events('mj', 'joueur1')])
-    begin = datetime.now(timezone.utc)
-    d.table('mj', g['gm'], 'POST', '/scenes/l-embuscade/launch', {'operation_id': str(uuid4()), 'lang': 'fr'},
-            what='la porte ouverte : lancement de l’embuscade')
-    shown = [e for e in d.events('mj', 'joueur1', after) if e.get('type') in ('narration.published', 'scene.stage')]
-    if {e['type'] for e in shown} != {'narration.published', 'scene.stage'}:
-        raise Failed(f"embuscade lancée sans narration préparée ni décor chez joueur1 : {[e['type'] for e in shown]}")
-    seconds = max((datetime.fromisoformat(e['created_at'].replace('Z', '+00:00')) - begin).total_seconds() for e in shown)
-    told = ' '.join(str((e.get('payload') or {}).get('text')) for e in shown if e['type'] == 'narration.published')
+    watch = acces['watch']
+    acces['frames'] += watch.frames(0.2)
+    inspection, _ = screen(d, drawing_navs(d, 'mj', ['joueur1'])['joueur1'], 'mj', 0, d.clock())
+    try:
+        received = pong(inspection)
+    finally:
+        inspection.close()
+    if received is None:
+        raise Failed('écran neuf de joueur1 sans pong en 30 s : rien à inspecter avant la porte')
+    acces['frames'] += received + [{'type': f'GET {path}', 'payload': d.table('mj', 'joueur1', 'GET', path)}
+                                   for path in ('/state', '/scenes/stage')]
+    acces['launch_after'] = after = latest(d, 'mj')
+    try:
+        begin = d.clock()
+        d.table('mj', g['gm'], 'POST', '/scenes/l-embuscade/launch', {'operation_id': str(uuid4()), 'lang': 'fr'},
+                what='la porte ouverte : lancement de l’embuscade')
+        while not {'narration.published', 'scene.stage'} <= {f.get('type') for f in acces['after_frames']}:
+            if d.clock() - begin > 5:
+                raise Failed('embuscade lancée sans narration préparée ni décor à l’écran de joueur1 en 5 s : '
+                             f"{[f.get('type') for f in acces['after_frames']]}")
+            acces['after_frames'] += watch.frames(0.02)
+        seconds = d.clock() - begin
+    finally:
+        watch.close()
+    told = ' '.join(str((e.get('payload') or {}).get('text')) for e in d.events('mj', 'joueur1', after)
+                    if e.get('type') == 'narration.published')
     if acces.get('corrected') and acces['corrected'] not in told:
         raise Failed(f'narration de l’embuscade sans la correction du MJ : {told[:200]}')
     if seconds > 1.0:
@@ -4931,30 +4962,38 @@ def check_quick_door(d):
                    if i.get('id') == story['id']), None)
     if status != 'appeared':
         raise Failed(f'narration de l’embuscade jouée, mais « {status} » dans « À venir »')
-    return (f"embuscade affichée chez joueur1 en {seconds:.2f} s après la porte"
+    return (f"embuscade affichée à l’écran de joueur1 en {seconds:.2f} s après la porte"
             + (', narration corrigée par le MJ' if acces.get('corrected') else '') + ' ; « apparue » dans « À venir »')
 
 
+def leaked(needles, received):
+    """Textes de `needles` présents dans `received` (trames et événements), tels quels ou échappés par JSON."""
+    blob = json.dumps(received, ensure_ascii=False)
+    return [n[:60] for n in needles if n in blob or json.dumps(n, ensure_ascii=False)[1:-1] in blob]
+
+
 def check_quick_secrets(d):
-    """ART-17 : rien de ce qui est préparé pour l'embuscade n'arrive chez joueur1 avant la porte (événements depuis la
-    porte, écran ouvert pendant « À venir ») ; les répliques de Gwen, jamais jouées, jamais. Témoins : le MJ a reçu
-    `upcoming.changed`, et joueur1 a reçu la narration corrigée une fois la porte ouverte."""
+    """ART-17 : rien de ce qui est préparé pour l'embuscade n'arrive chez joueur1 avant la porte : événements depuis la
+    porte, écran ouvert de la porte à l'embuscade, écran neuf, `/state` et `/scenes/stage` juste avant ; les répliques de
+    Gwen, jamais jouées, jamais. Témoins : le MJ a reçu `upcoming.changed`, et joueur1 a reçu la narration corrigée une
+    fois la porte ouverte."""
     acces = ambush(d)
-    if 'frames' not in acces or 'launch_after' not in acces:
+    if 'corrected' not in acces or 'launch_after' not in acces:
+        acces['watch'].close()
         raise Failed('pas de témoin : « À venir » ou la porte n’ont pas été joués')
     events = d.events('mj', 'joueur1', acces['after'])
-    before = json.dumps([e for e in events if e.get('seq', 0) <= acces['launch_after']] + acces['frames'], ensure_ascii=False)
-    after = json.dumps([e for e in events if e.get('seq', 0) > acces['launch_after']], ensure_ascii=False)
-    if acces['corrected'] not in after or not acces['gm_changed']:
+    before = [e for e in events if e.get('seq', 0) <= acces['launch_after']] + acces['frames']
+    after = [e for e in events if e.get('seq', 0) > acces['launch_after']] + acces['after_frames']
+    if not leaked([acces['corrected']], after) or not acces['gm_changed']:
         raise Failed('pas de témoin : narration corrigée jamais reçue par joueur1, ou panneau jamais signalé au MJ')
     secrets = [i['id'] for i in acces['items']] + [i['text'] for i in acces['items'] if i.get('text')] + [acces['corrected']]
     lines = [i['text'] for i in acces['items'] if i['kind'] == 'npc_line' and i.get('text')]
-    leaks = [s[:60] for s in secrets if s in before] + [s[:60] for s in lines if s in after] + \
-        [f['type'] for f in acces['frames'] + events if str(f.get('type')).startswith('upcoming')]
+    leaks = leaked(secrets, before) + leaked(lines, after) + \
+        [f['type'] for f in before + after if str(f.get('type')).startswith('upcoming')]
     if leaks:
         raise Failed(f'préparé pour l’embuscade, reçu par joueur1 avant la porte : {leaks}')
-    return (f"{len(secrets)} éléments préparés jamais reçus par joueur1 avant la porte ({len(events)} événements, "
-            f"{len(acces['frames'])} trames lus) ; répliques de Gwen non jouées jamais reçues")
+    return (f"{len(secrets)} éléments préparés jamais reçus par joueur1 avant la porte ({len(before)} événements et "
+            "trames, écran neuf et état compris) ; répliques de Gwen non jouées jamais reçues")
 
 
 def check_quick_phone(d):

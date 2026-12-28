@@ -4099,20 +4099,28 @@ class QuickWorld:
     table (`open` s), les changements de vue (`view` s) et l'attente des trames. Défauts au choix : `cache` (paquet de la
     table sans cache), `timing_error` (mesure refusée), `lost_view` (vue jamais reçue), `player_status` (panneau lu par un
     joueur), `preload` (la porte envoie la narration de l'embuscade), `uncorrected` (la scène jouée ignore la correction),
-    `changed_to_player` (`upcoming.changed` chez joueur1), `missing_game` (une partie absente de « Mes parties »)."""
+    `changed_to_player` (`upcoming.changed` chez joueur1), `missing_game` (une partie absente de « Mes parties »),
+    `snapshot_leak` (la réplique de Gwen dans l'instantané d'un écran de joueur1)."""
 
     def __init__(self, open=1.0, view=0.2, cache='public, max-age=300', timing_error=False, lost_view=False,
-                 player_status=403, preload=False, uncorrected=False, changed_to_player=False, missing_game=False):
+                 player_status=403, preload=False, uncorrected=False, changed_to_player=False, missing_game=False,
+                 snapshot_leak=False):
         self.clock, self.open, self.view, self.cache = 0.0, open, view, cache
         self.timing_error, self.lost_view, self.player_status = timing_error, lost_view, player_status
         self.preload, self.uncorrected, self.changed_to_player, self.missing_game = preload, uncorrected, changed_to_player, missing_game
         self.mode, self.current, self.events, self.sockets, self.timings, self.entered = 'combat', None, [], {}, [], []
-        self.paused, self.resumed = False, []
+        self.paused, self.resumed, self.snapshot_leak = False, [], snapshot_leak
         self.items = [
             {'id': 'prepared/l-embuscade-narration-1', 'kind': 'narration', 'key': 'main', 'text': "Des silhouettes surgissent."},
             {'id': 'prepared/l-embuscade-image-2', 'kind': 'image', 'key': 'encounter/naufrageurs', 'text': ''},
-            {'id': 'prepared/l-embuscade-npc-line-3', 'kind': 'npc_line', 'key': 'npc/gwen#1', 'text': 'Personne ne passe !'}]
+            {'id': 'prepared/l-embuscade-npc-line-3', 'kind': 'npc_line', 'key': 'npc/gwen#1', 'npc_id': rd.GWEN,
+             'text': 'Personne ne « passe » ! "Jamais".\nFuyez.'}]  # guillemets et saut de ligne : échappés en JSON
         self.status = {i['id']: 'prepared' for i in self.items}
+
+    def push(self, who, frame):
+        for sock in self.sockets.get(who, []):
+            if not sock.closed:
+                sock.queue.append(frame)
 
     def emit(self, kind, **payload):
         stamp = datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z')
@@ -4132,10 +4140,12 @@ class QuickWorld:
             self.clock += self.view
             self.mode = body['mode']
             if not self.lost_view:
-                self.sockets['joueur1'].queue.append({'type': 'state.updated', 'payload': {'state': {'mode': self.mode}}})
+                self.push('joueur1', {'type': 'state.updated', 'payload': {'state': {'mode': self.mode}}})
             return {}
         if (method, path) == ('GET', '/scenes'):
             return {'current': self.current}
+        if (method, path) == ('GET', '/scenes/stage'):
+            return {'scene_id': self.current}
         if path == '/scenes/la-porte/launch':
             self.current = rd.DOOR_SCENE
             self.emit('scene.stage', title='La porte', preload=story['text'] if self.preload else None)
@@ -4149,12 +4159,14 @@ class QuickWorld:
                     story['text'] = body['text']
             self.status[body['element_id']] = 'validated' if path.endswith('validate') else 'corrected'
             for who in ('mj', 'joueur1') if self.changed_to_player else ('mj',):
-                self.sockets[who].queue.append({'type': 'upcoming.changed', 'payload': {}})
+                self.push(who, {'type': 'upcoming.changed', 'payload': {}})
             return {'status': self.status[body['element_id']]}
         if path == '/scenes/l-embuscade/launch':
             self.current = rd.AMBUSH_SCENE
             self.emit('scene.stage', title="L'embuscade")
             self.emit('narration.published', text=story['text'], prepared={'element_id': story['id']})
+            for event in self.events[-2:]:
+                self.push('joueur1', event)
             self.status[story['id']] = 'appeared'
             return {}
         raise AssertionError(path)
@@ -4162,8 +4174,10 @@ class QuickWorld:
 
 class QuickSocket:
     def __init__(self, world, who):
-        self.world, self.queue = world, [{'type': 'session.ready'}, {'type': 'state.snapshot'}]
-        world.sockets[who] = self
+        leak = world.items[2]['text'] if world.snapshot_leak and who == 'joueur1' else None
+        self.world, self.queue, self.closed = world, [{'type': 'session.ready'}, {'type': 'state.snapshot', 'payload': {
+            'line': leak}}], False
+        world.sockets.setdefault(who, []).append(self)
 
     def frames(self, seconds=2.0):
         self.world.clock += seconds
@@ -4181,7 +4195,7 @@ class QuickSocket:
         return rid
 
     def close(self):
-        pass
+        self.closed = True
 
 
 class QuickNav:
@@ -4229,7 +4243,8 @@ def quick_demo(monkeypatch, **faults):
         return 200, {'paused': False}
     d.start_paused = start_paused
     d.events = lambda game, role, after=0: [e for e in world.events if e['seq'] > after]
-    d.team = {'joueur1': type('Member', (), {'api': lambda self, *a: (world.player_status, {})})()}
+    d.team = {'joueur1': type('Member', (), {'api': lambda self, *a: (world.player_status, {})})(),
+              'mj': type('Member', (), {'api': lambda self, *a: (200, {})})()}
     world.navs = {role: QuickNav(world, role) for role in ('mj', 'joueur1')}
     monkeypatch.setattr(rd, 'drawing_navs', lambda d, game, roles: {role: world.navs[role] for role in roles})
     return d, world
@@ -4240,6 +4255,7 @@ def test_reprendre_ouvre_la_table_en_moins_de_3_s_et_envoie_la_mesure_a_la_page_
     assert 'table ouverte en 1.25 s' in rd.check_quick_resume(d)  # lecture de l'instantané comprise
     assert world.timings == [{'kind': 'table_open', 'duration_ms': 1250}]
     assert world.entered == ['s-mj', 's-ia', 's-mj', 's-ia', 's-mj']  # de l'autre partie à celle-ci, trois fois
+    assert set(world.navs['joueur1'].after) == {0}  # chaque ouverture repart de 0, comme le navigateur
     for faults, message in (({'open': 3.4}, 'table ouverte en 3.45 s .*3 s au plus \\(connexion unique 3.40 s, présence 0.00 s, WebSocket 0.05 s'),
                             ({'cache': 'no-store'}, 'paquet de la table sans cache'),
                             ({'timing_error': True}, 'mesure table_open refusée')):
@@ -4280,7 +4296,9 @@ def test_l_embuscade_prete_corrigee_dans_a_venir_arrive_sans_attente_et_rien_ava
     assert 'narration corrigée par le MJ' in door and world.current == rd.AMBUSH_SCENE
     assert 'jamais reçus par joueur1 avant la porte' in secrets
     assert world.corrected.startswith('Des silhouettes surgissent. (Corrigé à la table, recette ')
-    assert world.navs['mj'].after == [1]  # écrans repris au dernier événement (la porte), sans tout rejouer
+    assert world.navs['mj'].after == [1]  # écran du MJ déjà ouvert : repris au dernier événement (la porte)
+    assert world.navs['joueur1'].after == [0, 0]  # écran de joueur1 ouvert avant la porte, puis écran neuf inspecté
+    assert all(sock.closed for socks in world.sockets.values() for sock in socks)
     d, world = quick_demo(monkeypatch)
     world.items[0]['text'] += ' (Corrigé à la table, recette 0123abcd.)'  # correction d'une exécution précédente
     rd.check_quick_upcoming(d)
@@ -4289,7 +4307,7 @@ def test_l_embuscade_prete_corrigee_dans_a_venir_arrive_sans_attente_et_rien_ava
 
 def test_un_joueur_qui_lit_le_panneau_ou_recoit_l_embuscade_avant_la_porte_fait_echouer(monkeypatch):
     d, _ = quick_demo(monkeypatch, player_status=200)
-    with pytest.raises(rd.Failed, match='« À venir » lu par un joueur'):
+    with pytest.raises(rd.Failed, match="'joueur1': \\(200, 200\\)"):
         rd.check_quick_upcoming(d)
     d, _ = quick_demo(monkeypatch, preload=True)
     rd.check_quick_upcoming(d), rd.check_quick_door(d)
@@ -4330,3 +4348,11 @@ def test_les_scenes_de_l_acces_rapide_n_ecrasent_pas_la_porte_des_murs():
     """La porte de la scène (`scene/la-porte`) n'est pas la porte des murs du passage vision (`porte-du-phare`)."""
     assert rd.vision_walls('closed')[1]['id'] == rd.DOOR == 'porte-du-phare'
     assert (rd.DOOR_SCENE, rd.AMBUSH_SCENE) == ('scene/la-porte', 'scene/l-embuscade')
+
+
+def test_une_replique_de_gwen_dans_l_instantane_d_un_ecran_neuf_est_une_fuite_meme_echappee(monkeypatch):
+    d, _ = quick_demo(monkeypatch, snapshot_leak=True)
+    rd.check_quick_upcoming(d), rd.check_quick_door(d)
+    with pytest.raises(rd.Failed, match='reçu par joueur1 avant la porte : \\[.Personne ne « passe »'):
+        rd.check_quick_secrets(d)
+    assert rd.leaked(['a "b"\nc'], [{'payload': 'a "b"\nc'}]) == ['a "b"\nc']
