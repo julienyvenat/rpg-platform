@@ -7,8 +7,8 @@
 # Sans destinataire valide, le script REFUSE de sauvegarder (hub_data contient les clés privées JWT et la clé de chiffrement des
 # secrets du hub : jamais en clair). La clé privée (identité) ne doit pas se trouver sur le NAS, ni dans le dépôt, ni dans backups/.
 # La pile peut tourner pendant la sauvegarde (pg_dump est cohérent par base ; les volumes sont lus en lecture seule).
-# Cohérence des volumes SQLite (media, characters, gm-agents, table) : pour une copie strictement cohérente, arrêter les
-# services applicatifs avant, en conservant Postgres démarré pour pg_dump (ne pas utiliser down).
+# Volumes (dont les bases SQLite de media, characters, gm-agents, table) : les services démarrés qui ont le volume monté
+# sont figés (docker pause) le temps de son archive, puis relancés : copie cohérente, et tar ne voit aucun fichier changer.
 set -euo pipefail
 
 # Scripts (cette copie) et dossier de travail : RPG_PLATFORM_ROOT les sépare pour la commande restreinte des agents de
@@ -59,7 +59,10 @@ note_sante() {
   c="$(docker ps -q --filter "label=com.docker.compose.project=$PROJECT" --filter "label=com.docker.compose.service=rpg-sante" --filter status=running 2>/dev/null | head -1 || true)"
   [ -n "$c" ] && docker exec "$c" python -m rpg_sante backup "$@" >/dev/null 2>&1 || true
 }
-trap 'rc=$?; [ $rc -eq 0 ] || { echo "échec : sauvegarde partielle supprimée ($DEST)" >&2; rm -rf "$DEST"; note_sante failed; }' EXIT
+# Services figés pendant l'archive d'un volume : relancés aussi quand la sauvegarde échoue.
+PAUSED=()
+trap 'rc=$?; [ ${#PAUSED[@]} -eq 0 ] || docker unpause "${PAUSED[@]}" >/dev/null || true
+      [ $rc -eq 0 ] || { echo "échec : sauvegarde partielle supprimée ($DEST)" >&2; rm -rf "$DEST"; note_sante failed; }' EXIT
 
 PG="$(docker ps -q --filter "label=com.docker.compose.project=$PROJECT" --filter "label=com.docker.compose.service=rpg-postgres" --filter status=running | head -1)"
 [ -n "$PG" ] || die "rpg-postgres n'est pas démarré (projet $PROJECT)"
@@ -79,10 +82,16 @@ done
 for vol in hub_data rules_data media_data characters_data codex_data gm_agents_data table_data; do
   full="${PROJECT}_${vol}"
   docker volume inspect "$full" >/dev/null 2>&1 || { echo "volume $full absent : ignoré"; continue; }
+  # Un service qui écrit pendant l'archive la ferait échouer (« file changed as we read it », YVE-493) ou incohérente.
+  ids="$(docker ps -q --filter "volume=$full" --filter status=running)"   # docker ps en échec : sauvegarde en échec
+  [ -z "$ids" ] || mapfile -t PAUSED <<< "$ids"
+  [ ${#PAUSED[@]} -eq 0 ] || docker pause "${PAUSED[@]}" >/dev/null
   # Lecture seule, sans réseau, sans capacité sauf contournement des droits de lecture ; flux tar -> age -> fichier.
   docker run --rm --network none --read-only --cap-drop ALL --cap-add DAC_READ_SEARCH --cap-add DAC_OVERRIDE \
     --security-opt no-new-privileges --entrypoint tar -v "$full":/v:ro "$IMAGE" -C /v --numeric-owner -cf - . \
     | "$AGE" "${AGE_ARGS[@]}" -o "$DEST/volumes/$vol.tar.age"
+  [ ${#PAUSED[@]} -eq 0 ] || docker unpause "${PAUSED[@]}" >/dev/null
+  PAUSED=()
   chmod 600 "$DEST/volumes/$vol.tar.age"
   echo "volume $vol : $(stat -c %s "$DEST/volumes/$vol.tar.age") octets (chiffré)"
 done
