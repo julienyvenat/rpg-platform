@@ -90,6 +90,15 @@ le collecteur, les sept services et le hub), `alertes` (sortie vers `api.pushove
   la carte (8 032 Mio sur 8 192) : il décharge Whisper et l'image, la dictée passe d'abord, d'où la génération des
   répliques la nuit. Aucun service, secret, migration ni variable obligatoire nouveaux sur le NAS. Contrat :
   `docs/local-gpu.md` de rpg-media.
+- **Portrait animé des PNJ** (identité des PNJ v1.2, lot 6, ID-14) : la nuit, le **PC à GTX 1080** anime le portrait
+  confirmé d'un PNJ pendant chacune de ses répliques fétiches enregistrées (LivePortrait, job `animation` de rpg-media
+  en dernière priorité, jamais pendant une partie, PC éteint : il attend) ; la table joue la vidéo (WebM) sur la TV, sinon
+  le portrait fixe. Le codex soumet les jobs avec les portées déjà accordées (`media:generate media:prepare media:read`)
+  et garde l'état dans les répliques (JSON, sans migration). Il faut **reconstruire** le serveur du PC depuis rpg-media
+  (`docker/gpu-worker` : environnement LivePortrait, ~500 Mo de poids à la première animation) ; un serveur plus ancien
+  fait échouer l'animation et la TV garde le portrait fixe. Aucun service, secret, migration ni variable obligatoire
+  nouveaux ; `CODEX_ANIMATION_PROVIDER` (`default`, ou `fake-animation` sur une pile de test sans carte) et
+  `MEDIA_LOCAL_GPU_ANIMATION_TIMEOUT` (1800 s) restent à leur défaut.
 - **Saisie vocale** (lot 1) : rpg-media transcrit une phrase dictée avec Whisper sur le **PC à GTX 1080**
   (`POST /api/v1/transcriptions`, appelée par la table seulement ; contrat : `docs/transcription.md` de rpg-media). C'est
   synchrone et sans job : l'audio reste en mémoire et n'est jamais écrit. Sur le PC, le serveur passe la transcription
