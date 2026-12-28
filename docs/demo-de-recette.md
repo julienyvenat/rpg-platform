@@ -292,6 +292,27 @@ ni ne trace (`drawing_disabled`), le MJ si ; rouvert, il pointe à nouveau (`des
 est toujours à la main : téléphone de 390 px, appui long, flèche au doigt sans déplacer de jeton, couleurs, FR + EN
 (couverts aussi par les tests navigateur de rpg-table).
 
+**Accès rapide et transitions sans attente** (passage `acces-rapide`, YVE-368, CDC Accès rapide aux tables et
+transitions sans attente ; contrats : `docs/browser.md` et `docs/modes.md` de rpg-table, `/upcoming` du codex). Joué en
+dernier, sur la partie au MJ humain : il lance la porte puis l'embuscade, ce qu'aucun autre passage n'attend. joueur1
+est un navigateur (connexion unique, « Rejoindre la session », WebSocket jusqu'à l'instantané et `session.ready`).
+Depuis la partie au MJ IA, « Reprendre » sur l'accueil du hub ouvre la table de la taverne en moins de 3 s (médiane de
+3), sans mot de passe ; le paquet de la table est gardé en cache pour le préchargement du hub ; la mesure part à la page
+santé par la trame `timing` (`acces-rapide-reprendre`). « Mes parties » liste les deux parties ; six changements, médiane
+sous 2 s (`acces-rapide-partie`) : la présence, deuxième aller-retour par le hub, en prend plus de la moitié. Le MJ
+passe la table d'une vue à l'autre et revient ; chaque vue arrive chez joueur1 en moins de 1 s, mesure `view_switch`
+envoyée (`acces-rapide-vue`). La porte lancée, l'agent de préparation prépare l'embuscade jusqu'à sa narration et sa
+carte de combat prêtes, à distance 1 dans « À venir » ; le MJ valide une réplique de Gwen et corrige la narration (le
+texte préparé suivi d'une marque « Corrigé à la table, recette … », remplacée à chaque exécution : la correction reste
+dans l'univers, ART-18) ; `upcoming.changed` n'arrive qu'à son écran, et le panneau comme `/upcoming` du codex
+répondent 403 à joueur1 (`acces-rapide-a-venir`). L'embuscade lancée, narration et décor arrivent chez joueur1 en moins
+de 1 s, avec la correction, « apparue » au panneau (`acces-rapide-porte`). Aucun identifiant ni texte préparé pour
+l'embuscade, ni la correction, n'est chez joueur1 avant la porte (événements depuis la porte, écran ouvert pendant « À
+venir »), ni les répliques de Gwen non jouées après ; témoins : `upcoming.changed` du MJ et la narration corrigée reçue
+après la porte (`acces-rapide-secrets`). `acces-rapide-telephone` est toujours à la main : téléphone milieu de gamme,
+icône sur l'écran d'accueil, onglet et brouillon retrouvés, médianes de la page santé, FR + EN. Le refus d'une deuxième
+partie active d'un MJ humain (ART-10) reste l'étape `taverne-une-partie`.
+
 ## Nouvel hôte de bout en bout (lot 7)
 
 L'étape `arrivee-nouvel-hote` joue le parcours de l'hôte du hub (`docs/onboarding.md` du hub, lots 3 et 6) avant la
