@@ -4244,24 +4244,24 @@ def check_session_recording(d):
     if state.get('state') != 'off':
         raise Failed(f"transcription de séance active par défaut : {state.get('state')}")
     d.table('mj', g['gm'], 'POST', '/recording/request', what='proposition du MJ')
-    d.table('mj', first, 'PUT', '/recording/consent', {'accept': True}, what=f'accord de {first}')
-    status, _ = d.team[first].api('POST', 'table', pieces, piece)
-    if status != 409:
-        raise Failed(f'morceau accepté sans l’accord de {second} : HTTP {status} (409 attendu)')
-    for role in g['players'][1:]:  # tous les joueurs de la campagne doivent répondre
-        on = d.table('mj', role, 'PUT', '/recording/consent', {'accept': True}, what=f'accord de {role}')
-    if on.get('state') != 'on':
-        raise Failed(f"tous d'accord, et l'enregistrement ne tourne pas : {on}")
+    ref = 'hub:session/' + g['session']
     try:
+        d.table('mj', first, 'PUT', '/recording/consent', {'accept': True}, what=f'accord de {first}')
+        status, _ = d.team[first].api('POST', 'table', pieces, piece)
+        if status != 409:
+            raise Failed(f'morceau accepté sans l’accord de {second} : HTTP {status} (409 attendu)')
+        for role in g['players'][1:]:  # tous les joueurs de la campagne doivent répondre
+            on = d.table('mj', role, 'PUT', '/recording/consent', {'accept': True}, what=f'accord de {role}')
+        if on.get('state') != 'on':
+            raise Failed(f"tous d'accord, et l'enregistrement ne tourne pas : {on}")
         d.call(first, 'POST', 'table', pieces, piece, what=f'un morceau du micro de {first}')
         status, _ = d.team[first].api('GET', 'table', f"/api/v1/sessions/{g['session']}/recording/transcripts")
         if status != 403:
             raise Failed(f'transcriptions lisibles d’un joueur : HTTP {status}')
-        ref = 'hub:session/' + g['session']
         mine = [i for i in d.table('mj', g['gm'], 'GET', '/recording/transcripts')['items'] if i.get('session_ref') == ref]
         if [i.get('status') for i in mine] != ['recording']:
             raise Failed(f'enregistrement de la séance chez rpg-media : {mine}')
-    finally:  # jamais un enregistrement laissé derrière la démo : le refus l'efface
+    finally:  # jamais un enregistrement laissé derrière la démo : le refus l'efface, sur tous les chemins
         refused = d.table('mj', second, 'PUT', '/recording/consent', {'accept': False}, what=f'refus de {second}')
     if refused.get('state') != 'refused':
         raise Failed(f'refus sans effet : {refused}')

@@ -121,7 +121,7 @@ le collecteur, les sept services et le hub), `alertes` (sortie vers `api.pushove
   donc `openrouter.ai` en sortie, comme pour les modèles personnels, avec la clé maître et le secret du hub déjà montés.
   Aucun service, secret, migration ni variable obligatoire nouveaux ; `MEDIA_TRANSCRIPTION_EXTERNAL` (`openrouter`, `fake`
   sur une pile de test, `off` pour s'en passer) et le modèle (`openai/whisper-large-v3-turbo`) restent à leur défaut.
-- **Saisie vocale, transcription de la séance** (lot 5) : avec l'accord de tous les joueurs présents, les écrans du chat
+- **Saisie vocale, transcription de la séance** (lot 5) : avec l'accord de tous les joueurs de la campagne (connectés ou non), les écrans du chat
   vocal envoient leur micro par morceaux d'une minute à la table, qui les relaie à rpg-media
   (`/api/v1/session-recordings`, contrat : `docs/session-transcription.md` de rpg-media et de rpg-table). rpg-media
   **garde l'audio sur son volume de données** (`recordings/`, 0700) jusqu'à la transcription, faite **la nuit** (hors

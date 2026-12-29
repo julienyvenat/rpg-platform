@@ -3686,7 +3686,7 @@ def test_la_seance_n_est_enregistree_qu_avec_l_accord_de_tous_et_un_refus_efface
         d, world = recording_demo(**faults)
         with pytest.raises(rd.Failed, match=message):
             rd.check_session_recording(d)
-        assert world.answers.get('joueur2') is False or faults.get('lax')  # le refus final est toujours joué
+        assert world.answers.get('joueur2') is False and (world.media == [] or faults.get('sticky'))  # refus toujours joué
     with pytest.raises(rd.Manual, match='Transcriptions des séances'):
         rd.check_session_recording_night(d)
 
