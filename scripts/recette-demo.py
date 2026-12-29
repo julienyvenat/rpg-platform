@@ -5142,7 +5142,8 @@ SF_SCENARIO = {'id': SF_SCENARIO_ID, 'type': 'scenario', 'visibility': 'gm',
 # CA pour l'attaque (CA 17, initiative +6, 30 pieds).
 SF_PIRATE = {'id': 'npc/pirate-du-vide', 'type': 'npc', 'visibility': 'gm',
              'name': {'fr': 'Pirate du vide', 'en': 'Void pirate'},
-             'data': {'stat_block': {'base': {'ref': 'rules:monster/line-class-soldier-robot', 'edition_id': STARFINDER}}}}
+             'data': {'stat_block': {'base': {'ref': 'rules:monster/line-class-soldier-robot', 'edition_id': STARFINDER},
+                                     'overrides': {}}}}  # tel que le codex le garde : relu identique, pas réécrit
 SF_GAME = {'id': 'codex:' + SF_SCENARIO_ID, 'name': 'Panne sur Kepler'}
 # Noms anglais (licence ORC, anglais seul) que la fiche de Nadia doit montrer, par référence du module.
 SF_NAMES = {'class/operative': 'Operative', 'ancestry/human': 'Human', 'background/bounty-hunter': 'Bounty Hunter'}
@@ -5425,37 +5426,39 @@ def check_systems_combat(d):
     g = d.games['sf']
     nadia, pirate = g['tokens'][SF_PLAYER], g['tokens'][SF_PIRATE['id']]
     d.gm_write('sf', 'POST', '/combat/start', {'token_ids': [nadia, pirate]})
-    combat = d.table('sf', g['gm'], 'GET', '/state').get('combat') or {}
-    order = combat.get('order') or []
-    if len(order) != 2 or not all(isinstance(o.get('initiative'), int) for o in order):
-        raise Failed(f"initiative Starfinder : {[(o.get('token_id'), o.get('initiative')) for o in order]}, au lieu de "
-                     'Nadia (fiche) et du pirate (bloc de statistiques)')
-    if len((d.table('sf', SF_PLAYER, 'GET', '/state').get('combat') or {}).get('order') or []) != 2:
-        raise Failed('ordre des tours Starfinder non affiché au joueur')
-    if combat.get('active_token_id') != nadia:
-        d.gm_write('sf', 'POST', '/combat/next', {})
-    for resource in ['action'] + SF_TURN:  # une action de trop : sans effet
-        version = d.table('sf', g['gm'], 'GET', '/state')['version']
-        d.table('sf', SF_PLAYER, 'POST', '/combat/spend', {
-            'operation_id': str(uuid4()), 'expected_version': version, 'token_id': nadia.removeprefix('token/'),
-            'resource': resource}, what=f'pastille {resource} de Nadia')
-    spent = ((d.table('sf', g['gm'], 'GET', '/state').get('combat') or {}).get('spent') or {}).get(nadia)
-    if spent != SF_TURN:
-        raise Failed(f'tour de Nadia : pastilles {spent}, au lieu de trois actions puis une réaction')
-    if not off_guard(d, g['gm']):
-        posed = d.gm_write('sf', 'POST', '/conditions', {'target': pirate, 'condition': SF_CONDITION})
-        if posed.get('outcome') != 'effects':
-            raise Failed(f"« off-guard » sur le pirate : {posed.get('outcome')}, au lieu d’être posé par le moteur")
-    high, low = sf_attack(d, 20), sf_attack(d, 1)
-    target = high.get('target') or {}
-    lowered = [m for m in target.get('modifiers') or [] if m.get('source') == SF_CONDITION and m.get('applied')]
-    if (high.get('degree'), low.get('degree')) != ('critical_success', 'critical_failure') or not lowered:
-        raise Failed(f"attaque de Nadia : {high.get('degree')} sur un 20, {low.get('degree')} sur un 1, CA "
-                     f"{target.get('base')} → {target.get('value')} (off-guard appliqué : {bool(lowered)})")
-    d.gm_write('sf', 'POST', '/combat/end', {})
+    try:
+        combat = d.table('sf', g['gm'], 'GET', '/state').get('combat') or {}
+        order = combat.get('order') or []
+        if len(order) != 2 or not all(isinstance(o.get('initiative'), int) for o in order):
+            raise Failed(f"initiative Starfinder : {[(o.get('token_id'), o.get('initiative')) for o in order]}, au lieu de "
+                         'Nadia (fiche) et du pirate (bloc de statistiques)')
+        if len((d.table('sf', SF_PLAYER, 'GET', '/state').get('combat') or {}).get('order') or []) != 2:
+            raise Failed('ordre des tours Starfinder non affiché au joueur')
+        if combat.get('active_token_id') != nadia:
+            d.gm_write('sf', 'POST', '/combat/next', {})
+        for resource in ['action'] + SF_TURN:  # une action de trop : sans effet
+            version = d.table('sf', g['gm'], 'GET', '/state')['version']
+            d.table('sf', SF_PLAYER, 'POST', '/combat/spend', {
+                'operation_id': str(uuid4()), 'expected_version': version, 'token_id': nadia.removeprefix('token/'),
+                'resource': resource}, what=f'pastille {resource} de Nadia')
+        spent = ((d.table('sf', g['gm'], 'GET', '/state').get('combat') or {}).get('spent') or {}).get(nadia)
+        if spent != SF_TURN:
+            raise Failed(f'tour de Nadia : pastilles {spent}, au lieu de trois actions puis une réaction')
+        if not off_guard(d, g['gm']):
+            posed = d.gm_write('sf', 'POST', '/conditions', {'target': pirate, 'condition': SF_CONDITION})
+            if posed.get('outcome') != 'effects':
+                raise Failed(f"« off-guard » sur le pirate : {posed.get('outcome')}, au lieu d’être posé par le moteur")
+        high, low = sf_attack(d, 20), sf_attack(d, 1)
+        target = high.get('target') or {}
+        lowered = [m for m in target.get('modifiers') or [] if m.get('source') == SF_CONDITION and m.get('applied')]
+        if (high.get('degree'), low.get('degree')) != ('critical_success', 'critical_failure') or not lowered:
+            raise Failed(f"attaque de Nadia : {high.get('degree')} sur un 20, {low.get('degree')} sur un 1, CA "
+                         f"{target.get('base')} → {target.get('value')} (off-guard appliqué : {bool(lowered)})")
+    finally:  # combat clos même en échec : l'étape mj-ia suit
+        d.gm_write('sf', 'POST', '/combat/end', {})
     rolled = {o['token_id']: o['initiative'] for o in order}
-    return (f"initiative de Nadia {rolled.get(nadia)} (fiche), du pirate {rolled.get(pirate)} (bloc) ; trois actions puis une réaction, la quatrième "
-            f"action sans effet ; attaque +{SF_ATTACK} contre CA {target.get('base')} baissée à {target.get('value')} par "
+    return (f"initiative de Nadia {rolled.get(nadia)} (fiche), du pirate {rolled.get(pirate)} (bloc) ; trois actions puis "
+            f"une réaction, la quatrième action sans effet ; attaque +{SF_ATTACK} contre CA {target.get('base')} baissée à {target.get('value')} par "
             'off-guard posé par le moteur : succès critique sur un 20, échec critique sur un 1')
 
 

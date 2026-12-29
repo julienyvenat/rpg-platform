@@ -4740,7 +4740,7 @@ def test_une_rencontre_starfinder_se_joue_de_bout_en_bout():
 
 def test_le_pirate_du_vide_a_le_bloc_de_statistiques_d_une_creature_starfinder():
     assert rd.SF_PIRATE['data']['stat_block'] == {'base': {'ref': 'rules:monster/line-class-soldier-robot',
-                                                           'edition_id': rd.STARFINDER}}
+                                                           'edition_id': rd.STARFINDER}, 'overrides': {}}
     steps = [step['id'] for step in json.loads((ROOT / 'recette/demo/liste-de-controle.json').read_text(encoding='utf-8'))[
         'steps'] if step.get('passage') == 'systemes-de-regles']
     assert steps.index('systemes-de-regles-combat') == steps.index('systemes-de-regles-etats') + 1
