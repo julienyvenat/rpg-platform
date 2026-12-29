@@ -70,6 +70,12 @@ le collecteur, les sept services et le hub), `alertes` (sortie vers `api.pushove
   `codex_share`, `codex_share_recipient` et `codex_shared_campaign`, migration **27** du codex). Le hub garde les liens
   de partage à usage unique (table `universesharelink`, migration Alembic `0020`). Aucune donnée existante n'est
   touchée : tout univers reste privé tant que son créateur ne le partage pas. Aucun service, secret ni variable nouveaux.
+- **Bibliothèque publique d'univers** (CDC « Partage d'univers… », lot 4) : le hub garde les publications avec la déclaration
+  de droits du créateur (date, membre), les avis et les signalements de la bibliothèque (tables `universepublication`,
+  `universereview` et `universereport`, migration Alembic `0021`, aucune donnée existante touchée : rien n'est publié tant
+  qu'un créateur n'a pas déclaré ses droits). La page admin du hub lit les signalements ; seule la session de l'admin les
+  ouvre. Le hub lit la fiche d'aperçu auprès du codex (`GET /api/v1/library`, évolution du contrat du codex). Aucun service,
+  secret ni variable nouveaux.
 - **Bibliothèque musicale de l'univers** (musique générée, lot 2) : le codex tient les morceaux générés de chaque univers
   (tables `codex_music_request` et `codex_music_track`, migration **24** du codex, aucune donnée existante touchée). Il
   soumet lui-même les jobs `music` de rpg-media et les suit, avec les portées déjà accordées au codex
@@ -148,7 +154,7 @@ celui du conteneur, jamais publié (Traefik seul y accède).
 
 | Service | Base et migrations | Point de santé | Données persistantes | Docs de déploiement du dépôt |
 |---|---|---|---|---|
-| hub | Postgres (`hub`) ; Alembic, dernière révision **0020** ; `rpg-hub db-upgrade` lancé par `rpg-hub-init` (et au démarrage) | `GET /healthz` (HEALTHCHECK Docker), port 8000 | `hub_data` → `/var/hub` : clés privées JWT, clé de chiffrement des secrets | `docker-smoke.md`, `identity.md`, `service-tokens.md` |
+| hub | Postgres (`hub`) ; Alembic, dernière révision **0021** ; `rpg-hub db-upgrade` lancé par `rpg-hub-init` (et au démarrage) | `GET /healthz` (HEALTHCHECK Docker), port 8000 | `hub_data` → `/var/hub` : clés privées JWT, clé de chiffrement des secrets | `docker-smoke.md`, `identity.md`, `service-tokens.md` |
 | rules | Aucune : SQLite en lecture seule reconstruite depuis `data/` au démarrage | `GET /healthz` ; HEALTHCHECK Docker sur `/api/v1/editions`, port 8000 | `rules_data` → `/var/lib/rpg-rules` (`RULES_STATE_DIR` : file de traduction `translations.sqlite`, sessions SSO `sso.sqlite`) ; jetons vérifiés contre `hub.<domaine>` (`RULES_ISSUER`) | `spec-v1.md`, `translations.md` |
 | codex | Postgres (`codex`, extension `vector`) ; schéma maison, version **27** ; `rpg-codex migrate` lancé par `rpg-codex-migrate`, contrôle `rpg-codex db-status` | `GET /healthz` (HEALTHCHECK Docker ; ne teste pas Postgres), port 8000 | `codex_data` → `/var/lib/rpg-codex` : sessions SSO | `docker.md`, `storage.md`, `migration-7-universe-ids.md` |
 | characters | SQLite (`characters.sqlite`, `rules-cache.sqlite`) ; tables créées au démarrage, pas de version | `GET /healthz` (HEALTHCHECK Docker), port **8002** | `characters_data` → `/var/lib/characters` | `docker.md`, `service-tokens.md` |
