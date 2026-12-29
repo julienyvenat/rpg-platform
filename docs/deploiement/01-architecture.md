@@ -93,6 +93,9 @@ le collecteur, les sept services et le hub), `alertes` (sortie vers `api.pushove
   une ligne toutes les 15 s) : tenue en mémoire du seul processus codex, rien à configurer dans Traefik. **Ordre** : le
   codex 30 avec ou avant le hub 0021, car un codex plus ancien refuse un jeton dont un univers porte le rôle
   `contributor`. Aucun service, secret ni variable nouveaux.
+- **Droits du partage** (même CDC, lot 1 : copie à soi, mises à jour proposées, retrait) : la migration **31** du codex ajoute la permission de copie
+  au partage de l'univers (refusée pour tous les partages existants) et deux tables vides, `codex_universe_copy` et
+  `codex_copy_baseline`. Aucun service, secret ni variable nouveaux.
 - **Bibliothèque musicale de l'univers** (musique générée, lot 2) : le codex tient les morceaux générés de chaque univers
   (tables `codex_music_request` et `codex_music_track`, migration **24** du codex, aucune donnée existante touchée). Il
   soumet lui-même les jobs `music` de rpg-media et les suit, avec les portées déjà accordées au codex
