@@ -5554,9 +5554,14 @@ def check_systems_hidden_roll(d):
                      'au lieu de [critical_success, failure]')
     seen = d.table(game, player, 'GET', '/hidden-rolls?recent=true')
     items = seen.get('items') if isinstance(seen, dict) else seen
-    for item in items or []:
-        if item.get('hidden_roll_id') in secret and any(
-                item.get(k) is not None for k in ('difficulty', 'dc', 'outcome', 'degree', 'result')):
+    shown = {item.get('hidden_roll_id'): item for item in items or [] if isinstance(item, dict)}
+    # Le joueur reçoit le jet comme un simple indicateur : sans lui, rien ne prouve que le contrôle a regardé le bon jet.
+    if not secret <= set(shown):
+        raise Failed(f"jet caché Starfinder : l'indicateur de {len(secret - set(shown))} jet(s) du MJ manque dans la liste "
+                     f"du joueur, la fuite ne peut pas être contrôlée ({sorted(shown)})")
+    for ident in secret:
+        item = shown[ident]
+        if any(item.get(k) is not None for k in ('difficulty', 'dc', 'outcome', 'degree', 'result')):
             raise Failed(f"jet caché Starfinder : le joueur voit la difficulté ou l'issue avant la révélation "
                          f"({sorted(k for k in item if item.get(k) is not None)})")
     return f'Starfinder : jet caché +15 contre DD 15, dé de 10 {outcomes[0]}, dé de 1 {outcomes[1]}, rien chez le joueur avant la révélation'
