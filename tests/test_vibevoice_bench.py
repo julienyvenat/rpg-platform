@@ -5,6 +5,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 BENCH = Path(__file__).resolve().parents[1] / "bench" / "gpu"
 sys.path.insert(0, str(BENCH))
 
@@ -139,3 +141,37 @@ def test_powershell_script_runs_vibevoice_in_its_own_image_after_the_salon():
     assert "dockerfile: Dockerfile.vibevoice" in compose
     dockerfile = (BENCH / "Dockerfile.vibevoice").read_text(encoding="utf-8")
     assert "whl/cu126 torch==2.7.1" in dockerfile  # roues encore compatibles Pascal
+
+
+def test_overlapping_segments_never_count_the_same_time_twice():
+    ref = [_line("mj", 0, 10)]
+    scores = ev.speaker_scores(ref, [_seg(0, 0, 10), _seg(0, 2, 8)])
+    assert scores["per_chunk"] == 1.0 and scores["global"] == 1.0
+
+
+def test_slow_case_stops_early_with_partial_measures(monkeypatch):
+    monkeypatch.setattr(vc, "STOP_RTF", 0.5)  # le simulateur calcule VibeVoice à 0,9 × la durée
+    durations = {line["id"]: 2.0 for line in vc.lines()}
+    lines, dialogue_s = ev.timeline(durations)
+    case = next(c for c in vc.CASES if c["id"] == "nf4-60s")
+    result = vibe_case.run_transcription(vibe_case.SimEngine(), case, {"lines": lines, "dialogue_s": dialogue_s},
+                                         Path("absent"))
+    assert result["stopped"] and len(result["pieces"]) == 5 and result["audio_s"] == 300.0
+    assert result["planned_s"] >= vc.HOUR_S and result["words"]["words"] > 0
+
+
+def test_salon_lasts_exactly_one_period_at_both_rates(tmp_path):
+    np = pytest.importorskip("numpy")
+    sf = pytest.importorskip("soundfile")
+    pytest.importorskip("torchaudio")
+    (tmp_path / "repliques").mkdir()
+    placed = []
+    for index, speaker in enumerate(("mj", "lea")):
+        sf.write(tmp_path / "repliques" / f"x{index}.wav", np.full(22050, 0.1, dtype=np.float32), 22050)
+        placed.append({"id": f"x{index}", "speaker": speaker, "start": 0.5 + 1.6 * index, "end": 1.5 + 1.6 * index})
+    total_s = 4.123
+    vibe_case.RealEngine().mix(tmp_path, placed, total_s)
+    for rate in (vc.VIBE_RATE, vc.WHISPER_RATE):
+        assert sf.info(str(tmp_path / f"salon-{rate // 1000}k.wav")).frames == round(total_s * rate)
+    looped = vibe_case.RealEngine().load_audio(tmp_path, vc.WHISPER_RATE, 3, total_s)
+    assert len(looped) == 3 * round(total_s * vc.WHISPER_RATE)

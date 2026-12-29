@@ -32,6 +32,10 @@ CASES = [
 MAX_NEW_TOKENS = {"long": 16384, "chunk": 2048}
 # Au-delà de cinq fois la durée de l'audio, un appel est coupé (la nuit n'y suffirait de toute façon pas).
 MAX_RTF_PER_CALL = 5.0
+# Après cinq morceaux, un cas parti pour plus de deux fois le seuil s'arrête (délai du banc : 12 h en tout).
+STOP_RTF = 2 * 2.0
+# Blocs des encodeurs audio : 10 s à 24 kHz, multiple du pas de 3200 échantillons.
+ENCODER_CHUNK = 240000
 
 # Critères (choix proposé) : la nuit suffit pour une séance de 4 h sur le micro du salon (8 h de calcul) ;
 # texte pas plus mauvais que Whisper de plus de 5 points ; 85 % du temps de parole attribué à la bonne voix.

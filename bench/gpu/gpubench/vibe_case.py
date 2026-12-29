@@ -91,7 +91,8 @@ class RealEngine:
         import torchaudio.functional as AF
 
         rate = vc.VIBE_RATE
-        out = np.zeros(int(total_s * rate) + rate, dtype=np.float32)
+        # Exactement `total_s` : la vérité terrain place la répétition k à k × total_s.
+        out = np.zeros(round(total_s * rate), dtype=np.float32)
         for line in placed:
             wav, sr = sf.read(str(corpus_dir / "repliques" / f"{line['id']}.wav"), dtype="float32")
             if sr != rate:
@@ -114,12 +115,12 @@ class RealEngine:
         low = AF.resample(torch.from_numpy(out), rate, vc.WHISPER_RATE).numpy()
         _write(sf, corpus_dir / "salon-16k.wav", low, vc.WHISPER_RATE)
 
-    def load_audio(self, corpus_dir: Path, rate: int, repeats: int):
+    def load_audio(self, corpus_dir: Path, rate: int, repeats: int, period: float):
         import numpy as np
         import soundfile as sf
 
         wav, _ = sf.read(str(corpus_dir / f"salon-{rate // 1000}k.wav"), dtype="float32")
-        return np.tile(wav, repeats)
+        return np.tile(wav[: round(period * rate)], repeats)
 
     def vram(self) -> int | None:
         return query_used_mib()
@@ -173,6 +174,9 @@ class RealEngine:
         model = VibeVoiceAsrForConditionalGeneration.from_pretrained(
             vc.VIBEVOICE["repo"], revision=vc.VIBEVOICE["revision"], dtype=torch.float16, quantization_config=quant,
             device_map="cuda:0").eval()
+        # Encodeurs audio par blocs de 10 s au lieu de 60 (convolutions causales avec cache : même résultat, moins de
+        # VRAM) ; generate ne transmet pas ce réglage, get_audio_features le lit dans la configuration.
+        model.config.acoustic_tokenizer_chunk_size = vc.ENCODER_CHUNK
         processor = AutoProcessor.from_pretrained(vc.VIBEVOICE["repo"], revision=vc.VIBEVOICE["revision"])
         torch.cuda.synchronize()
         return {"model": model, "processor": processor}
@@ -185,6 +189,7 @@ class RealEngine:
         inputs = processor.apply_transcription_request(audio=audio, prompt=vc.vocab_prompt()).to(model.device,
                                                                                                   model.dtype)
         prompt_len = inputs["input_ids"].shape[1]
+        torch.cuda.reset_peak_memory_stats()
         with torch.inference_mode():
             out = model.generate(**inputs, max_new_tokens=vc.MAX_NEW_TOKENS["long" if long else "chunk"],
                                  max_time=vc.MAX_RTF_PER_CALL * max(len(audio) / vc.VIBE_RATE, 60.0))
@@ -226,7 +231,7 @@ class SimEngine:
     def mix(self, corpus_dir: Path, placed: list[dict], total_s: float) -> None:
         return None
 
-    def load_audio(self, corpus_dir: Path, rate: int, repeats: int):
+    def load_audio(self, corpus_dir: Path, rate: int, repeats: int, period: float):
         return None
 
     def vram(self) -> int:
@@ -285,11 +290,12 @@ def run_transcription(engine, case: dict, salon: dict, corpus_dir: Path) -> dict
     audio_s = period * repeats
     vibe = case["engine"] == "vibevoice"
     rate = vc.VIBE_RATE if vibe else vc.WHISPER_RATE
-    audio = engine.load_audio(corpus_dir, rate, repeats)
+    audio = engine.load_audio(corpus_dir, rate, repeats, period)
     start = time.perf_counter()
     handle = engine.load_vibevoice() if vibe else engine.load_whisper()
     load_s = 25.0 if sim else time.perf_counter() - start
     hypothesis, pieces = [], []
+    done_s, stopped = 0.0, None
     for index, (begin, end) in enumerate(ev.chunks(audio_s, case["chunk_s"])):
         piece = None if sim else audio[int(begin * rate): int(end * rate)]
         t0 = time.perf_counter()
@@ -312,9 +318,17 @@ def run_transcription(engine, case: dict, salon: dict, corpus_dir: Path) -> dict
         if index == 2 and not any(ev.is_speech(s["text"]) for s in hypothesis):
             # Inutile de passer des heures sur une sortie illisible (NaN en fp16, format inattendu).
             raise RuntimeError(f"aucune parole reconnue sur les trois premiers morceaux : {pieces[-1]}")
+        done_s = end
+        projected = sum(p["gen_s"] for p in pieces) / done_s
+        if index >= 4 and done_s < audio_s and projected > vc.STOP_RTF:
+            # Mesures sur la partie faite plutôt qu'un dépassement de délai qui n'en garderait aucune.
+            stopped = f"arrêté après {done_s:.0f} s d'audio : {projected:.1f} × la durée en projection"
+            break
+    reference = [line for line in reference if line["end"] <= done_s]
     gen_s = sum(p["gen_s"] for p in pieces)
-    return {"status": "ok", "audio_s": round(audio_s, 1), "repeats": repeats, "load_s": round(load_s, 1),
-            "gen_s": round(gen_s, 1), "rtf": gen_s / audio_s, "pieces": pieces,
+    return {"status": "ok", "audio_s": round(done_s, 1), "planned_s": round(audio_s, 1), "stopped": stopped,
+            "repeats": repeats, "load_s": round(load_s, 1),
+            "gen_s": round(gen_s, 1), "rtf": gen_s / done_s, "pieces": pieces,
             "words": ev.word_errors(reference, hypothesis, period),
             "speakers": ev.speaker_scores(reference, hypothesis),
             # Le texte d'une répétition suffit à relire le modèle ; les autres répétitions sont le même dialogue.

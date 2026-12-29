@@ -24,7 +24,7 @@ from . import vibe_report
 from .vibe_case import salon_key
 from .vram import gpu_info
 
-TIMEOUTS = {"salon": 3 * 3600, "preflight": 900, "download": 3 * 3600, "whisper-60s": 3600, "nf4-long": 3600,
+TIMEOUTS = {"salon": 2 * 3600, "preflight": 900, "download": 2 * 3600, "whisper-60s": 3600, "nf4-long": 3600,
             "nf4-60s": int(4.5 * 3600)}
 
 

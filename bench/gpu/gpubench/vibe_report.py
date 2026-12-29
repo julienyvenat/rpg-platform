@@ -21,7 +21,7 @@ def metrics(result: dict) -> dict:
     speakers = result.get("speakers") or {}
     vram = result.get("vram") or {}
     return {"id": result["id"], "status": result.get("status"), "error": result.get("error"),
-            "audio_s": result.get("audio_s"), "load_s": result.get("load_s"), "gen_s": result.get("gen_s"),
+            "audio_s": result.get("audio_s"), "stopped": result.get("stopped"), "load_s": result.get("load_s"), "gen_s": result.get("gen_s"),
             "rtf": result.get("rtf"), "peak_mib": vram.get("peak_mib"), "baseline_mib": vram.get("baseline_mib"),
             "overflow": vram.get("overflow"), "wer": words.get("wer"), "nouns": words.get("nouns"),
             "nouns_found": words.get("nouns_found"), "speaker_chunk": speakers.get("per_chunk"),
@@ -61,7 +61,8 @@ def choose(all_metrics: list[dict]) -> dict:
                                               "pas la même personne d'un morceau à l'autre"]}
     if not long_fail:
         return {"retained": True, "mode": "blocs longs", "stable_numbering": True,
-                "reasons": [f"morceaux d'une minute : {r}" for r in chunk_fail]}
+                "reasons": [f"morceaux d'une minute : {r}" for r in chunk_fail]
+                + ["bloc long mesuré sur un seul dialogue (~7 min) : la tenue sur une séance entière reste à vérifier"]}
     return {"retained": False, "mode": None, "stable_numbering": None,
             "reasons": [f"morceaux d'une minute : {r}" for r in chunk_fail] + [f"bloc long : {r}" for r in long_fail]}
 
@@ -89,7 +90,7 @@ def markdown(report: dict, cases: dict) -> str:
              "Voix (séance) | Voix trouvées / vraies |",
              "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for m in report["cases"]:
-        state = m["status"] + (" (déborde)" if m["overflow"] else "")
+        state = m["status"] + (" (déborde)" if m["overflow"] else "") + (" (arrêté tôt)" if m.get("stopped") else "")
         lines.append(f"| {m['id']} | {state} | {_num(m['audio_s'])} s | {_num(m['load_s'])} s | {_num(m['gen_s'])} s | "
                      f"{_num(m['rtf'], '{:.2f}')} | {_num(m['peak_mib'])} Mio | {_pct(m['wer'])} | "
                      f"{_num(m['nouns_found'])}/{_num(m['nouns'])} | {_pct(m['speaker_chunk'])} | "
@@ -101,6 +102,7 @@ def markdown(report: dict, cases: dict) -> str:
     else:
         lines.append("Whisper reste : VibeVoice-ASR n'est pas retenu.")
     lines += [f"- {reason}" for reason in choice["reasons"]]
+    lines += [f"- {m['id']} : {m['stopped']}" for m in report["cases"] if m.get("stopped")]
     for case_id in ("nf4-long", "nf4-60s"):
         sample = cases.get(case_id, {}).get("sample") or []
         if sample:

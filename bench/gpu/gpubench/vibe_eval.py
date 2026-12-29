@@ -100,17 +100,24 @@ def speaker_scores(reference: list[dict], hypothesis: list[dict]) -> dict | None
     whole: dict[object, dict[str, float]] = {}
     covered = 0.0
     for line in reference:
-        hit = False
+        duration = line["end"] - line["start"]
+        # Par réplique et par voix reconnue, jamais plus que la réplique : des segments qui se chevauchent ne
+        # comptent pas deux fois le même temps.
+        line_chunk: dict[tuple, float] = {}
+        line_whole: dict[object, float] = {}
         for seg in labelled:
             seconds = _overlap(line, seg)
-            if seconds <= 0:
-                continue
-            hit = True
-            row = per_chunk.setdefault(seg["chunk"], {}).setdefault(seg["speaker"], {})
+            if seconds > 0:
+                key = (seg["chunk"], seg["speaker"])
+                line_chunk[key] = min(duration, line_chunk.get(key, 0.0) + seconds)
+                line_whole[seg["speaker"]] = min(duration, line_whole.get(seg["speaker"], 0.0) + seconds)
+        for (chunk, label), seconds in line_chunk.items():
+            row = per_chunk.setdefault(chunk, {}).setdefault(label, {})
             row[line["speaker"]] = row.get(line["speaker"], 0.0) + seconds
-            row = whole.setdefault(seg["speaker"], {})
+        for label, seconds in line_whole.items():
+            row = whole.setdefault(label, {})
             row[line["speaker"]] = row.get(line["speaker"], 0.0) + seconds
-        covered += hit * (line["end"] - line["start"])
+        covered += bool(line_whole) * duration
     chunk_ids = sorted({s["chunk"] for s in labelled})
     found = [len({s["speaker"] for s in labelled if s["chunk"] == c}) for c in chunk_ids]
     true = [len({line["speaker"] for line in reference
