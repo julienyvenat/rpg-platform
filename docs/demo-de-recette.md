@@ -341,9 +341,14 @@ viennent du module : `condition/off-guard` en Starfinder, sans `condition/poison
 est posé sur le pirate et vu de joueur3. Le moteur Starfinder renvoie encore la pose d'un état au MJ
 (`unsupported_action`) : le MJ le pose alors à la main (`manual`, CDC États § 7) ; l'étape dit quel chemin a servi
 (`systemes-de-regles-etats`).
+L'arbitre du MJ IA suit le module de la campagne : le MJ relie la table aux agents (`POST /agent-session`) et demande à
+l'arbitre de résoudre une fouille de Nadia (`POST /consult/arbiter`, le même arbitre que celui d'une partie au MJ IA) ;
+les jets sont en mode `normal` seul, la règle `rules:module/resolution` est citée sous licence ORC et l'issue est l'un
+des quatre degrés du module (`systemes-de-regles-mj-ia`). Avec le faux fournisseur, l'arbitre lit le module puis lance
+`1d20+5` contre 15 ; avec Claude, c'est le modèle qui choisit le jet.
 Pas encore dans le passage, faute de module : le combat Starfinder (initiative et vitesse viennent de la fiche ou du
-bloc de statistiques, que ni une fiche en texte seul ni un PNJ Starfinder n'ont), les jets cachés (réussite binaire de
-la 5e) et le MJ IA (consignes de l'arbitre écrites pour la 5e) ; leurs lots ajouteront leurs étapes ici.
+bloc de statistiques, que ni une fiche en texte seul ni un PNJ Starfinder n'ont) et les jets cachés (réussite binaire de
+la 5e) ; leurs lots ajouteront leurs étapes ici.
 
 ## Nouvel hôte de bout en bout (lot 7)
 

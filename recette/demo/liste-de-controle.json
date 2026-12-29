@@ -324,6 +324,9 @@
                   "en": "In Starfinder, Acrobatics +15 against DC 15: 25 or more is a critical success, a natural 1 lowers it by one degree (failure), a roll with advantage goes to the GM; the same roll in the 5e game is a success, with no degree."}},
     {"id": "systemes-de-regles-etats", "passage": "systemes-de-regles", "service": "table",
      "expected": {"fr": "Les états viennent du module : la campagne Starfinder propose « off-guard » et pas « empoisonné » ; « off-guard » posé sur le pirate du vide (à la main par le MJ tant que le moteur Starfinder renvoie les états au MJ) et vu du joueur ; la partie 5e garde ses états, sans « off-guard ».",
-                  "en": "Conditions come from the module: the Starfinder campaign offers “off-guard” and not “poisoned”; “off-guard” set on the void pirate (by hand by the GM while the Starfinder engine refers conditions to the GM) and seen by the player; the 5e game keeps its own conditions, without “off-guard”."}}
+                  "en": "Conditions come from the module: the Starfinder campaign offers “off-guard” and not “poisoned”; “off-guard” set on the void pirate (by hand by the GM while the Starfinder engine refers conditions to the GM) and seen by the player; the 5e game keeps its own conditions, without “off-guard”."}},
+    {"id": "systemes-de-regles-mj-ia", "passage": "systemes-de-regles", "service": "gm-agents",
+     "expected": {"fr": "L'arbitre du MJ IA suit le module de la campagne : le MJ de la partie Starfinder lui demande de résoudre une fouille de Nadia ; jets en mode normal seul, règle du module Starfinder citée sous licence ORC, issue donnée par l'un des quatre degrés de réussite.",
+                  "en": "The AI GM's arbiter follows the campaign's module: the Starfinder game's GM asks it to resolve Nadia's search; rolls in normal mode only, the Starfinder module's rule cited under the ORC licence, outcome given as one of the four degrees of success."}}
   ]
 }
