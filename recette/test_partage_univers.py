@@ -407,7 +407,7 @@ def test_3_bis_a_la_seance_suivante_de_b_le_mj_ia_raconte_la_rumeur_jamais_le_re
     narrator = stack.command("gm-agents", op="role_prompts", role="narrator")["prompts"][before:]
     assert any(RUMOR in prompt for prompt in narrator), "rumeur absente du contexte du narrateur"
     sent = [p for items in all_prompts(stack).values() for p in items]
-    assert not any(SUMMARY in prompt for prompt in sent), "résumé pour les MJ envoyé au modèle"
+    assert not any(SUMMARY in prompt or "s'emparer du trône" in prompt for prompt in sent), "résumé pour les MJ envoyé au modèle"
     assert not leaks([e for _, e in screen.events], (SUMMARY,))
     # Nouvelles marquées vues par le MJ IA ; elles restent dans la chronique du MJ humain.
     assert codex(stack, "bob", "GET", "/world/news", params={"campaign_ref": b["campaign"]}).json()["items"] == []
@@ -435,7 +435,8 @@ def test_5_le_retrait_du_partage_ne_modifie_pas_la_campagne_en_cours(stack):
     refused = hub(stack, "bob", "POST", "/api/v1/games", expect=None, json={
         "universe_ref": "codex:" + U, "edition_id": EDITION, "gm_type": "ai", "expected_players": 1,
         "scenario": {"id": "codex:" + SHARED, "name": "La Foire aux vents"}, "lang": "fr"})
-    assert refused.status_code == 422, refused.text  # refusée par le hub, pas un service injoignable
+    error = refused.json()["error"]  # refusée par le hub, pas un service injoignable
+    assert refused.status_code == 422 and "invalid_reference" in (error["code"], *(d.get("code") for d in error["details"])), refused.text
     print("\nrecette : partage retiré, la campagne de bob continue avec sa version ; nouvelle partie refusée",
           refused.status_code)
 

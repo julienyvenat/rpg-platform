@@ -4738,6 +4738,9 @@ def check_drawing_touch(d):
 # un NAS chargé ralentit parfois une ouverture isolée.
 QUICK_OPEN, QUICK_SWITCH, QUICK_VIEW, QUICK_TRIES = 3.0, 2.0, 1.0, 3
 QUICK_SERVED = 10  # secondes au plus, après l'affichage, pour qu'une table ouverte serve sa première commande
+# Relevé de l'écran par tranches courtes : une phase s'arrête à l'arrivée de sa trame, pas à la fin d'une tranche de
+# 0,1 s (YVE-512 : jusqu'à 0,15 s de plus par ouverture, sans rien d'arrivé plus tard).
+QUICK_SLICE = 0.01
 MODES = ('narration', 'exploration', 'combat')
 DOOR_SCENE, AMBUSH_SCENE = 'scene/la-porte', 'scene/l-embuscade'
 # Correction du MJ dans « À venir » : la narration préparée de l'embuscade, suivie de cette marque. Le texte corrigé reste
@@ -4777,7 +4780,7 @@ def screen(d, nav, game, after, begin):
             sock.close()
             raise Failed(f"table de la partie {game} sans instantané ni session.ready après 10 s : "
                          f"{sorted({f.get('type') for f in frames})}")
-        frames += sock.frames(0.05)
+        frames += sock.frames(QUICK_SLICE)
     return sock, frames
 
 
@@ -4818,7 +4821,7 @@ def pong(sock, wait=30, clock=time.monotonic):
     rejoué d'une ouverture compris. None sans `pong` en `wait` secondes."""
     ping, frames, end = sock.send('ping', {}), [], clock() + wait
     while clock() < end:
-        frames += sock.frames(0.1)
+        frames += sock.frames(QUICK_SLICE)
         if any(f.get('type') == 'pong' and f.get('request_id') == ping for f in frames):
             return frames
     return None
@@ -5053,16 +5056,35 @@ def check_quick_door(d):
         watch.close()
         raise Failed(f'écran de joueur1 fermé par la table avant la porte ({watch.closed}) : fuites non relevables')
     acces['launch_after'] = after
+    done = {}
+
+    def launch():
+        try:
+            d.table('mj', g['gm'], 'POST', '/scenes/l-embuscade/launch', {'operation_id': str(uuid4()), 'lang': 'fr'},
+                    what='la porte ouverte : lancement de l’embuscade')
+        except BaseException as error:  # noqa: BLE001 - relevée dans le fil de l'étape
+            done['error'] = error
     try:
+        # L'écran de joueur1 est lu pendant le lancement : c'est l'arrivée de la scène qui est chronométrée, pas la
+        # réponse au MJ, qui peut venir après (YVE-512 : 7,9 s de préchargement jugées sans avoir lu l'écran).
+        worker = threading.Thread(target=launch, daemon=True)
         begin = d.clock()
-        d.table('mj', g['gm'], 'POST', '/scenes/l-embuscade/launch', {'operation_id': str(uuid4()), 'lang': 'fr'},
-                what='la porte ouverte : lancement de l’embuscade')
+        worker.start()
         while not {'narration.published', 'scene.stage'} <= {f.get('type') for f in acces['after_frames']}:
+            if 'error' in done:
+                raise done['error']
             if d.clock() - begin > 5:
                 raise Failed('embuscade lancée sans narration préparée ni décor à l’écran de joueur1 en 5 s : '
                              f"{[f.get('type') for f in acces['after_frames']]}")
             acces['after_frames'] += watch.frames(0.02)
         seconds = d.clock() - begin
+        while worker.is_alive() and d.clock() - begin < 30:  # jusqu'à la réponse au MJ, l'écran reste relevé (fuites)
+            acces['after_frames'] += watch.frames(0.05)
+        if 'error' in done:
+            raise done['error']
+        if worker.is_alive():
+            raise Failed('lancement de l’embuscade sans réponse au MJ en 30 s')
+        acces['after_frames'] += watch.frames(0.2)  # ce qui suit de peu la réponse, comme avant
     finally:
         watch.close()
     told = ' '.join(str((e.get('payload') or {}).get('text')) for e in d.events('mj', 'joueur1', after)
@@ -5511,6 +5533,35 @@ def check_systems_ai_arbiter(d):
             f"degré {result['degree']}")
 
 
+def check_systems_hidden_roll(d):
+    """SR-1 : l'issue d'un jet caché à difficulté vient du moteur de la campagne. Le MJ de la partie Starfinder lance en
+    secret 1d20+15 contre DD 15 avec son vrai dé : un 10 est un succès critique, un 1 un échec ; le joueur ne reçoit ni DD,
+    ni issue, ni degré avant la révélation."""
+    g, game = d.games['sf'], 'sf'
+    gm, player = g['gm'], g['players'][0]
+    secret, outcomes = set(), []
+    for face in (10, 1):
+        rolled = d.table(game, gm, 'POST', '/hidden-rolls', {
+            'operation_id': str(uuid4()), 'kind': 'secret', 'expression': '1d20+15', 'difficulty': 15, 'entered': [face],
+            'label': 'Acrobaties du pirate', 'lang': 'fr'}, what=f'jet caché Starfinder, dé {face}')
+        secret.add(rolled['hidden_roll_id'])
+        outcomes.append(rolled.get('outcome'))
+        if (rolled.get('result') or {}).get('outcome_source') != 'rules':
+            raise Failed(f"jet caché Starfinder : issue prise {(rolled.get('result') or {}).get('outcome_source')!r}, "
+                         'au lieu du moteur de règles')
+    if outcomes != ['critical_success', 'failure']:
+        raise Failed(f'jet caché Starfinder, +15 contre DD 15 : {outcomes} au dé de 10 puis de 1, '
+                     'au lieu de [critical_success, failure]')
+    seen = d.table(game, player, 'GET', '/hidden-rolls?recent=true')
+    items = seen.get('items') if isinstance(seen, dict) else seen
+    for item in items or []:
+        if item.get('hidden_roll_id') in secret and any(
+                item.get(k) is not None for k in ('difficulty', 'dc', 'outcome', 'degree', 'result')):
+            raise Failed(f"jet caché Starfinder : le joueur voit la difficulté ou l'issue avant la révélation "
+                         f"({sorted(k for k in item if item.get(k) is not None)})")
+    return f'Starfinder : jet caché +15 contre DD 15, dé de 10 {outcomes[0]}, dé de 1 {outcomes[1]}, rien chez le joueur avant la révélation'
+
+
 # ------------------------------------------------------------------------------------------------ partage d'univers (lot 5)
 # CDC « Partage d'univers, monde partagé et co-création » : « L'Archipel des Vents », univers de test de la recette
 # (preprod.RECETTE_UNIVERSES) créé par `createur` s'il manque, avec un scénario qu'il garde (« La Couronne volée ») et un
@@ -5675,11 +5726,14 @@ def check_share_no_scenario(d):
     status, value = d.team[ami].api('POST', 'hub', '/api/v1/games', {
         'universe_ref': 'codex:' + SHARE_U, 'edition_id': preprod.EDITION, 'gm_type': 'human', 'expected_players': 1,
         'lang': 'fr', 'scenario': {'id': 'codex:' + SHARE_SHARED, 'name': 'La Foire aux vents'}})
-    if after.get('revision') != crypt.get('revision') or after.get('body') != crypt.get('body') or status in (200, 201):
-        raise Failed(f'après le retrait : révision {crypt.get("revision")} → {after.get("revision")}, nouvelle partie HTTP {status}')
+    code = error_code(value) or ((value or {}).get('error') or {}).get('code')
+    if after.get('revision') != crypt.get('revision') or after.get('body') != crypt.get('body') or (status, code) != (
+            422, 'invalid_reference'):  # le refus du hub, pas un service injoignable ni une autre partie déjà menée
+        raise Failed(f'après le retrait : révision {crypt.get("revision")} → {after.get("revision")}, nouvelle partie '
+                     f'HTTP {status} {code}, au lieu du refus invalid_reference')
     return (f"Archipel reçu par lien, crédité à {credits['creator']} ; dans sa campagne, l'ami voit la crypte et « La Foire "
             f"aux vents », aucune des {len(SHARE_KEPT_IDS)} fiches de « La Couronne volée » ; le créateur joueur n'y voit que "
-            f"Port-Vent révélé ; partage retiré : campagne inchangée, nouvelle partie refusée (HTTP {status})")
+            f"Port-Vent révélé ; partage retiré : campagne inchangée, nouvelle partie refusée ({code})")
 
 
 def world_event(d, role, game, proposal, what):
@@ -5771,7 +5825,6 @@ def check_share_cocreation(d):
         raise Failed(f'version dépassée HTTP {stale}, retour en arrière {back.get("body") == king.get("body")}, crédits {names}')
     return ('faction du contributeur en attente puis validée par la co-créatrice ; historique : auteur et proposant ; '
             'version dépassée refusée (409), retour en arrière ; crédits : créateur, co-créatrice, contributeur')
-
 
 
 SETUPS['systemes'] = setup_rules_systems
@@ -5892,6 +5945,7 @@ CHECKS = {
     'systemes-de-regles-etats': ('systemes', 'sf', check_systems_conditions),
     'systemes-de-regles-combat': ('systemes', 'sf', check_systems_combat),
     'systemes-de-regles-mj-ia': ('systemes', 'sf', check_systems_ai_arbiter),
+    'systemes-de-regles-jet-cache': ('systemes', 'sf', check_systems_hidden_roll),
     'partage-univers-sans-scenario': ('partage', 'partage-ami', check_share_no_scenario),
     'partage-univers-monde-partage': ('partage', 'partage-ami', check_share_world),
     'partage-univers-co-creation': ('partage', 'partage-createur', check_share_cocreation),

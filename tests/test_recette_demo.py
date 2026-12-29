@@ -11,6 +11,7 @@ import json
 import os
 import re
 import sys
+import time
 import uuid
 import zlib
 from datetime import datetime, timedelta, timezone
@@ -4194,16 +4195,18 @@ class QuickWorld:
     joueur), `preload` (la porte envoie la narration de l'embuscade), `uncorrected` (la scène jouée ignore la correction),
     `changed_to_player` (`upcoming.changed` chez joueur1), `missing_game` (une partie absente de « Mes parties »),
     `snapshot_leak` (la réplique de Gwen dans l'instantané d'un écran de joueur1), `unprepared` (l'embuscade jamais prête),
-    `deaf` (une table affichée qui ne sert aucune commande)."""
+    `deaf` (une table affichée qui ne sert aucune commande), `slow_launch` (l'embuscade diffusée tout de suite, la réponse
+    au MJ `slow_launch` s plus tard)."""
 
     def __init__(self, open=1.0, view=0.2, cache='public, max-age=300', timing_error=False, lost_view=False,
                  player_status=403, preload=False, uncorrected=False, changed_to_player=False, missing_game=False,
-                 snapshot_leak=False, unprepared=False, deaf=False):
+                 snapshot_leak=False, unprepared=False, deaf=False, slow_launch=0, late_leak=False):
         self.clock, self.open, self.view, self.cache = 0.0, open, view, cache
         self.timing_error, self.lost_view, self.player_status = timing_error, lost_view, player_status
         self.preload, self.uncorrected, self.changed_to_player, self.missing_game = preload, uncorrected, changed_to_player, missing_game
         self.mode, self.current, self.events, self.sockets, self.timings, self.entered = 'combat', None, [], {}, [], []
         self.paused, self.resumed, self.snapshot_leak, self.unprepared, self.deaf = False, [], snapshot_leak, unprepared, deaf
+        self.slow_launch, self.late_leak = slow_launch, late_leak
         self.items = [
             {'id': 'prepared/l-embuscade-narration-1', 'kind': 'narration', 'key': 'main', 'text': "Des silhouettes surgissent."},
             {'id': 'prepared/l-embuscade-image-2', 'kind': 'image', 'key': 'encounter/naufrageurs', 'text': ''},
@@ -4262,6 +4265,13 @@ class QuickWorld:
             for event in self.events[-2:]:
                 self.push('joueur1', event)
             self.status[story['id']] = 'appeared'
+            if self.slow_launch:  # la réponse attend encore (préchargement) une fois l'écran de joueur1 servi
+                deadline = time.monotonic() + 5
+                while any(sock.queue for sock in self.sockets['joueur1']) and time.monotonic() < deadline:
+                    time.sleep(0.001)
+                if self.late_leak:  # trame envoyée à tort à joueur1 après le décor, avant la réponse au MJ
+                    self.push('joueur1', {'type': 'upcoming.changed', 'payload': {}})
+                self.clock += self.slow_launch
             return {}
         raise AssertionError(path)
 
@@ -4274,6 +4284,7 @@ class QuickSocket:
         world.sockets.setdefault(who, []).append(self)
 
     def frames(self, seconds=2.0):
+        time.sleep(0.001)  # laisse avancer une requête faite dans un autre fil (lancement de l'embuscade)
         self.world.clock += seconds
         found, self.queue = self.queue, []
         return found
@@ -4346,14 +4357,14 @@ def quick_demo(monkeypatch, **faults):
 
 def test_reprendre_ouvre_la_table_en_moins_de_3_s_et_envoie_la_mesure_a_la_page_sante(monkeypatch):
     d, world = quick_demo(monkeypatch, open=1.2)
-    assert 'table ouverte en 1.35 s' in rd.check_quick_resume(d)  # lecture de l'instantané comprise
-    assert world.timings == [{'kind': 'table_open', 'duration_ms': 1350}]
+    assert 'table ouverte en 1.22 s' in rd.check_quick_resume(d)  # lecture de l'instantané comprise
+    assert world.timings == [{'kind': 'table_open', 'duration_ms': 1220}]
     assert world.entered == ['s-mj', 's-ia', 's-mj', 's-ia', 's-mj']  # de l'autre partie à celle-ci, trois fois
     assert set(world.navs['joueur1'].after) == {0}  # chaque ouverture repart de 0, comme le navigateur
-    for faults, message in (({'open': 3.4}, 'table ouverte en 3.55 s .*3 s au plus ; essais 3.55, 3.55, 3.55 s \\(connexion unique 3.40 s \\(max 3.40\\)'),
+    for faults, message in (({'open': 3.4}, 'table ouverte en 3.42 s .*3 s au plus ; essais 3.42, 3.42, 3.42 s \\(connexion unique 3.40 s \\(max 3.40\\)'),
                             ({'cache': 'no-store'}, 'paquet de la table sans cache'),
                             ({'timing_error': True}, 'mesure table_open refusée'),
-                            ({'deaf': True}, 'affichée en 1.05 s, mais aucune commande servie 10 s plus tard')):
+                            ({'deaf': True}, 'affichée en 1.01 s, mais aucune commande servie 10 s plus tard')):
         d, _ = quick_demo(monkeypatch, **faults)
         with pytest.raises(rd.Failed, match=message):
             rd.check_quick_resume(d)
@@ -4361,9 +4372,9 @@ def test_reprendre_ouvre_la_table_en_moins_de_3_s_et_envoie_la_mesure_a_la_page_
 
 def test_mes_parties_change_de_partie_en_moins_de_2_s(monkeypatch):
     d, world = quick_demo(monkeypatch, open=0.8)
-    assert 'changement de partie en 0.95 s (médiane de 6' in rd.check_quick_switch(d)
+    assert 'changement de partie en 0.82 s (médiane de 6' in rd.check_quick_switch(d)
     assert world.entered[-1] == 's-mj'  # retour à la partie au MJ humain, où le passage continue
-    for faults, message in (({'open': 2.3}, 'changement de partie en 2.45 s'),
+    for faults, message in (({'open': 2.3}, 'changement de partie en 2.32 s'),
                             ({'missing_game': True}, '« Mes parties » sans la partie ia')):
         d, _ = quick_demo(monkeypatch, **faults)
         with pytest.raises(rd.Failed, match=message):
@@ -4411,6 +4422,20 @@ def test_un_joueur_qui_lit_le_panneau_ou_recoit_l_embuscade_avant_la_porte_fait_
     d, _ = quick_demo(monkeypatch, changed_to_player=True)
     rd.check_quick_upcoming(d), rd.check_quick_door(d)
     with pytest.raises(rd.Failed, match="upcoming.changed"):
+        rd.check_quick_secrets(d)
+
+
+def test_l_embuscade_est_chronometree_a_l_ecran_de_joueur1_pas_a_la_reponse_du_mj(monkeypatch):
+    """YVE-512 : la table répondait au MJ après 7,9 s (préchargement) ; l'écran de joueur1 n'était lu qu'après, et l'étape
+    échouait sans l'avoir regardé. Il est lu pendant le lancement : c'est l'arrivée de la scène qui compte."""
+    d, world = quick_demo(monkeypatch, slow_launch=8)
+    rd.check_quick_upcoming(d)
+    assert 'embuscade affichée à l’écran de joueur1 en 0.' in rd.check_quick_door(d)
+    assert world.clock > 8  # la réponse du MJ est bien attendue avant la suite
+    # Ce qui arrive à joueur1 après le décor, jusqu'à la réponse au MJ, compte encore pour les fuites.
+    d, world = quick_demo(monkeypatch, slow_launch=8, late_leak=True)
+    rd.check_quick_upcoming(d), rd.check_quick_door(d)
+    with pytest.raises(rd.Failed, match='upcoming.changed'):
         rd.check_quick_secrets(d)
 
 
@@ -4561,6 +4586,16 @@ class SystemsPlatform:
             effect = {'success': degree != 'failure', 'total': total} | \
                 ({} if session == 's-mj' and 'degree-5e' not in self.broken else {'degree': degree})
             return 200, {'outcome': 'effects', 'rules': {'effects': [effect]}}
+        if path.endswith('/hidden-rolls') and method == 'POST':  # jet secret du MJ : l'issue vient du moteur de règles
+            face = body['entered'][0]
+            degree = {10: 'critical_success', 1: 'failure'}[face]
+            degree = 'success' if 'hidden-5e' in self.broken else degree
+            self.hidden = getattr(self, 'hidden', []) + [f'hidden-roll/h{face}']
+            return 200, {'hidden_roll_id': f'hidden-roll/h{face}', 'outcome': degree,
+                         'result': {'total': face + 15, 'outcome_source': 'fallback' if 'hidden-fallback' in self.broken else 'rules'}}
+        if path.endswith('/hidden-rolls?recent=true'):
+            leak = {'difficulty': 15} if 'hidden-leak' in self.broken else {}
+            return 200, {'items': [{'hidden_roll_id': h, 'status': 'rolled'} | leak for h in getattr(self, 'hidden', [])]}
         if path.endswith('/agent-session'):  # pont vers gm-agents, relié par le MJ pour consulter l'arbitre
             if method == 'POST':
                 self.linked = True
@@ -4680,6 +4715,7 @@ def test_une_campagne_starfinder_se_joue_en_meme_temps_que_la_partie_5e_avec_les
     assert 'succès critique ; 1 naturel, échec ; avantage renvoyé au MJ. 5e : avantage demandé' in rd.check_systems_roll(d)
     assert 'off-guard posé sur le pirate par le moteur de règles et vu du joueur' in rd.check_systems_conditions(d)
     assert rd.check_systems_ai_arbiter(d).endswith('module Starfinder cité (ORC), degré critical_success')
+    assert 'dé de 10 critical_success, dé de 1 failure, rien chez le joueur' in rd.check_systems_hidden_roll(d)
     assert platform.linked and platform.consulted['character_ref'] == d.games['sf']['characters']['joueur3']
     patches = [body for _, method, _, path, body in platform.calls if method == 'PATCH']
     assert patches == [{'names': {'fr': 'Kepler'}, 'gm_type': 'human', 'expected_version': 3, 'edition_id': rd.preprod.EDITION}]
@@ -4715,6 +4751,9 @@ def test_une_campagne_starfinder_se_joue_en_meme_temps_que_la_partie_5e_avec_les
     ('engine-referral', 'combat', 'au lieu d’être posé par le moteur'),
     ('arbiter-adv', 'ai_arbiter', 'au lieu de jets en mode normal seul'),
     ('arbiter-5e', 'ai_arbiter', 'règle du module non citée'),
+    ('hidden-5e', 'hidden_roll', 'au lieu de \\[critical_success'),
+    ('hidden-fallback', 'hidden_roll', 'au lieu du moteur de règles'),
+    ('hidden-leak', 'hidden_roll', 'voit la difficulté ou l'+"'"+'issue avant la révélation'),
 ])
 def test_une_regle_de_la_5e_dans_la_campagne_starfinder_fait_echouer_l_etape(broken, check, message):
     d = systems_demo(SystemsPlatform([broken]))

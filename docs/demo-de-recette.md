@@ -355,8 +355,9 @@ l'arbitre de résoudre une fouille de Nadia (`POST /consult/arbiter`, le même a
 les jets sont en mode `normal` seul, la règle `rules:module/resolution` est citée sous licence ORC et l'issue est l'un
 des quatre degrés du module (`systemes-de-regles-mj-ia`). Avec le faux fournisseur, l'arbitre lit le module puis lance
 `1d20+5` contre 15 ; avec Claude, c'est le modèle qui choisit le jet.
-Pas encore dans le passage, faute de module : les jets cachés (réussite binaire de la 5e) ; leur lot ajoutera son
-étape ici.
+Jet caché (SR-1) : le MJ lance en secret `1d20+15` contre DD 15 avec son vrai dé (`POST /hidden-rolls`, `entered`) ; l'issue
+vient du moteur de la campagne (`outcome_source: rules`) : un 10 donne `critical_success`, un 1 `failure`. Le joueur ne
+reçoit ni DD, ni issue, ni degré avant la révélation (`systemes-de-regles-jet-cache`).
 
 **Partage d'univers** (passage `partage-univers`, YVE-480, CDC Partage d'univers, monde partagé et co-création, lot 5 ;
 contrats : `docs/sharing.md`, `docs/shared-world.md` et `docs/cocreation.md` de rpg-codex, `docs/universe-co-creators.md`
