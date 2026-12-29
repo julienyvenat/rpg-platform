@@ -31,7 +31,7 @@ DEMO = {'scenario': 'scenario/phare-des-brumes',
                      for p in ('arrivee', 'garde-fous', 'taverne', 'sentier', 'porte', 'combat', 'effets-de-combat', 'butin',
                                'inventaire-de-groupe', 'vision', 'hauteur', 'xp', 'fin', 'tables-aleatoires', 'carnet',
                                'exports-pdf', 'jets-un-clic', 'carte-du-monde', 'ecran-salle', 'observateur', 'musique-generee',
-                               'chat-vocal', 'saisie-vocale', 'dessin', 'acces-rapide', 'pupitre')]}
+                               'chat-vocal', 'saisie-vocale', 'dessin', 'acces-rapide', 'systemes-de-regles', 'pupitre')]}
 
 
 def demo(**kw):
@@ -4468,3 +4468,160 @@ def test_un_ecran_de_joueur1_ferme_par_la_table_avant_la_porte_ne_laisse_pas_pas
         rd.check_quick_door(d)
     with pytest.raises(rd.Failed, match='pas de témoin'):
         rd.check_quick_secrets(d)
+
+
+# ------------------------------------------------------------------------------------------------ systèmes de règles (lot 5)
+SF_MODULE = {'available': True, 'per_turn': [{'id': 'action', 'count': 3, 'label': 'Action'},
+                                              {'id': 'reaction', 'count': 1, 'label': 'Réaction'}],
+             'modes': [{'id': 'normal'}], 'degrees': [{'id': d} for d in ('critical_failure', 'failure', 'success', 'critical_success')],
+             'saves': [{'id': 'fortitude', 'label': 'Vigueur'}, {'id': 'reflex', 'label': 'Réflexes'}, {'id': 'will', 'label': 'Volonté'}]}
+DND_MODULE = {'available': True, 'per_turn': [{'id': 'action', 'count': 1, 'label': 'Action'}, {'id': 'bonus', 'count': 1, 'label': 'Action bonus'},
+                                              {'id': 'reaction', 'count': 1, 'label': 'Réaction'}],
+              'modes': [{'id': 'normal'}, {'id': 'advantage'}, {'id': 'disadvantage'}],
+              'degrees': [{'id': 'failure'}, {'id': 'success'}], 'saves': []}
+
+
+class SystemsPlatform:
+    """Hub, rpg-rules et tables des deux campagnes (Starfinder `s-sf`, 5e `s-mj`) du passage systemes-de-regles.
+    `broken` : ce que la plateforme ferait de travers (règle de la 5e en Starfinder, système modifiable, etc.)."""
+
+    def __init__(self, broken=()):
+        self.broken, self.calls, self.conditions = set(broken), [], []
+
+    def member(self, role):
+        platform = self
+
+        class Member:
+            def api(self, method, service, path, body=None, headers=None):
+                platform.calls.append((role, method, service, path, body))
+                return platform.answer(role, method, service, path, body)
+
+            def forget(self):
+                pass
+        return Member()
+
+    def degree(self, session, action, die):
+        total = die + action['rollers'][0]['modifier']
+        if session == 's-mj' or 'kernel-5e' in self.broken:
+            return 'success' if total >= action['dc'] else 'failure', total
+        rank = 2 if total >= action['dc'] + 10 else 1 if total >= action['dc'] else 0
+        rank = rank - (die == 1) + (die == 20)
+        return ('failure', 'success', 'critical_success')[max(0, min(rank, 2))], total
+
+    def answer(self, role, method, service, path, body):
+        sf = f'codex:universe/{rd.SF_SLUG}'
+        if path.endswith('/context'):
+            return 200, {'session': {'state': 'paused' if 'pause-5e' in self.broken else 'running'}}
+        if path.startswith('/api/v1/ui/universes'):
+            return 200, {'total': 2, 'items': [{'ref': sf, 'editions': [rd.STARFINDER, rd.preprod.EDITION] if 'universe' in self.broken
+                                    else [rd.STARFINDER]},
+                                   {'ref': 'codex:universe/cote-des-brumes', 'editions': [rd.preprod.EDITION]}]}
+        if (method, path) == ('POST', '/api/v1/games'):
+            if 'campaign-5e' in self.broken:
+                return 201, {}
+            code = 'dependency_unavailable' if 'rules-down' in self.broken else 'invalid_reference'
+            return (503 if 'rules-down' in self.broken else 422), {'error': {'code': code, 'details': []}}
+        if path == '/api/v1/campaigns/c-sf':
+            if method == 'PATCH':
+                return (200, {}) if 'edition-change' in self.broken else (422, {'error': {'code': 'validation_error'}})
+            return 200, {'names': {'fr': 'Kepler'}, 'gm_type': 'human', 'version': 3, 'edition_id': rd.STARFINDER}
+        if path.startswith(f'/api/v1/editions/{rd.STARFINDER}/module'):
+            return 200, {'data': {'languages': ['en', 'fr'] if 'langues' in self.broken else ['en']},
+                         'license': ['ORC License'], 'attribution': ['Starfinder Player Core © Paizo Inc.']}
+        session = path.split('/')[4]
+        if path.endswith('/rules/module?lang=fr'):
+            module = DND_MODULE if session == 's-mj' or 'interface-5e' in self.broken else SF_MODULE
+            return 200, module
+        if path.endswith('/state'):
+            pirate = {'id': 'token/pirate', 'rules': {'conditions': [{'id': c} for c in self.conditions]}}
+            return 200, {'version': 4, 'tokens': [pirate]}
+        if path.endswith('/resolve'):
+            action = body['action']
+            roller = action['rollers'][0]
+            # Contrat de rpg-rules : champ inconnu refusé (renvoi au MJ, comme une demande mal formée).
+            if set(action) - {'kind', 'ability', 'skill', 'dc', 'rollers'} or set(roller) - {'creature', 'modifier', 'roll_mode'}:
+                return 200, {'outcome': 'gm_referral'}
+            mode = roller.get('roll_mode') or 'normal'
+            if session == 's-sf' and mode != 'normal' and 'advantage' not in self.broken:
+                return 200, {'outcome': 'gm_referral'}
+            if not body['rolls']:
+                return 200, {'outcome': 'roll_required', 'rules': {'outcome': 'roll_required', 'rolls': [
+                    {'id': 'ability_check:' + roller['creature'], 'mode': mode, 'dice': {'count': 1, 'faces': 20}}]}}
+            degree, total = self.degree(session, action, body['rolls'][0]['dice'][0])
+            effect = {'success': degree != 'failure', 'total': total} | \
+                ({} if session == 's-mj' and 'degree-5e' not in self.broken else {'degree': degree})
+            return 200, {'outcome': 'effects', 'rules': {'effects': [effect]}}
+        if path.endswith('/conditions/catalog?lang=fr'):
+            ids = ['condition/poisoned', 'condition/prone'] if session == 's-mj' else ['condition/off-guard', 'condition/prone']
+            return 200, {'conditions': [{'id': i} for i in ids + (['condition/poisoned'] if 'catalog' in self.broken else [])]}
+        if path.endswith('/conditions'):
+            if body.get('manual') and 'manual' not in self.broken:
+                self.conditions.append(body['condition'])
+            return 200, {'outcome': 'gm_referral'}
+        raise AssertionError((role, method, service, path))
+
+
+def systems_demo(platform):
+    d = demo()
+    d.slugs = {'mj': 'cote-des-brumes'}
+    d.team = {role: platform.member(role) for role in ('meneur-sf', 'mj', 'joueur1', 'joueur3')}
+    d.games['sf'] = {'session': 's-sf', 'campaign': 'campaign/c-sf', 'gm': 'meneur-sf', 'players': ['joueur3'],
+                     'characters': {}, 'tokens': {'joueur3': 'token/nadia', rd.SF_PIRATE['id']: 'token/pirate'}}
+    d.games['mj'] = {'session': 's-mj', 'gm': 'mj', 'players': ['joueur1'], 'characters': {}, 'tokens': {'joueur1': 'token/j1'}}
+    d.present = lambda game: None
+    return d
+
+
+def test_une_campagne_starfinder_se_joue_en_meme_temps_que_la_partie_5e_avec_les_regles_de_son_module():
+    """Systèmes de règles multiples, lot 5 : choix du système gardé, interface, degrés de réussite et états de chaque
+    module, les deux parties en cours."""
+    platform = SystemsPlatform()
+    d = systems_demo(platform)
+    assert 'la 5e refusée dans cet univers (invalid_reference), système gardé' in rd.check_systems_choice(d)
+    assert rd.check_systems_interface(d).startswith('en même temps : Starfinder, trois actions et une réaction')
+    assert 'succès critique ; 1 naturel, échec ; avantage renvoyé au MJ. 5e : avantage demandé' in rd.check_systems_roll(d)
+    assert 'off-guard posé sur le pirate à la main par le MJ' in rd.check_systems_conditions(d)
+    patches = [body for _, method, _, path, body in platform.calls if method == 'PATCH']
+    assert patches == [{'names': {'fr': 'Kepler'}, 'gm_type': 'human', 'expected_version': 3, 'edition_id': rd.preprod.EDITION}]
+    faces = {(path.split('/')[4], role, body['rolls'][0]['dice'][0]) for role, _, _, path, body in platform.calls
+             if path.endswith('/resolve') and body['rolls']}
+    # Même jet dans les deux campagnes, chacun par son MJ : un dé de 10 à 19, puis le 1 naturel.
+    assert {(session, role) for session, role, _ in faces} == {('s-sf', 'meneur-sf'), ('s-mj', 'mj')}
+    assert sorted(face for session, _, face in faces if session == 's-sf')[0] == 1 and len(faces) == 4
+
+
+@pytest.mark.parametrize('broken, check, message', [
+    ('universe', 'choice', 'systèmes de Station Kepler'),
+    ('campaign-5e', 'choice', 'campagne en 5e a été créée'),
+    ('edition-change', 'choice', 'système de la campagne changé'),
+    ('langues', 'choice', 'langue signalée'),
+    ('interface-5e', 'interface', 'table de la campagne Starfinder'),
+    ('kernel-5e', 'roll', r'Starfinder, \+15 contre DD 15'),
+    ('advantage', 'roll', 'avec avantage'),
+    ('rules-down', 'choice', 'au lieu du refus invalid_reference'),
+    ('pause-5e', 'interface', 'au lieu de continuer'),
+    ('degree-5e', 'roll', 'sans degré'),
+    ('catalog', 'conditions', 'empoisonné True'),
+    ('manual', 'conditions', 'absent du pion du pirate'),
+])
+def test_une_regle_de_la_5e_dans_la_campagne_starfinder_fait_echouer_l_etape(broken, check, message):
+    d = systems_demo(SystemsPlatform([broken]))
+    with pytest.raises(rd.Failed, match=message):
+        getattr(rd, 'check_systems_' + check)(d)
+
+
+def test_l_avantage_se_demande_par_le_roll_mode_du_lanceur_et_la_5e_le_prend():
+    """Témoin du refus Starfinder : la même demande, bien formée, est prise avec avantage par la 5e."""
+    platform = SystemsPlatform()
+    rd.check_systems_roll(systems_demo(platform))
+    asked = [(path.split('/')[4], body['action']['rollers'][0]) for _, _, _, path, body in platform.calls
+             if path.endswith('/resolve') and body['action']['rollers'][0].get('roll_mode')]
+    assert [session for session, _ in asked] == ['s-mj', 's-sf']
+    assert all(roller['roll_mode'] == 'advantage' and 'mode' not in roller for _, roller in asked)
+
+
+def test_sans_la_partie_5e_en_cours_le_passage_echoue():
+    d = systems_demo(SystemsPlatform())
+    del d.games['mj']
+    with pytest.raises(rd.Failed, match='doit se jouer en même temps'):
+        rd.check_systems_interface(d)

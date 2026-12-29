@@ -434,6 +434,15 @@ def test_verify_accepts_what_the_two_click_demo_leaves_behind(tmp_path):
     assert preprod.verify(tmp_path, preprod.Platform(DOMAIN, stack), query_for(stack), out=lines.append) == 0, lines
 
 
+def test_verify_accepts_the_starfinder_universe_of_the_acceptance_demo(tmp_path):
+    """Station Kepler, univers de test de la campagne Starfinder 2e (passage systemes-de-regles), créé par la démo de
+    recette à sa première exécution : présent ou non, ce n'est pas une vraie donnée (YVE-473)."""
+    stack = seeded(tmp_path)
+    stack.universes['universe/station-kepler'] = 'preprod-hote'
+    lines = []
+    assert preprod.verify(tmp_path, preprod.Platform(DOMAIN, stack), query_for(stack), out=lines.append) == 0, lines
+
+
 def test_verify_still_fails_on_a_real_universe_named_like_a_demo(tmp_path):
     stack = seeded(tmp_path)
     stack.universes['universe/demo-de-julien'] = 'julien'
