@@ -4495,6 +4495,9 @@ class SystemsPlatform:
             def api(self, method, service, path, body=None, headers=None):
                 platform.calls.append((role, method, service, path, body))
                 return platform.answer(role, method, service, path, body)
+
+            def forget(self):
+                pass
         return Member()
 
     def degree(self, session, action, die):
@@ -4507,12 +4510,17 @@ class SystemsPlatform:
 
     def answer(self, role, method, service, path, body):
         sf = f'codex:universe/{rd.SF_SLUG}'
+        if path.endswith('/context'):
+            return 200, {'session': {'state': 'paused' if 'pause-5e' in self.broken else 'running'}}
         if path.startswith('/api/v1/ui/universes'):
-            return 200, {'items': [{'ref': sf, 'editions': [rd.STARFINDER, rd.preprod.EDITION] if 'universe' in self.broken
+            return 200, {'total': 2, 'items': [{'ref': sf, 'editions': [rd.STARFINDER, rd.preprod.EDITION] if 'universe' in self.broken
                                     else [rd.STARFINDER]},
                                    {'ref': 'codex:universe/cote-des-brumes', 'editions': [rd.preprod.EDITION]}]}
         if (method, path) == ('POST', '/api/v1/games'):
-            return (201, {}) if 'campaign-5e' in self.broken else (422, {'error': {'code': 'validation_error'}})
+            if 'campaign-5e' in self.broken:
+                return 201, {}
+            code = 'dependency_unavailable' if 'rules-down' in self.broken else 'invalid_reference'
+            return (503 if 'rules-down' in self.broken else 422), {'error': {'code': code, 'details': []}}
         if path == '/api/v1/campaigns/c-sf':
             if method == 'PATCH':
                 return (200, {}) if 'edition-change' in self.broken else (422, {'error': {'code': 'validation_error'}})
@@ -4529,13 +4537,19 @@ class SystemsPlatform:
             return 200, {'version': 4, 'tokens': [pirate]}
         if path.endswith('/resolve'):
             action = body['action']
-            if session == 's-sf' and action.get('mode') == 'advantage' and 'advantage' not in self.broken:
+            roller = action['rollers'][0]
+            # Contrat de rpg-rules : champ inconnu refusé (renvoi au MJ, comme une demande mal formée).
+            if set(action) - {'kind', 'ability', 'skill', 'dc', 'rollers'} or set(roller) - {'creature', 'modifier', 'roll_mode'}:
+                return 200, {'outcome': 'gm_referral'}
+            mode = roller.get('roll_mode') or 'normal'
+            if session == 's-sf' and mode != 'normal' and 'advantage' not in self.broken:
                 return 200, {'outcome': 'gm_referral'}
             if not body['rolls']:
                 return 200, {'outcome': 'roll_required', 'rules': {'outcome': 'roll_required', 'rolls': [
-                    {'id': 'ability_check:' + action['rollers'][0]['creature'], 'dice': {'count': 1, 'faces': 20}}]}}
+                    {'id': 'ability_check:' + roller['creature'], 'mode': mode, 'dice': {'count': 1, 'faces': 20}}]}}
             degree, total = self.degree(session, action, body['rolls'][0]['dice'][0])
-            effect = {'success': degree != 'failure', 'total': total} | ({} if session == 's-mj' else {'degree': degree})
+            effect = {'success': degree != 'failure', 'total': total} | \
+                ({} if session == 's-mj' and 'degree-5e' not in self.broken else {'degree': degree})
             return 200, {'outcome': 'effects', 'rules': {'effects': [effect]}}
         if path.endswith('/conditions/catalog?lang=fr'):
             ids = ['condition/poisoned', 'condition/prone'] if session == 's-mj' else ['condition/off-guard', 'condition/prone']
@@ -4563,9 +4577,9 @@ def test_une_campagne_starfinder_se_joue_en_meme_temps_que_la_partie_5e_avec_les
     module, les deux parties en cours."""
     platform = SystemsPlatform()
     d = systems_demo(platform)
-    assert 'la 5e refusée dans cet univers (HTTP 422), système gardé' in rd.check_systems_choice(d)
+    assert 'la 5e refusée dans cet univers (invalid_reference), système gardé' in rd.check_systems_choice(d)
     assert rd.check_systems_interface(d).startswith('en même temps : Starfinder, trois actions et une réaction')
-    assert 'succès critique ; 1 naturel, échec ; avantage renvoyé au MJ. 5e : réussite dans les deux cas' in rd.check_systems_roll(d)
+    assert 'succès critique ; 1 naturel, échec ; avantage renvoyé au MJ. 5e : avantage demandé' in rd.check_systems_roll(d)
     assert 'off-guard posé sur le pirate à la main par le MJ' in rd.check_systems_conditions(d)
     patches = [body for _, method, _, path, body in platform.calls if method == 'PATCH']
     assert patches == [{'names': {'fr': 'Kepler'}, 'gm_type': 'human', 'expected_version': 3, 'edition_id': rd.preprod.EDITION}]
@@ -4584,6 +4598,9 @@ def test_une_campagne_starfinder_se_joue_en_meme_temps_que_la_partie_5e_avec_les
     ('interface-5e', 'interface', 'table de la campagne Starfinder'),
     ('kernel-5e', 'roll', r'Starfinder, \+15 contre DD 15'),
     ('advantage', 'roll', 'avec avantage'),
+    ('rules-down', 'choice', 'au lieu du refus invalid_reference'),
+    ('pause-5e', 'interface', 'au lieu de continuer'),
+    ('degree-5e', 'roll', 'sans degré'),
     ('catalog', 'conditions', 'empoisonné True'),
     ('manual', 'conditions', 'absent du pion du pirate'),
 ])
@@ -4591,6 +4608,16 @@ def test_une_regle_de_la_5e_dans_la_campagne_starfinder_fait_echouer_l_etape(bro
     d = systems_demo(SystemsPlatform([broken]))
     with pytest.raises(rd.Failed, match=message):
         getattr(rd, 'check_systems_' + check)(d)
+
+
+def test_l_avantage_se_demande_par_le_roll_mode_du_lanceur_et_la_5e_le_prend():
+    """Témoin du refus Starfinder : la même demande, bien formée, est prise avec avantage par la 5e."""
+    platform = SystemsPlatform()
+    rd.check_systems_roll(systems_demo(platform))
+    asked = [(path.split('/')[4], body['action']['rollers'][0]) for _, _, _, path, body in platform.calls
+             if path.endswith('/resolve') and body['action']['rollers'][0].get('roll_mode')]
+    assert [session for session, _ in asked] == ['s-mj', 's-sf']
+    assert all(roller['roll_mode'] == 'advantage' and 'mode' not in roller for _, roller in asked)
 
 
 def test_sans_la_partie_5e_en_cours_le_passage_echoue():

@@ -323,16 +323,20 @@ contrats : `docs/systemes-de-regles.md` et `docs/starfinder-2e.md` de rpg-rules,
 campagne Starfinder 2e dans un univers de science-fiction, « Station Kepler » (`universe/station-kepler`, univers de test
 créé par la démo s'il manque, avec son scénario « Panne sur Kepler » et un pirate du vide ; `preprod verify` l'admet),
 menée par `meneur-sf` (l'hôte en préprod, dave en local) avec joueur3 et la mécanicienne Nadia Orsel, **pendant** la
-partie 5e du MJ simulé, laissée en cours par les passages précédents : un MJ humain ne mène qu'une partie active
-(ART-10). Starfinder n'a pas encore de création de personnage : la fiche de Nadia est en texte seul (R-4).
+partie 5e du MJ simulé, laissée en cours par les passages précédents (lancée par le passage s'ils sont désactivés,
+séance vérifiée `running` à chaque étape) : un MJ humain ne mène qu'une partie active (ART-10) ; en préprod, les parties
+au MJ humain de l'hôte (parcours, observateur) sont mises en pause au démarrage, comme le propose le salon. Starfinder n'a pas encore de création de personnage : la fiche de Nadia est en texte seul (R-4).
 Au hub, Station Kepler se joue avec Starfinder 2e, la Côte des Brumes avec la 5e ; la campagne est créée en Starfinder 2e,
-une partie en 5e est refusée dans cet univers, `PATCH` de la campagne avec un autre `edition_id` refusé et le système
-relu inchangé ; le module de rpg-rules donne sa licence ORC, son attribution et la langue `en` seule
+une partie en 5e est refusée dans cet univers (422 `invalid_reference`, pas un service injoignable) ; la campagne n'a
+aucun champ pour changer de système (une modification qui porte `edition_id` est refusée) et le système relu reste
+Starfinder ; le module de rpg-rules donne sa licence ORC, son attribution et la langue `en` seule
 (`systemes-de-regles-choix`). Les deux tables lisent chacune le module de sa campagne : trois actions et une réaction,
 quatre degrés, mode `normal` seul, Vigueur, Réflexes, Volonté d'un côté ; action, action bonus, réaction, avantage et
 deux issues de l'autre (`systemes-de-regles-interface`). Acrobaties +15 contre DD 15, joué par chaque MJ avec le dé du
 joueur : en Starfinder, un dé de 10 à 19 donne un succès critique (DD + 10) et un 1 naturel un échec (un degré de moins) ;
-avec avantage, le jet est renvoyé au MJ ; en 5e, les deux sont une réussite (`systemes-de-regles-jet`). Les états
+demandé avec avantage (`roll_mode` du lanceur), le jet est renvoyé au MJ, alors que la même demande est prise avec
+avantage par la 5e (témoin d'une demande bien formée) ; en 5e, les deux jets sont une réussite, sans degré
+(`systemes-de-regles-jet`). Les états
 viennent du module : `condition/off-guard` en Starfinder, sans `condition/poisoned`, et l'inverse en 5e ; « off-guard »
 est posé sur le pirate et vu de joueur3. Le moteur Starfinder renvoie encore la pose d'un état au MJ
 (`unsupported_action`) : le MJ le pose alors à la main (`manual`, CDC États § 7) ; l'étape dit quel chemin a servi

@@ -70,7 +70,8 @@ LOCAL_USERS = {'hote': 'admin', 'mj': 'admin', 'joueur1': 'alice', 'joueur2': 'b
 # Quatre joueurs pour le parcours du nouvel hôte : la préprod n'a que trois comptes de joueur, le MJ fait le quatrième.
 # Observateurs (passage observateur) : deux comptes du hub qui ne sont pas de la partie de l'hôte qu'ils regardent.
 # Meneur de la campagne Starfinder (passage systemes-de-regles) : un MJ humain ne mène qu'une partie active (ART-10),
-# celle en 5e du MJ simulé continue en même temps ; l'hôte en préprod (sa partie au MJ IA ne compte pas), dave en local.
+# celle en 5e du MJ simulé continue en même temps. L'hôte en préprod : ses parties au MJ humain des passages précédents
+# (parcours, observateur) sont mises en pause au démarrage, comme le propose le salon ; dave en local.
 PREPROD_USERS = {'hote': preprod.HOTE, 'mj': preprod.MJ, 'joueur1': preprod.JOUEURS[0], 'joueur2': preprod.JOUEURS[1],
                  'joueur3': preprod.JOUEURS[2], 'joueur4': preprod.MJ,
                  'observateur1': preprod.JOUEURS[2], 'observateur2': preprod.MJ, 'meneur-sf': preprod.HOTE}
@@ -5148,7 +5149,10 @@ SF_BONUS = 15
 
 def setup_rules_systems(d):
     """Univers Station Kepler (Starfinder 2e) avec son scénario et son pirate, partie au MJ humain lancée, carte et pions
-    posés. La partie 5e du MJ simulé est celle du passage précédent, toujours en cours."""
+    posés. La partie 5e du MJ simulé est celle des passages précédents, toujours en cours ; lancée ici s'ils sont
+    désactivés."""
+    if 'mj' not in d.games:
+        setup_human(d)
     gm, slug, base = 'meneur-sf', SF_SLUG, f'/api/v1/universes/{SF_SLUG}'
     status, _ = d.team[gm].api('GET', 'codex', base)
     if status == 404:
@@ -5174,22 +5178,36 @@ def setup_rules_systems(d):
 
 
 def dnd_game(d):
-    """Partie 5e du MJ simulé, en cours pendant le passage (lancée par la mise en place « mj »)."""
+    """Partie 5e du MJ simulé, en cours pendant le passage (CDC § 5 : l'autre campagne continue)."""
     if 'mj' not in d.games:
         raise Failed('partie 5e du MJ simulé absente : la campagne Starfinder doit se jouer en même temps')
+    g = d.games['mj']
+    d.team[g['gm']].forget()  # le jeton porte la campagne de la partie
+    state = d.call(g['gm'], 'GET', 'hub', f"/api/v1/sessions/{g['session']}/context", what='séance 5e')['session']['state']
+    if state != 'running':
+        raise Failed(f'partie 5e du MJ simulé {state}, au lieu de continuer pendant la campagne Starfinder')
     d.present('mj')
-    return d.games['mj']
+    return g
+
+
+def universe_editions(d, role):
+    """Systèmes de chaque univers que `role` voit au hub (choix de l'univers d'une nouvelle partie), toutes les pages."""
+    items = []
+    while True:
+        page = d.call(role, 'GET', 'hub', f'/api/v1/ui/universes?limit=200&offset={len(items)}', what='univers du hub')
+        items += page.get('items') or []
+        if not page.get('items') or len(items) >= page.get('total', 0):
+            return {u['ref']: u.get('editions') for u in items}
 
 
 def check_systems_choice(d):
     """SR-6, SR-7 : chaque univers donne ses systèmes, la campagne prend l'un d'eux à sa création et le garde ; un système
     absent de l'univers est refusé. Licence ORC et langue du module affichables (§ 7)."""
     gm, g = 'meneur-sf', d.games['sf']
-    listed = {u['ref']: u.get('editions') for u in d.call(gm, 'GET', 'hub', '/api/v1/ui/universes?limit=200')['items']}
+    listed = universe_editions(d, gm)
     if listed.get(f'codex:universe/{SF_SLUG}') != [STARFINDER]:
         raise Failed(f"systèmes de Station Kepler au hub : {listed.get(f'codex:universe/{SF_SLUG}')}")
-    mine = d.call('mj', 'GET', 'hub', '/api/v1/ui/universes?limit=200')['items']
-    dnd = next((u.get('editions') for u in mine if u['ref'] == f"codex:universe/{d.slugs['mj']}"), None)
+    dnd = universe_editions(d, 'mj').get(f"codex:universe/{d.slugs['mj']}")
     if dnd != [preprod.EDITION]:
         raise Failed(f'systèmes de la Côte des Brumes au hub : {dnd}')
     status, value = d.team[gm].api('POST', 'hub', '/api/v1/games', {
@@ -5197,20 +5215,25 @@ def check_systems_choice(d):
         'expected_players': 1, 'lang': 'fr', 'scenario': SF_GAME})
     if status in (200, 201):
         raise Failed('une campagne en 5e a été créée dans Station Kepler, qui ne se joue qu’avec Starfinder 2e')
+    code = error_code(value) or ((value or {}).get('error') or {}).get('code')
+    if (status, code) != (422, 'invalid_reference'):  # le refus du hub, pas un service injoignable
+        raise Failed(f'campagne en 5e dans Station Kepler : HTTP {status}{reason(value)}, au lieu du refus invalid_reference')
+    # La campagne n'a aucun champ pour changer de système : une modification qui en porte un est refusée, et le système
+    # relu reste celui de la création.
     path = '/api/v1/campaigns/' + g['campaign'].split('/', 1)[1]
     campaign = d.call(gm, 'GET', 'hub', path, what='campagne Starfinder')
-    status, _ = d.team[gm].api('PATCH', 'hub', path, {'names': campaign['names'], 'gm_type': campaign['gm_type'],
+    patched, _ = d.team[gm].api('PATCH', 'hub', path, {'names': campaign['names'], 'gm_type': campaign['gm_type'],
                                                       'expected_version': campaign['version'], 'edition_id': preprod.EDITION})
     after = d.call(gm, 'GET', 'hub', path, what='campagne Starfinder relue')['edition_id']
-    if status in (200, 201) or after != STARFINDER:
-        raise Failed(f'système de la campagne changé en cours de campagne (HTTP {status}, maintenant {after})')
+    if patched in (200, 201) or after != STARFINDER:
+        raise Failed(f'système de la campagne changé en cours de campagne (HTTP {patched}, maintenant {after})')
     module = d.call(gm, 'GET', 'rules', f'/api/v1/editions/{STARFINDER}/module?lang=fr', what='module Starfinder')
     languages = (module.get('data') or {}).get('languages')  # enveloppe de rpg-rules : licence à côté des données
     if 'ORC' not in json.dumps(module.get('license')) or not module.get('attribution') or languages != ['en']:
         raise Failed(f"module Starfinder sans licence ORC, attribution ou langue signalée : licence "
                      f"{json.dumps(module.get('license'), ensure_ascii=False)[:200]}, langues {languages}")
     return (f'Station Kepler se joue en Starfinder 2e, la Côte des Brumes en 5e ; campagne créée en Starfinder 2e, la 5e '
-            f'refusée dans cet univers (HTTP {status}), système gardé ; licence ORC, module en anglais signalé')
+            f'refusée dans cet univers ({code}), système gardé ; licence ORC, module en anglais signalé')
 
 
 def module_of(d, game, role):
@@ -5243,15 +5266,27 @@ def check_systems_interface(d):
             '5e, action, action bonus et réaction, avantage proposé')
 
 
-def degree_of(d, game, token, low, high, mode=None):
+def acrobatics(token, **roller):
+    return SF_CHECK | {'rollers': [{'creature': token, 'modifier': SF_BONUS, **roller}]}
+
+
+def degree_of(d, game, token, low, high):
     """Jet d'Acrobaties du personnage (+15 contre DD 15) joué par le MJ avec le dé du joueur : l'effet du moteur."""
-    action = SF_CHECK | {'rollers': [{'creature': token, 'modifier': SF_BONUS}]} | ({'mode': mode} if mode else {})
+    action = acrobatics(token)
     answer = with_dice(d, game, d.games[game]['gm'], '/resolve', {'action': action, 'lang': 'fr'}, 'jet d’Acrobaties',
                        {'ability_check': (low, high)})
     effects = (answer.get('rules') or {}).get('effects') or []
     if answer.get('outcome') != 'effects' or not effects:
         return answer.get('outcome'), None
     return effects[0].get('degree') or ('success' if effects[0].get('success') else 'failure'), effects[0]
+
+
+def with_advantage(d, game, token):
+    """Le même jet demandé avec avantage (`roll_mode` du lanceur, contrat de rpg-rules), sans dés : la réponse."""
+    version = d.table(game, d.games[game]['gm'], 'GET', '/state')['version']
+    return d.table(game, d.games[game]['gm'], 'POST', '/resolve', {
+        'operation_id': str(uuid4()), 'expected_version': version, 'action': acrobatics(token, roll_mode='advantage'),
+        'lang': 'fr', 'dice': 'manual', 'rolls': []}, what='jet d’Acrobaties avec avantage')
 
 
 def check_systems_roll(d):
@@ -5264,15 +5299,22 @@ def check_systems_roll(d):
     if (high, low) != ('critical_success', 'failure'):
         raise Failed(f'Starfinder, +15 contre DD 15 : {high} au dé de 10 à 19 (attendu critical_success), {low} sur un 1 '
                      'naturel (attendu failure)')
-    refused, _ = degree_of(d, 'sf', token, 10, 19, mode='advantage')
+    # Témoin : la même demande est bien formée, la 5e la prend avec avantage ; Starfinder la renvoie au MJ.
+    five_token = dnd['tokens'][dnd['players'][0]]
+    asked = pending(with_advantage(d, 'mj', five_token))
+    if [r.get('mode') for r in asked] != ['advantage']:
+        raise Failed(f'5e : le jet avec avantage n’est pas demandé avec avantage ({[r.get("mode") for r in asked]})')
+    refused = with_advantage(d, 'sf', token).get('outcome')
     if refused != 'gm_referral':
         raise Failed(f'Starfinder : un jet avec avantage a donné {refused}, au lieu d’être renvoyé au MJ')
-    five, _ = degree_of(d, 'mj', dnd['tokens'][dnd['players'][0]], 10, 19)
-    five_low, _ = degree_of(d, 'mj', dnd['tokens'][dnd['players'][0]], 1, 1)
-    if (five, five_low) != ('success', 'success'):
-        raise Failed(f'5e, même jet : {five} au dé de 10 à 19, {five_low} sur un 1 naturel (attendu : réussite, sans degré)')
+    five, five_effect = degree_of(d, 'mj', five_token, 10, 19)
+    five_low, five_low_effect = degree_of(d, 'mj', five_token, 1, 1)
+    degrees = [e.get('degree') for e in (five_effect, five_low_effect) if e and e.get('degree')]
+    if (five, five_low) != ('success', 'success') or degrees:
+        raise Failed(f'5e, même jet : {five} au dé de 10 à 19, {five_low} sur un 1 naturel, degrés {degrees} '
+                     '(attendu : réussite, sans degré)')
     return (f"Starfinder : {effect['total']} contre DD 15, succès critique ; 1 naturel, échec ; avantage renvoyé au MJ. "
-            '5e : réussite dans les deux cas')
+            '5e : avantage demandé, réussite dans les deux cas, sans degré')
 
 
 def condition_ids(d, game, role):
