@@ -5119,7 +5119,8 @@ def check_quick_phone(d):
 # CDC « Systèmes de règles multiples » : une campagne Starfinder 2e, dans un univers de science-fiction, menée en même
 # temps que la partie 5e du MJ simulé (Côte des Brumes). L'univers est un univers de test de la recette
 # (preprod.RECETTE_UNIVERSES), créé par son meneur s'il manque ; ses fiches, avant la partie (une campagne lit la version
-# de l'univers prise à sa création). Starfinder n'a pas encore de création de personnage : fiche en texte seul (R-4).
+# de l'univers prise à sa création). Nadia est un prêt-à-jouer à règles : rpg-characters calcule sa fiche depuis la facette
+# `character_creation` du module Starfinder (YVE-505).
 STARFINDER = 'sf2e-player-core'
 SF_SLUG = 'station-kepler'
 SF_UNIVERSE = {'name': {'fr': 'Station Kepler', 'en': 'Kepler Station'},
@@ -5133,11 +5134,15 @@ SF_SCENARIO = {'id': SF_SCENARIO_ID, 'type': 'scenario', 'visibility': 'gm',
                         'pregens': [{'id': 'mecanicienne', 'name': {'fr': 'Nadia Orsel', 'en': 'Nadia Orsel'},
                                      'summary': {'fr': 'Mécanicienne de bord, agile et débrouillarde.',
                                                  'en': 'Ship mechanic, nimble and resourceful.'},
+                                     'class_ref': 'class/operative', 'ancestry_ref': 'ancestry/human',
+                                     'background_ref': 'background/bounty-hunter',
                                      'text_sheet': {'fr': 'Mécanicienne de bord. Acrobaties et Informatique entraînées.',
                                                     'en': 'Ship mechanic. Trained in Acrobatics and Computers.'}}]}}
 SF_PIRATE = {'id': 'npc/pirate-du-vide', 'type': 'npc', 'visibility': 'gm',
              'name': {'fr': 'Pirate du vide', 'en': 'Void pirate'}, 'data': {}}
 SF_GAME = {'id': 'codex:' + SF_SCENARIO_ID, 'name': 'Panne sur Kepler'}
+# Noms anglais (licence ORC, anglais seul) que la fiche de Nadia doit montrer, par référence du module.
+SF_NAMES = {'class/operative': 'Operative', 'ancestry/human': 'Human', 'background/bounty-hunter': 'Bounty Hunter'}
 SF_PLAYER = 'joueur3'
 SF_CONDITION, DND_CONDITION = 'condition/off-guard', 'condition/poisoned'  # propre à chaque système
 # Jet d'Acrobaties joué dans les deux campagnes : +15 contre DD 15. Starfinder : 25 ou plus est un succès critique
@@ -5162,6 +5167,11 @@ def setup_rules_systems(d):
     for entity in (SF_SCENARIO, SF_PIRATE):
         status, _ = d.team[gm].api('POST', 'codex', f'{base}/entities', {'universe_id': 'universe/' + slug, **entity})
         expect(status, (201, 409), f"fiche {entity['id']} de Station Kepler")  # 409 : déjà là (exécution précédente)
+    # Un scénario semé avant YVE-505 a un prêt-à-jouer en texte seul : il reçoit le profil à règles.
+    current = d.call(gm, 'GET', 'codex', f'{base}/entities/{SF_SCENARIO_ID}?view=bilingual', what='scénario de Kepler')
+    if (current.get('data') or {}).get('pregens') != SF_SCENARIO['data']['pregens']:
+        d.call(gm, 'PATCH', 'codex', f'{base}/entities/{SF_SCENARIO_ID}', {
+            'expected_revision': current['revision'], 'data': SF_SCENARIO['data']}, what='prêt-à-jouer à règles de Kepler')
     d.games['sf'] = d.open_game(gm, 'human', [SF_PLAYER], slug, edition=STARFINDER, scenario=SF_GAME,
                                 pregens=('mecanicienne',))
     d.start_game('sf', 'human')
@@ -5234,6 +5244,39 @@ def check_systems_choice(d):
                      f"{json.dumps(module.get('license'), ensure_ascii=False)[:200]}, langues {languages}")
     return (f'Station Kepler se joue en Starfinder 2e, la Côte des Brumes en 5e ; campagne créée en Starfinder 2e, la 5e '
             f'refusée dans cet univers ({code}), système gardé ; licence ORC, module en anglais signalé')
+
+
+def check_systems_sheet(d):
+    """YVE-505 (SR-1, SR-3) : Nadia est une fiche Starfinder à règles calculée par le module, plus une fiche en texte
+    seul : bons noms, Perception, sauvegardes, PV, CA, et le bloc `combat` que lit la table (initiative = Perception,
+    vitesse), sous licence ORC."""
+    ident = d.games['sf']['characters'][SF_PLAYER].split('/')[-1]
+    sheet = d.call(SF_PLAYER, 'GET', 'characters', f'/api/v1/characters/{ident}', what='fiche de Nadia')
+    data, derived, combat = sheet.get('data') or {}, sheet.get('derived') or {}, sheet.get('combat') or {}
+    if sheet.get('sheet_mode') != 'rules' or not str(sheet.get('adapter_version')).startswith('module-') \
+            or 'module_choices' not in data:
+        raise Failed(f"fiche de Nadia : {sheet.get('sheet_mode')}, adaptateur {sheet.get('adapter_version')}, au lieu "
+                     'd’une fiche à règles calculée par le module Starfinder')
+    names, chosen = derived.get('names') or {}, set(data['module_choices'].values()) - {None}
+    wrong = {ref: names.get(ref) for ref, name in SF_NAMES.items() if ref not in chosen or names.get(ref) != name}
+    if wrong or derived.get('level') != 1:
+        raise Failed(f"fiche de Nadia : noms {wrong}, niveau {derived.get('level')}")
+    saves = derived.get('saves') or {}
+    values = [derived.get(key) for key in ('perception', 'hp_max', 'armor_class', 'speed_ft')] + [saves.get(s) for s in
+                                                                                                ('fortitude', 'reflex', 'will')]
+    if any(type(value) is not int for value in values):
+        raise Failed(f'fiche de Nadia : Perception, PV, CA, vitesse et sauvegardes {values}, une valeur non calculée')
+    sources = combat.get('sources') or {}
+    if (combat.get('schema_version') != '1' or combat.get('edition_id') != STARFINDER
+            or combat.get('initiative_bonus') != derived['perception'] or combat.get('walk_speed_ft') != derived['speed_ft']
+            or sources.get('license') != 'ORC' or 'Paizo' not in str(sources.get('attribution'))):
+        raise Failed(f"bloc combat de Nadia : initiative {combat.get('initiative_bonus')}, vitesse "
+                     f"{combat.get('walk_speed_ft')}, licence {sources.get('license')}, au lieu de la Perception "
+                     f"{derived['perception']}, de la vitesse {derived['speed_ft']} et de la licence ORC")
+    perception, hp, ac, speed, fortitude, reflex, will = values
+    return (f"Nadia, {names['class/operative']} {names['ancestry/human']} ({names['background/bounty-hunter']}) niveau 1 "
+            f"calculée par le module : Perception {perception:+d}, Vigueur {fortitude:+d}, Réflexes {reflex:+d}, Volonté "
+            f"{will:+d}, PV {hp}, CA {ac} ; combat : initiative {perception:+d}, vitesse {speed} pi, licence ORC")
 
 
 def module_of(d, game, role):
@@ -5499,6 +5542,7 @@ CHECKS = {
     'acces-rapide-secrets': ('mj', 'mj', check_quick_secrets),
     'acces-rapide-telephone': ('mj', 'mj', check_quick_phone),
     'systemes-de-regles-choix': ('systemes', 'sf', check_systems_choice),
+    'systemes-de-regles-fiche': ('systemes', 'sf', check_systems_sheet),
     'systemes-de-regles-interface': ('systemes', 'sf', check_systems_interface),
     'systemes-de-regles-jet': ('systemes', 'sf', check_systems_roll),
     'systemes-de-regles-etats': ('systemes', 'sf', check_systems_conditions),

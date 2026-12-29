@@ -325,7 +325,11 @@ créé par la démo s'il manque, avec son scénario « Panne sur Kepler » et un
 menée par `meneur-sf` (l'hôte en préprod, dave en local) avec joueur3 et la mécanicienne Nadia Orsel, **pendant** la
 partie 5e du MJ simulé, laissée en cours par les passages précédents (lancée par le passage s'ils sont désactivés,
 séance vérifiée `running` à chaque étape) : un MJ humain ne mène qu'une partie active (ART-10) ; en préprod, les parties
-au MJ humain de l'hôte (parcours, observateur) sont mises en pause au démarrage, comme le propose le salon. Starfinder n'a pas encore de création de personnage : la fiche de Nadia est en texte seul (R-4).
+au MJ humain de l'hôte (parcours, observateur) sont mises en pause au démarrage, comme le propose le salon. Nadia est un
+prêt-à-jouer à règles (classe, ascendance, historique dans le scénario ; un scénario semé avant reçoit ce profil) : sa
+fiche est calculée par rpg-characters depuis la facette `character_creation` du module, avec les noms anglais
+(Operative, Human, Bounty Hunter), Perception, sauvegardes, PV et CA, et un bloc de combat (initiative = Perception,
+vitesse) sous licence ORC (`systemes-de-regles-fiche`, YVE-505).
 Au hub, Station Kepler se joue avec Starfinder 2e, la Côte des Brumes avec la 5e ; la campagne est créée en Starfinder 2e,
 une partie en 5e est refusée dans cet univers (422 `invalid_reference`, pas un service injoignable) ; la campagne n'a
 aucun champ pour changer de système (une modification qui porte `edition_id` est refusée) et le système relu reste
@@ -346,8 +350,8 @@ l'arbitre de résoudre une fouille de Nadia (`POST /consult/arbiter`, le même a
 les jets sont en mode `normal` seul, la règle `rules:module/resolution` est citée sous licence ORC et l'issue est l'un
 des quatre degrés du module (`systemes-de-regles-mj-ia`). Avec le faux fournisseur, l'arbitre lit le module puis lance
 `1d20+5` contre 15 ; avec Claude, c'est le modèle qui choisit le jet.
-Pas encore dans le passage, faute de module : le combat Starfinder (initiative et vitesse viennent de la fiche ou du
-bloc de statistiques, que ni une fiche en texte seul ni un PNJ Starfinder n'ont) et les jets cachés (réussite binaire de
+Pas encore dans le passage, faute de module : le combat Starfinder (la fiche de Nadia donne désormais son initiative et
+sa vitesse, mais aucun PNJ Starfinder n'a encore de bloc de statistiques) et les jets cachés (réussite binaire de
 la 5e) ; leurs lots ajouteront leurs étapes ici.
 
 ## Nouvel hôte de bout en bout (lot 7)

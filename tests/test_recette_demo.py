@@ -4528,6 +4528,8 @@ class SystemsPlatform:
             if method == 'PATCH':
                 return (200, {}) if 'edition-change' in self.broken else (422, {'error': {'code': 'validation_error'}})
             return 200, {'names': {'fr': 'Kepler'}, 'gm_type': 'human', 'version': 3, 'edition_id': rd.STARFINDER}
+        if path == '/api/v1/characters/' + '0' * 8 + '-0000-0000-0000-' + '0' * 12:
+            return 200, self.sheet()
         if path.startswith(f'/api/v1/editions/{rd.STARFINDER}/module'):
             return 200, {'data': {'languages': ['en', 'fr'] if 'langues' in self.broken else ['en']},
                          'license': ['ORC License'], 'attribution': ['Starfinder Player Core © Paizo Inc.']}
@@ -4573,6 +4575,26 @@ class SystemsPlatform:
         raise AssertionError((role, method, service, path))
 
 
+    def sheet(self):
+        """Fiche de Nadia telle que rpg-characters la calcule depuis le module Starfinder (YVE-505)."""
+        if 'text-sheet' in self.broken:
+            return {'sheet_mode': 'text', 'adapter_version': 'text', 'data': {'text_sheet': 'Mécanicienne de bord.'}}
+        derived = {'level': 1, 'perception': 6, 'hp_max': 19, 'armor_class': 17, 'speed_ft': 25,
+                   'saves': {'fortitude': 6, 'reflex': 9, 'will': 6}, 'names': dict(rd.SF_NAMES)}
+        if 'name-5e' in self.broken:
+            derived['names']['class/operative'] = 'Rogue'
+        if 'uncomputed' in self.broken:
+            derived['hp_max'] = None
+        combat = {'schema_version': '1', 'edition_id': rd.STARFINDER, 'initiative_bonus': 6, 'walk_speed_ft': 25,
+                  'sources': {'license': 'ORC', 'attribution': 'Starfinder Player Core © 2025 Paizo Inc.'}}
+        if 'combat' in self.broken:
+            combat['initiative_bonus'] = None
+        return {'sheet_mode': 'rules', 'adapter_version': 'module-1.1.0', 'derived': derived, 'combat': combat,
+                'data': {'module_choices': {'class_ref': 'class/operative', 'ancestry_ref': 'ancestry/human',
+                                            'heritage_ref': 'heritage/urbanite-human',
+                                            'background_ref': 'background/bounty-hunter', 'armor_ref': None}}}
+
+
 def arbiter_result(broken):
     """Réponse de l'arbitre de gm-agents à la consultation du MJ de la partie Starfinder (une règle de la 5e si `broken`)."""
     five = 'arbiter-5e' in broken
@@ -4601,6 +4623,9 @@ def test_une_campagne_starfinder_se_joue_en_meme_temps_que_la_partie_5e_avec_les
     platform = SystemsPlatform()
     d = systems_demo(platform)
     assert 'la 5e refusée dans cet univers (invalid_reference), système gardé' in rd.check_systems_choice(d)
+    assert rd.check_systems_sheet(d) == ('Nadia, Operative Human (Bounty Hunter) niveau 1 calculée par le module : '
+                                         'Perception +6, Vigueur +6, Réflexes +9, Volonté +6, PV 19, CA 17 ; combat : '
+                                         'initiative +6, vitesse 25 pi, licence ORC')
     assert rd.check_systems_interface(d).startswith('en même temps : Starfinder, trois actions et une réaction')
     assert 'succès critique ; 1 naturel, échec ; avantage renvoyé au MJ. 5e : avantage demandé' in rd.check_systems_roll(d)
     assert 'off-guard posé sur le pirate à la main par le MJ' in rd.check_systems_conditions(d)
@@ -4617,6 +4642,10 @@ def test_une_campagne_starfinder_se_joue_en_meme_temps_que_la_partie_5e_avec_les
 
 @pytest.mark.parametrize('broken, check, message', [
     ('universe', 'choice', 'systèmes de Station Kepler'),
+    ('text-sheet', 'sheet', 'au lieu d’une fiche à règles'),
+    ('name-5e', 'sheet', "noms {'class/operative': 'Rogue'}"),
+    ('uncomputed', 'sheet', 'une valeur non calculée'),
+    ('combat', 'sheet', 'bloc combat de Nadia : initiative None'),
     ('campaign-5e', 'choice', 'campagne en 5e a été créée'),
     ('edition-change', 'choice', 'système de la campagne changé'),
     ('langues', 'choice', 'langue signalée'),
