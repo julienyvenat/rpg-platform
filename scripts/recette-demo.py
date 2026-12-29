@@ -5124,7 +5124,8 @@ SF_SLUG = 'station-kepler'
 SF_UNIVERSE = {'name': {'fr': 'Station Kepler', 'en': 'Kepler Station'},
                'description': {'fr': 'Station orbitale aux confins du système, où une panne attire les pilleurs.',
                                'en': 'An orbital station on the edge of the system, where a blackout draws raiders.'}}
-SF_SCENARIO = {'id': 'scenario/panne-sur-kepler', 'type': 'scenario', 'visibility': 'gm',
+SF_SCENARIO_ID = 'scenario/panne-sur-kepler'
+SF_SCENARIO = {'id': SF_SCENARIO_ID, 'type': 'scenario', 'visibility': 'gm',
                'name': {'fr': 'Panne sur Kepler', 'en': 'Blackout on Kepler'},
                'data': {'summary': {'fr': 'La station est plongée dans le noir ; des pirates du vide abordent le quai.',
                                     'en': 'The station goes dark; void pirates board the dock.'},
@@ -5135,7 +5136,7 @@ SF_SCENARIO = {'id': 'scenario/panne-sur-kepler', 'type': 'scenario', 'visibilit
                                                     'en': 'Ship mechanic. Trained in Acrobatics and Computers.'}}]}}
 SF_PIRATE = {'id': 'npc/pirate-du-vide', 'type': 'npc', 'visibility': 'gm',
              'name': {'fr': 'Pirate du vide', 'en': 'Void pirate'}, 'data': {}}
-SF_GAME = {'id': 'codex:' + SF_SCENARIO['id'], 'name': 'Panne sur Kepler'}
+SF_GAME = {'id': 'codex:' + SF_SCENARIO_ID, 'name': 'Panne sur Kepler'}
 SF_PLAYER = 'joueur3'
 SF_CONDITION, DND_CONDITION = 'condition/off-guard', 'condition/poisoned'  # propre à chaque système
 # Jet d'Acrobaties joué dans les deux campagnes : +15 contre DD 15. Starfinder : 25 ou plus est un succès critique
