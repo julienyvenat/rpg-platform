@@ -346,9 +346,11 @@ l'arbitre de résoudre une fouille de Nadia (`POST /consult/arbiter`, le même a
 les jets sont en mode `normal` seul, la règle `rules:module/resolution` est citée sous licence ORC et l'issue est l'un
 des quatre degrés du module (`systemes-de-regles-mj-ia`). Avec le faux fournisseur, l'arbitre lit le module puis lance
 `1d20+5` contre 15 ; avec Claude, c'est le modèle qui choisit le jet.
+Jet caché (SR-1) : le MJ lance en secret `1d20+15` contre DD 15 avec son vrai dé (`POST /hidden-rolls`, `entered`) ; l'issue
+vient du moteur de la campagne (`outcome_source: rules`) : un 10 donne `critical_success`, un 1 `failure`. Le joueur ne
+reçoit ni DD, ni issue, ni degré avant la révélation (`systemes-de-regles-jet-cache`).
 Pas encore dans le passage, faute de module : le combat Starfinder (initiative et vitesse viennent de la fiche ou du
-bloc de statistiques, que ni une fiche en texte seul ni un PNJ Starfinder n'ont) et les jets cachés (réussite binaire de
-la 5e) ; leurs lots ajouteront leurs étapes ici.
+bloc de statistiques, que ni une fiche en texte seul ni un PNJ Starfinder n'ont) ; son lot ajoutera son étape ici.
 
 ## Nouvel hôte de bout en bout (lot 7)
 

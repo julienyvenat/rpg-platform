@@ -5388,6 +5388,35 @@ def check_systems_ai_arbiter(d):
             f"degré {result['degree']}")
 
 
+def check_systems_hidden_roll(d):
+    """SR-1 : l'issue d'un jet caché à difficulté vient du moteur de la campagne. Le MJ de la partie Starfinder lance en
+    secret 1d20+15 contre DD 15 avec son vrai dé : un 10 est un succès critique, un 1 un échec ; le joueur ne reçoit ni DD,
+    ni issue, ni degré avant la révélation."""
+    g, game = d.games['sf'], 'sf'
+    gm, player = g['gm'], g['players'][0]
+    secret, outcomes = set(), []
+    for face in (10, 1):
+        rolled = d.table(game, gm, 'POST', '/hidden-rolls', {
+            'operation_id': str(uuid4()), 'kind': 'secret', 'expression': '1d20+15', 'difficulty': 15, 'entered': [face],
+            'label': 'Acrobaties du pirate', 'lang': 'fr'}, what=f'jet caché Starfinder, dé {face}')
+        secret.add(rolled['hidden_roll_id'])
+        outcomes.append(rolled.get('outcome'))
+        if (rolled.get('result') or {}).get('outcome_source') != 'rules':
+            raise Failed(f"jet caché Starfinder : issue prise {(rolled.get('result') or {}).get('outcome_source')!r}, "
+                         'au lieu du moteur de règles')
+    if outcomes != ['critical_success', 'failure']:
+        raise Failed(f'jet caché Starfinder, +15 contre DD 15 : {outcomes} au dé de 10 puis de 1, '
+                     'au lieu de [critical_success, failure]')
+    seen = d.table(game, player, 'GET', '/hidden-rolls?recent=true')
+    items = seen.get('items') if isinstance(seen, dict) else seen
+    for item in items or []:
+        if item.get('hidden_roll_id') in secret and any(
+                item.get(k) is not None for k in ('difficulty', 'dc', 'outcome', 'degree', 'result')):
+            raise Failed(f"jet caché Starfinder : le joueur voit la difficulté ou l'issue avant la révélation "
+                         f"({sorted(k for k in item if item.get(k) is not None)})")
+    return f'Starfinder : jet caché +15 contre DD 15, dé de 10 {outcomes[0]}, dé de 1 {outcomes[1]}, rien chez le joueur avant la révélation'
+
+
 SETUPS['systemes'] = setup_rules_systems
 SETUPS['observateur'] = setup_observers
 SETUPS['musique'] = setup_music
@@ -5503,6 +5532,7 @@ CHECKS = {
     'systemes-de-regles-jet': ('systemes', 'sf', check_systems_roll),
     'systemes-de-regles-etats': ('systemes', 'sf', check_systems_conditions),
     'systemes-de-regles-mj-ia': ('systemes', 'sf', check_systems_ai_arbiter),
+    'systemes-de-regles-jet-cache': ('systemes', 'sf', check_systems_hidden_roll),
 }
 
 
