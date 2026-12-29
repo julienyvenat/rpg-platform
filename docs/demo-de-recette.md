@@ -342,17 +342,21 @@ demandé avec avantage (`roll_mode` du lanceur), le jet est renvoyé au MJ, alor
 avantage par la 5e (témoin d'une demande bien formée) ; en 5e, les deux jets sont une réussite, sans degré
 (`systemes-de-regles-jet`). Les états
 viennent du module : `condition/off-guard` en Starfinder, sans `condition/poisoned`, et l'inverse en 5e ; « off-guard »
-est posé sur le pirate et vu de joueur3. Le moteur Starfinder renvoie encore la pose d'un état au MJ
-(`unsupported_action`) : le MJ le pose alors à la main (`manual`, CDC États § 7) ; l'étape dit quel chemin a servi
-(`systemes-de-regles-etats`).
+est posé sur le pirate par le moteur de règles (`apply_condition` du noyau `d20_degrees`, YVE-506 ; un renvoi au MJ
+fait échouer l'étape) et vu de joueur3 (`systemes-de-regles-etats`).
+Le combat se joue de bout en bout (`systemes-de-regles-combat`, YVE-506) : le pirate du vide emprunte le bloc de
+statistiques d'une créature d'Alien Core (`rules:monster/line-class-soldier-robot`, posé avant la partie sur un pirate
+semé plus tôt) ; le MJ lance le combat entre Nadia (initiative de sa fiche) et le pirate (initiative de son bloc), passe
+au tour de Nadia ; joueur3 marque quatre actions et une réaction, et la table n'en garde que trois puis la réaction ; le
+MJ joue deux attaques de Nadia (+7) avec le dé du joueur, contre la CA du bloc baissée de 2 par « off-guard » : un 20
+naturel donne un succès critique, un 1 naturel un échec critique ; le combat est ensuite clos.
 L'arbitre du MJ IA suit le module de la campagne : le MJ relie la table aux agents (`POST /agent-session`) et demande à
 l'arbitre de résoudre une fouille de Nadia (`POST /consult/arbiter`, le même arbitre que celui d'une partie au MJ IA) ;
 les jets sont en mode `normal` seul, la règle `rules:module/resolution` est citée sous licence ORC et l'issue est l'un
 des quatre degrés du module (`systemes-de-regles-mj-ia`). Avec le faux fournisseur, l'arbitre lit le module puis lance
 `1d20+5` contre 15 ; avec Claude, c'est le modèle qui choisit le jet.
-Pas encore dans le passage, faute de module : le combat Starfinder (la fiche de Nadia donne désormais son initiative et
-sa vitesse, mais aucun PNJ Starfinder n'a encore de bloc de statistiques) et les jets cachés (réussite binaire de
-la 5e) ; leurs lots ajouteront leurs étapes ici.
+Pas encore dans le passage, faute de module : les jets cachés (réussite binaire de la 5e) ; leur lot ajoutera son
+étape ici.
 
 ## Nouvel hôte de bout en bout (lot 7)
 
