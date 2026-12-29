@@ -95,6 +95,13 @@ le collecteur, les sept services et le hub), `alertes` (sortie vers `api.pushove
   la carte (8 032 Mio sur 8 192) : il décharge Whisper et l'image, la dictée passe d'abord, d'où la génération des
   répliques la nuit. Aucun service, secret, migration ni variable obligatoire nouveaux sur le NAS. Contrat :
   `docs/local-gpu.md` de rpg-media.
+- **Portraits des PNJ par Cloudflare** (identité v1.2, YVE-495) : rpg-media dessine les portraits FLUX.2 klein 4B sur
+  l'offre **gratuite** de Cloudflare Workers AI (`api.cloudflare.com` en sortie), tant que le quota du jour le permet
+  (10 000 neurons, environ 90 portraits, remis à zéro à 00:00 UTC), puis sur le PC à GTX 1080 ; sans PC, les portraits
+  attendent le lendemain (`daily_quota_exhausted`). Le compteur est une nouvelle table SQLite de rpg-media
+  (`cloudflareneurons`), créée au démarrage, sans migration à lancer. Deux secrets nouveaux et facultatifs,
+  `CLOUDFLARE_ACCOUNT_ID` et `CLOUDFLARE_API_TOKEN` ; sans eux, rien ne change. `MEDIA_CLOUDFLARE_DAILY_NEURONS` reste à
+  son défaut. Contrat : `docs/image-providers.md` de rpg-media.
 - **Portrait animé des PNJ** (identité des PNJ v1.2, lot 6, ID-14) : la nuit, le **PC à GTX 1080** anime le portrait
   confirmé d'un PNJ pendant chacune de ses répliques fétiches enregistrées (LivePortrait, job `animation` de rpg-media
   en dernière priorité, jamais pendant une partie, PC éteint : il attend) ; la table joue la vidéo (WebM) sur la TV, sinon

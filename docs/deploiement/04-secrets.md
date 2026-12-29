@@ -213,6 +213,15 @@ gardent leur connexion directe, un joueur relayé se reconnecte (les identifiant
 Clés de fournisseurs d'images et de voix : `OPENROUTER_API_KEY`, `OPENAI_API_KEY` (mêmes variables que gm-agents, dans
 `.env`). Sans budget (`MEDIA_BUDGET_EUR=0`), aucune dépense n'est possible.
 
+| Secret | Emplacement | Fournisseur |
+|---|---|---|
+| `CLOUDFLARE_ACCOUNT_ID` | `.env` (facultatif, avec le jeton) | Cloudflare (compte de Julien) : identifiant du compte, 32 caractères hexadécimaux |
+| `CLOUDFLARE_API_TOKEN` | `.env` (facultatif, avec l'identifiant) ; aussi Paperclip Secrets pour les bancs | Cloudflare : jeton dédié, limité à Workers AI ; le compte reste sur le plan **Workers Free** (un plan payant facturerait le dépassement au lieu de le refuser) ; portraits FLUX.2 klein des PNJ (YVE-495) |
+
+Une valeur invalide (identifiant qui n'a pas 32 caractères hexadécimaux en minuscules, `MEDIA_CLOUDFLARE_DAILY_NEURONS`
+non entier ou au-delà de 10 000) empêche rpg-media de démarrer : voir `logs rpg-media`. Les 10 000 neurons gratuits sont
+par compte : un même compte en préprod et en production partage le quota, d'où des valeurs vides en préprod.
+
 ## Où sont les secrets selon l'environnement
 
 | Secret | Local (`--local`) | Préprod | Production |
@@ -223,6 +232,7 @@ Clés de fournisseurs d'images et de voix : `OPENROUTER_API_KEY`, `OPENAI_API_KE
 | Clé maître des fournisseurs d'IA (`master.key`) | `.local/provider-key/{hub,media}/` du dossier de test, jetable | `/var/lib/rpg-preprod/binds/provider-key/{hub,media}/` (copie de root), propre à la préprod | `.local/provider-key/{hub,media}/` du dossier de production, plus la copie hors site de Julien |
 | Clé Pushover (`PUSHOVER_APP_TOKEN`, `PUSHOVER_USER_KEY`) | vide | vide (pas d'alerte de la préprod sur le téléphone) | `.env.production` ; vérifiée après chaque mise en production par `alerte-test` ([7](07-migration-production.md)) |
 | Secret du relais audio (`TURN_SECRET`) | généré, inutilisé (pas de relais) | généré, inutilisé : la préprod n'a pas de relais (aucun port publié, voir [3](03-prerequis.md#relais-audio-du-chat-vocal)) | `.env.production`, avec `COMPOSE_PROFILES=turn` |
+| Cloudflare (`CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`) | vides | vides (le quota gratuit du compte reste à la production) | `.env.production` |
 | Identité age privée | jetable | poste de Julien, plus la paire propre à la préprod, lisible par `root` seulement ([agents](agents/acces.md#compte-de-préprod-sur-le-nas)) | poste de Julien |
 
 ## Rotation
