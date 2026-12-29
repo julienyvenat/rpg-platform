@@ -4500,6 +4500,9 @@ class SystemsPlatform:
                 pass
         return Member()
 
+    def arbiter(self):
+        return arbiter_result(self.broken)
+
     def degree(self, session, action, die):
         total = die + action['rollers'][0]['modifier']
         if session == 's-mj' or 'kernel-5e' in self.broken:
@@ -4551,6 +4554,15 @@ class SystemsPlatform:
             effect = {'success': degree != 'failure', 'total': total} | \
                 ({} if session == 's-mj' and 'degree-5e' not in self.broken else {'degree': degree})
             return 200, {'outcome': 'effects', 'rules': {'effects': [effect]}}
+        if path.endswith('/agent-session'):  # pont vers gm-agents, relié par le MJ pour consulter l'arbitre
+            if method == 'POST':
+                self.linked = True
+            return 200, {'status': 'ready' if getattr(self, 'linked', False) else 'pending'}
+        if path.endswith('/consult/arbiter'):
+            self.consulted = body
+            return 202, {'action_id': 'action/a1', 'status': 'queued'}
+        if path.endswith('/actions/a1'):
+            return 200, {'status': 'completed', 'result': self.arbiter()}
         if path.endswith('/conditions/catalog?lang=fr'):
             ids = ['condition/poisoned', 'condition/prone'] if session == 's-mj' else ['condition/off-guard', 'condition/prone']
             return 200, {'conditions': [{'id': i} for i in ids + (['condition/poisoned'] if 'catalog' in self.broken else [])]}
@@ -4561,12 +4573,23 @@ class SystemsPlatform:
         raise AssertionError((role, method, service, path))
 
 
+def arbiter_result(broken):
+    """Réponse de l'arbitre de gm-agents à la consultation du MJ de la partie Starfinder (une règle de la 5e si `broken`)."""
+    five = 'arbiter-5e' in broken
+    return {'kind': 'arbiter', 'applied': False, 'visibility': 'gm', 'refused': None, 'success': True,
+            'degree': None if five else 'critical_success', 'summary': 'Fouille : 26 contre 15.',
+            'events': [{'event': 'roll', 'data': {'reason': 'Fouille', 'mode': 'adv' if 'arbiter-adv' in broken else 'normal'}},
+                       {'event': 'rule.cited', 'data': {'ref': 'rules:module/resolution',
+                                                        'edition_id': rd.preprod.EDITION if five else rd.STARFINDER,
+                                                        'license': 'CC-BY-4.0' if five else 'ORC'}}]}
+
+
 def systems_demo(platform):
     d = demo()
     d.slugs = {'mj': 'cote-des-brumes'}
     d.team = {role: platform.member(role) for role in ('meneur-sf', 'mj', 'joueur1', 'joueur3')}
     d.games['sf'] = {'session': 's-sf', 'campaign': 'campaign/c-sf', 'gm': 'meneur-sf', 'players': ['joueur3'],
-                     'characters': {}, 'tokens': {'joueur3': 'token/nadia', rd.SF_PIRATE['id']: 'token/pirate'}}
+                     'characters': {'joueur3': 'characters:character/' + '0' * 8 + '-0000-0000-0000-' + '0' * 12}, 'tokens': {'joueur3': 'token/nadia', rd.SF_PIRATE['id']: 'token/pirate'}}
     d.games['mj'] = {'session': 's-mj', 'gm': 'mj', 'players': ['joueur1'], 'characters': {}, 'tokens': {'joueur1': 'token/j1'}}
     d.present = lambda game: None
     return d
@@ -4581,6 +4604,8 @@ def test_une_campagne_starfinder_se_joue_en_meme_temps_que_la_partie_5e_avec_les
     assert rd.check_systems_interface(d).startswith('en même temps : Starfinder, trois actions et une réaction')
     assert 'succès critique ; 1 naturel, échec ; avantage renvoyé au MJ. 5e : avantage demandé' in rd.check_systems_roll(d)
     assert 'off-guard posé sur le pirate à la main par le MJ' in rd.check_systems_conditions(d)
+    assert rd.check_systems_ai_arbiter(d).endswith('module Starfinder cité (ORC), degré critical_success')
+    assert platform.linked and platform.consulted['character_ref'] == d.games['sf']['characters']['joueur3']
     patches = [body for _, method, _, path, body in platform.calls if method == 'PATCH']
     assert patches == [{'names': {'fr': 'Kepler'}, 'gm_type': 'human', 'expected_version': 3, 'edition_id': rd.preprod.EDITION}]
     faces = {(path.split('/')[4], role, body['rolls'][0]['dice'][0]) for role, _, _, path, body in platform.calls
@@ -4603,6 +4628,8 @@ def test_une_campagne_starfinder_se_joue_en_meme_temps_que_la_partie_5e_avec_les
     ('degree-5e', 'roll', 'sans degré'),
     ('catalog', 'conditions', 'empoisonné True'),
     ('manual', 'conditions', 'absent du pion du pirate'),
+    ('arbiter-adv', 'ai_arbiter', 'au lieu de jets en mode normal seul'),
+    ('arbiter-5e', 'ai_arbiter', 'règle du module non citée'),
 ])
 def test_une_regle_de_la_5e_dans_la_campagne_starfinder_fait_echouer_l_etape(broken, check, message):
     d = systems_demo(SystemsPlatform([broken]))

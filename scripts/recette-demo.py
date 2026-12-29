@@ -5344,6 +5344,50 @@ def check_systems_conditions(d):
             f'{len(five)} états 5e, sans off-guard')
 
 
+
+SF_SEARCH = 'Nadia fouille la console de la navette pour retrouver le journal de bord.'
+SF_DEGREES = ('critical_failure', 'failure', 'success', 'critical_success')
+
+
+def link_agents(d, game):
+    """Pont de la table vers gm-agents, que le MJ humain relie lui-même pour consulter l'arbitre (rpg-table, agents.md)."""
+    gm = d.games[game]['gm']
+    if (d.table(game, gm, 'GET', '/agent-session', what='liaison aux agents') or {}).get('status') != 'ready':
+        d.table(game, gm, 'POST', '/agent-session', {'operation_id': str(uuid4()), 'lang': 'fr'}, what='liaison aux agents')
+    d.wait('liaison aux agents', lambda: (d.table(game, gm, 'GET', '/agent-session') or {}).get('status') == 'ready',
+           timeout=60, every=1)
+
+
+def check_systems_ai_arbiter(d):
+    """SR-1, SR-3 : l'arbitre du MJ IA suit le module de la campagne. Le MJ de la partie Starfinder lui demande de résoudre
+    une fouille de Nadia : jet en mode normal (aucun avantage), règle citée `rules:module/resolution` sous licence ORC,
+    issue donnée par l'un des quatre degrés de réussite du module."""
+    g, game = d.games['sf'], 'sf'
+    link_agents(d, game)
+    d.present(game)
+    asked = d.table(game, g['gm'], 'POST', '/consult/arbiter', {
+        'operation_id': str(uuid4()), 'text': SF_SEARCH, 'character_ref': g['characters'][SF_PLAYER], 'lang': 'fr'},
+        accepted=(202,), what='consultation de l’arbitre')
+    uuid = asked['action_id'].removeprefix('action/')
+    value = d.wait('arbitre du MJ IA', lambda: (lambda v: v if v.get('status') in FINAL else None)(
+        d.table(game, g['gm'], 'GET', f'/actions/{uuid}')), timeout=180, every=1)
+    result = value.get('result') or {}
+    if value['status'] != 'completed' or result.get('refused'):
+        raise Failed(f"arbitre en Starfinder : {value['status']}{reason(value)}, refus {result.get('refused')}")
+    events = result.get('events') or []
+    modes = [(e.get('data') or {}).get('mode') for e in events if e.get('event') == 'roll']
+    cited = [e.get('data') or {} for e in events if e.get('event') == 'rule.cited']
+    module = next((c for c in cited if c.get('ref') == 'rules:module/resolution'), None)
+    if not modes or set(modes) != {'normal'}:
+        raise Failed(f'arbitre en Starfinder : jets {modes}, au lieu de jets en mode normal seul')
+    if not module or module.get('edition_id') != STARFINDER or 'ORC' not in json.dumps(module.get('license')):
+        raise Failed(f"arbitre en Starfinder : règle du module non citée ({[c.get('ref') for c in cited]})")
+    if result.get('degree') not in SF_DEGREES:
+        raise Failed(f"arbitre en Starfinder : degré {result.get('degree')!r}, au lieu d'un des quatre degrés du module")
+    return (f"fouille de Nadia résolue par l'arbitre : {len(modes)} jet(s) en mode normal, module Starfinder cité (ORC), "
+            f"degré {result['degree']}")
+
+
 SETUPS['systemes'] = setup_rules_systems
 SETUPS['observateur'] = setup_observers
 SETUPS['musique'] = setup_music
@@ -5458,6 +5502,7 @@ CHECKS = {
     'systemes-de-regles-interface': ('systemes', 'sf', check_systems_interface),
     'systemes-de-regles-jet': ('systemes', 'sf', check_systems_roll),
     'systemes-de-regles-etats': ('systemes', 'sf', check_systems_conditions),
+    'systemes-de-regles-mj-ia': ('systemes', 'sf', check_systems_ai_arbiter),
 }
 
 
