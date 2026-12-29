@@ -1,0 +1,7 @@
+# Image VibeVoice-ASR (Dockerfile.vibevoice), sans torch (cu126, installé avant).
+# VibeVoiceAsrForConditionalGeneration arrive avec transformers 5.3 ; version figée pour le banc.
+transformers==5.27.1
+accelerate==1.16.0
+bitsandbytes==0.51.0
+numpy<2.3
+soundfile

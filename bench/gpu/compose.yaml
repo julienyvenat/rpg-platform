@@ -96,6 +96,21 @@ services:
     shm_size: 4gb
     volumes: *identite-volumes
 
+  # Banc VibeVoice-ASR (run-whisper.ps1 -Only vibevoice) : transformers 5 et bitsandbytes, à part de l'image du banc.
+  # Mêmes résultats que le banc Whisper ; le salon de synthèse est rangé dans le cache, à côté des modèles.
+  vibevoice:
+    profiles: [vibevoice]
+    build:
+      context: .
+      dockerfile: Dockerfile.vibevoice
+    image: rpg-gpu-bench-vibevoice:local
+    deploy: *gpu
+    shm_size: 4gb
+    volumes:
+      - ./resultats:/resultats
+      # VibeVoice-ASR (~17 Go en bf16, quantifié en 4 bits au chargement) et le salon de synthèse.
+      - hf-cache:/cache
+
   # Banc du modèle local (run-llm.ps1) : bâti sur l'image du banc des PNJ (voisins de la carte), à construire avant.
   llm:
     profiles: [llm]
