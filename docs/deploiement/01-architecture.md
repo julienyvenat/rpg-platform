@@ -76,6 +76,15 @@ le collecteur, les sept services et le hub), `alertes` (sortie vers `api.pushove
   `world_news_delivery`, créée au démarrage). Aucune donnée existante n'est touchée : aucune campagne n'est dans un monde
   tant que le créateur ne l'y relie pas. Le MJ IA garde les droits que le hub lui accorde déjà (`codex:write` sur son
   jeton, `read` sur la campagne). Aucun service, secret ni variable nouveaux.
+- **Co-création** (même CDC, lot 2) : le codex garde l'historique des modifications de chaque univers de base (table
+  `codex_history`) et range les propositions des contributeurs dans la file de l'avant / après (colonnes `origin` et
+  `proposed_by_name` de `codex_pending_change`, contrainte élargie à la création) : migration **29** du codex. Le hub
+  garde le rôle des invités d'un univers (colonne `role` de `universecocreator` et `universeinvitation`, migration
+  Alembic `0021` ; les co-créateurs existants le restent) et ajoute le nom du membre (claim `name`) aux jetons du codex.
+  Le Studio reçoit l'édition simultanée par Server-Sent Events (`GET /api/v1/universes/{slug}/live`, connexion longue,
+  une ligne toutes les 15 s) : tenue en mémoire du seul processus codex, rien à configurer dans Traefik. **Ordre** : le
+  codex 29 avec ou avant le hub 0021, car un codex plus ancien refuse un jeton dont un univers porte le rôle
+  `contributor`. Aucun service, secret ni variable nouveaux.
 - **Bibliothèque musicale de l'univers** (musique générée, lot 2) : le codex tient les morceaux générés de chaque univers
   (tables `codex_music_request` et `codex_music_track`, migration **24** du codex, aucune donnée existante touchée). Il
   soumet lui-même les jobs `music` de rpg-media et les suit, avec les portées déjà accordées au codex
@@ -164,9 +173,9 @@ celui du conteneur, jamais publié (Traefik seul y accède).
 
 | Service | Base et migrations | Point de santé | Données persistantes | Docs de déploiement du dépôt |
 |---|---|---|---|---|
-| hub | Postgres (`hub`) ; Alembic, dernière révision **0020** ; `rpg-hub db-upgrade` lancé par `rpg-hub-init` (et au démarrage) | `GET /healthz` (HEALTHCHECK Docker), port 8000 | `hub_data` → `/var/hub` : clés privées JWT, clé de chiffrement des secrets | `docker-smoke.md`, `identity.md`, `service-tokens.md` |
+| hub | Postgres (`hub`) ; Alembic, dernière révision **0021** ; `rpg-hub db-upgrade` lancé par `rpg-hub-init` (et au démarrage) | `GET /healthz` (HEALTHCHECK Docker), port 8000 | `hub_data` → `/var/hub` : clés privées JWT, clé de chiffrement des secrets | `docker-smoke.md`, `identity.md`, `service-tokens.md` |
 | rules | Aucune : SQLite en lecture seule reconstruite depuis `data/` au démarrage | `GET /healthz` ; HEALTHCHECK Docker sur `/api/v1/editions`, port 8000 | `rules_data` → `/var/lib/rpg-rules` (`RULES_STATE_DIR` : file de traduction `translations.sqlite`, sessions SSO `sso.sqlite`) ; jetons vérifiés contre `hub.<domaine>` (`RULES_ISSUER`) | `spec-v1.md`, `translations.md` |
-| codex | Postgres (`codex`, extension `vector`) ; schéma maison, version **28** ; `rpg-codex migrate` lancé par `rpg-codex-migrate`, contrôle `rpg-codex db-status` | `GET /healthz` (HEALTHCHECK Docker ; ne teste pas Postgres), port 8000 | `codex_data` → `/var/lib/rpg-codex` : sessions SSO | `docker.md`, `storage.md`, `migration-7-universe-ids.md` |
+| codex | Postgres (`codex`, extension `vector`) ; schéma maison, version **29** ; `rpg-codex migrate` lancé par `rpg-codex-migrate`, contrôle `rpg-codex db-status` | `GET /healthz` (HEALTHCHECK Docker ; ne teste pas Postgres), port 8000 | `codex_data` → `/var/lib/rpg-codex` : sessions SSO | `docker.md`, `storage.md`, `migration-7-universe-ids.md` |
 | characters | SQLite (`characters.sqlite`, `rules-cache.sqlite`) ; tables créées au démarrage, pas de version | `GET /healthz` (HEALTHCHECK Docker), port **8002** | `characters_data` → `/var/lib/characters` | `docker.md`, `service-tokens.md` |
 | media | SQLite (`media.sqlite`) ; tables et colonnes ajoutées au démarrage, pas de version | `GET /healthz` (HEALTHCHECK Docker), port 8000 | `media_data` → `/var/media` : assets | `docker.md`, `local-gpu.md`, `image-providers.md` |
 | gm-agents | SQLite (`gm-agents.sqlite`) ; tables créées au démarrage, migration de données `migrate_universe_refs` au démarrage | `GET /healthz` (HEALTHCHECK Docker), port 8000 | `gm_agents_data` → `/var/gm-agents` | `docker.md`, `budget.md`, `claude-gm.md` |
