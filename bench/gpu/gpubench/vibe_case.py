@@ -171,9 +171,11 @@ class RealEngine:
         self.cap_torch()
         quant = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_compute_dtype=torch.float16,
                                    llm_int8_skip_modules=vc.NF4_SKIP)
+        # Sans noyaux du Hub : transformers 5 les active par défaut et remplace RMSNorm par un noyau Triton, qui veut
+        # un compilateur C absent de l'image et ne vise pas Pascal (run gpu-bancs 52494201398).
         model = VibeVoiceAsrForConditionalGeneration.from_pretrained(
             vc.VIBEVOICE["repo"], revision=vc.VIBEVOICE["revision"], dtype=torch.float16, quantization_config=quant,
-            device_map="cuda:0").eval()
+            device_map="cuda:0", use_kernels=False).eval()
         # Encodeurs audio par blocs de 10 s au lieu de 60 (convolutions causales avec cache : même résultat, moins de
         # VRAM) ; generate ne transmet pas ce réglage, get_audio_features le lit dans la configuration.
         model.config.acoustic_tokenizer_chunk_size = vc.ENCODER_CHUNK
