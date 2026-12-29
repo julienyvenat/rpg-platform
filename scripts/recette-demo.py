@@ -4227,6 +4227,61 @@ def check_dictation_listen(d):
                  'envoi (mesuré sur la pile locale par recette/test_saisie_vocale.py)')
 
 
+# ---- transcription de la séance après coup (CDC Saisie vocale avec Whisper, lot 5) ----
+# Contrat : rpg-table et rpg-media docs/session-transcription.md. Joué sur la partie au MJ humain, sans la fermer : la
+# démo vérifie l'accord de tous, le relais d'un morceau et le refus qui efface tout ; la transcription de nuit, avec qui
+# parle, se lit le lendemain d'une vraie séance (étape à la main).
+def check_session_recording(d):
+    """SV-12, SV-13, SV-14 : désactivée par défaut ; rien n'est enregistré avant l'accord de tous les joueurs de la
+    campagne ; un morceau de joueur1 part une fois tous d'accord ; la liste des transcriptions est au MJ seul ; le refus de
+    joueur2 arrête tout et l'enregistrement disparaît chez rpg-media."""
+    g = d.games['mj']
+    first, second = g['players'][:2]
+    d.present('mj')
+    piece = {'started_at': datetime.now(timezone.utc).isoformat(), 'audio': base64.b64encode(wav(1.0)).decode()}
+    pieces = f"/api/v1/sessions/{g['session']}/recording/pieces"
+    state = d.table('mj', g['gm'], 'GET', '/recording', what='état de la transcription de séance')
+    if state.get('state') != 'off':
+        raise Failed(f"transcription de séance active par défaut : {state.get('state')}")
+    d.table('mj', g['gm'], 'POST', '/recording/request', what='proposition du MJ')
+    d.table('mj', first, 'PUT', '/recording/consent', {'accept': True}, what=f'accord de {first}')
+    status, _ = d.team[first].api('POST', 'table', pieces, piece)
+    if status != 409:
+        raise Failed(f'morceau accepté sans l’accord de {second} : HTTP {status} (409 attendu)')
+    for role in g['players'][1:]:  # tous les joueurs de la campagne doivent répondre
+        on = d.table('mj', role, 'PUT', '/recording/consent', {'accept': True}, what=f'accord de {role}')
+    if on.get('state') != 'on':
+        raise Failed(f"tous d'accord, et l'enregistrement ne tourne pas : {on}")
+    try:
+        d.call(first, 'POST', 'table', pieces, piece, what=f'un morceau du micro de {first}')
+        status, _ = d.team[first].api('GET', 'table', f"/api/v1/sessions/{g['session']}/recording/transcripts")
+        if status != 403:
+            raise Failed(f'transcriptions lisibles d’un joueur : HTTP {status}')
+        ref = 'hub:session/' + g['session']
+        mine = [i for i in d.table('mj', g['gm'], 'GET', '/recording/transcripts')['items'] if i.get('session_ref') == ref]
+        if [i.get('status') for i in mine] != ['recording']:
+            raise Failed(f'enregistrement de la séance chez rpg-media : {mine}')
+    finally:  # jamais un enregistrement laissé derrière la démo : le refus l'efface
+        refused = d.table('mj', second, 'PUT', '/recording/consent', {'accept': False}, what=f'refus de {second}')
+    if refused.get('state') != 'refused':
+        raise Failed(f'refus sans effet : {refused}')
+    status, _ = d.team[first].api('POST', 'table', pieces, piece)
+    if status != 409:
+        raise Failed(f'morceau accepté après un refus : HTTP {status}')
+    left = [i for i in d.table('mj', g['gm'], 'GET', '/recording/transcripts')['items'] if i.get('session_ref') == ref]
+    if left:
+        raise Failed(f'enregistrement refusé encore chez rpg-media : {left}')
+    return ('désactivée par défaut ; rien avant l’accord de tous ; un morceau relayé ; texte au MJ seul ; un refus '
+            'efface tout')
+
+
+def check_session_recording_night(d):
+    """SV-12, SV-14, SV-15 : la transcription tourne la nuit sur le PC de calcul ; seule une vraie séance la montre."""
+    raise Manual('après une vraie séance enregistrée avec l’accord de tous (chat vocal, télé comprise), le lendemain : '
+                 'le MJ lit « Transcriptions des séances », chaque ligne dit qui parle (« Salon », personnage) ; '
+                 'aucun audio dans le dossier recordings/ de rpg-media ; rien n’a tourné pendant la partie')
+
+
 # ---- dessin et pointeur partagé (CDC Dessin et pointeur partagé, lot 4) ----
 # Contrat : rpg-table docs/drawing.md. Les écrans sont des navigateurs (connexion unique, présence) et la télé appairée ;
 # un pointage ou un trait n'a pas de réponse : il se constate chez les autres. L'outil au doigt sur 390 px :
@@ -5148,6 +5203,8 @@ CHECKS = {
     'saisie-vocale-mj-ia': ('ia', 'ia', check_dictation_ai),
     'saisie-vocale-secours': ('mj', 'mj', check_dictation_fallback),
     'saisie-vocale-ecoute': ('ia', 'ia', check_dictation_listen),
+    'saisie-vocale-seance': ('mj', 'mj', check_session_recording),
+    'saisie-vocale-seance-nuit': ('mj', 'mj', check_session_recording_night),
     'dessin-pointeur': ('mj', 'mj', check_drawing_live),
     'dessin-plan-mj-ia': ('ia', 'ia', check_drawing_plan),
     'dessin-brouillard': ('mj', 'mj', check_drawing_fog),

@@ -3622,6 +3622,75 @@ def test_le_prive_dit_au_mj_ia_devient_un_message_ecrit_ou_reste_a_verifier_a_la
         rd.check_voice_listen(d)
 
 
+# ------------------------------------------------------------------------------------------------ transcription de séance
+class FakeRecording:
+    """Transcription de séance de la table (contrat rpg-table docs/session-transcription.md) ; `lax` : un morceau accepté
+    avant l'accord de tous ; `sticky` : le refus n'efface rien chez rpg-media ; `open` : transcriptions lisibles d'un joueur."""
+
+    def __init__(self, lax=False, sticky=False, open=False):
+        self.lax, self.sticky, self.open = lax, sticky, open
+        self.requested, self.answers, self.pieces, self.media = False, {}, [], []
+
+    def state(self):
+        if not self.requested:
+            return 'off'
+        if False in self.answers.values():
+            return 'refused'
+        return 'on' if all(self.answers.get(r) for r in ('joueur1', 'joueur2')) else 'asking'
+
+    def member(self, role):
+        world = self
+
+        class Member:
+            def api(self, method, service, path, body=None, headers=None):
+                if path.endswith('/recording'):
+                    return 200, {'state': world.state()}
+                if path.endswith('/recording/request'):
+                    world.requested = True
+                    return 200, {'state': world.state()}
+                if path.endswith('/recording/consent'):
+                    world.answers[role] = body['accept']
+                    if world.state() == 'on' and not world.media:
+                        world.media.append({'session_ref': 'hub:session/m', 'status': 'recording'})
+                    if world.state() == 'refused' and not world.sticky:
+                        world.media.clear()
+                    return 200, {'state': world.state()}
+                if path.endswith('/recording/pieces'):
+                    if world.state() != 'on' and not world.lax:
+                        return 409, {'error': {'code': 'recording_off'}}
+                    world.pieces.append((role, body))
+                    return 200, {}
+                if path.endswith('/recording/transcripts'):
+                    if role != 'mj' and not world.open:
+                        return 403, {'error': {'code': 'forbidden'}}
+                    return 200, {'items': list(world.media)}
+                return 200, {}
+        return Member()
+
+
+def recording_demo(**faults):
+    world = FakeRecording(**faults)
+    d = demo()
+    d.team = {role: world.member(role) for role in ('mj', 'joueur1', 'joueur2')}
+    d.games['mj'] = {'gm': 'mj', 'players': ['joueur1', 'joueur2'], 'session': 'm', 'characters': {}}
+    return d, world
+
+
+def test_la_seance_n_est_enregistree_qu_avec_l_accord_de_tous_et_un_refus_efface_tout():
+    d, world = recording_demo()
+    assert 'un refus efface tout' in rd.check_session_recording(d)
+    assert [role for role, _ in world.pieces] == ['joueur1'] and world.answers == {'joueur1': True, 'joueur2': False}
+    assert world.media == []  # jamais un enregistrement laissé derrière la démo
+    for faults, message in (({'lax': True}, 'sans l’accord de joueur2'), ({'sticky': True}, 'encore chez rpg-media'),
+                            ({'open': True}, 'lisibles d’un joueur')):
+        d, world = recording_demo(**faults)
+        with pytest.raises(rd.Failed, match=message):
+            rd.check_session_recording(d)
+        assert world.answers.get('joueur2') is False or faults.get('lax')  # le refus final est toujours joué
+    with pytest.raises(rd.Manual, match='Transcriptions des séances'):
+        rd.check_session_recording_night(d)
+
+
 # ------------------------------------------------------------------------------------------------ saisie vocale
 class FakeDictation:
     """Dictée de la table (contrat rpg-table docs/saisie-vocale.md) : `answer` (statut et corps de la transcription),
