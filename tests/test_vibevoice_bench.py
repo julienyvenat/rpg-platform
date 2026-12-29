@@ -175,3 +175,31 @@ def test_salon_lasts_exactly_one_period_at_both_rates(tmp_path):
         assert sf.info(str(tmp_path / f"salon-{rate // 1000}k.wav")).frames == round(total_s * rate)
     looped = vibe_case.RealEngine().load_audio(tmp_path, vc.WHISPER_RATE, 3, total_s)
     assert len(looped) == 3 * round(total_s * vc.WHISPER_RATE)
+
+
+def test_vibevoice_loads_without_hub_kernels(monkeypatch):
+    """transformers 5 remplace RMSNorm par un noyau Triton du Hub, que Pascal et l'image sans compilateur C refusent."""
+    import types
+
+    calls = {}
+
+    class Model:
+        config = types.SimpleNamespace()
+
+        @classmethod
+        def from_pretrained(cls, *args, **kwargs):
+            calls.update(kwargs)
+            return cls()
+
+        def eval(self):
+            return self
+
+    fake_torch = types.SimpleNamespace(float16="fp16", cuda=types.SimpleNamespace(synchronize=lambda: None))
+    fake_tf = types.SimpleNamespace(AutoProcessor=types.SimpleNamespace(from_pretrained=lambda *a, **k: None),
+                                    BitsAndBytesConfig=lambda **k: k, VibeVoiceAsrForConditionalGeneration=Model)
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    monkeypatch.setitem(sys.modules, "transformers", fake_tf)
+    engine = vibe_case.RealEngine()
+    monkeypatch.setattr(engine, "cap_torch", lambda: None)
+    engine.load_vibevoice()
+    assert calls["use_kernels"] is False
