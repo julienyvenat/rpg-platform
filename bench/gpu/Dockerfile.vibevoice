@@ -1,0 +1,23 @@
+# Banc VibeVoice-ASR (saisie vocale lot 5, GTX 1080 Pascal sm_61). transformers 5 (classe VibeVoice-ASR) demande
+# Python 3.11 ou plus : celui d'Ubuntu 24.04, dans un venv. torch 2.7.1 cu126, comme les autres bancs : les roues cu128
+# et plus récentes n'ont plus Pascal. bitsandbytes porte un binaire sm_60, compatible sm_61, dans sa bibliothèque cuda126.
+FROM nvidia/cuda:12.6.3-cudnn-runtime-ubuntu24.04
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    HF_HOME=/cache/huggingface \
+    PATH=/opt/venv/bin:$PATH
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3 python3-venv libsndfile1 \
+    && rm -rf /var/lib/apt/lists/* \
+    && python3 -m venv /opt/venv
+
+RUN pip install --index-url https://download.pytorch.org/whl/cu126 torch==2.7.1
+COPY requirements-vibevoice.txt constraints-vibevoice.txt /bench/
+RUN pip install --only-binary=:all: -c /bench/constraints-vibevoice.txt -r /bench/requirements-vibevoice.txt
+
+COPY gpubench /bench/gpubench
+WORKDIR /bench
+ENTRYPOINT ["python", "-m", "gpubench.vibe_run", "--out", "/resultats"]

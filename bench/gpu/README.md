@@ -109,6 +109,17 @@ Banc du 26/12/2026 : `large-v3-turbo` int8 retenu, résident à côté des image
 
 Tests sans GPU (CI) : `python -m pytest tests/test_whisper_bench.py`, qui fait aussi tourner tout le kit en mode simulé (`python -m gpubench.whisper_run --simulate --out <dossier> --corpus-dir <dossier>`).
 
+## Transcription de séance : VibeVoice-ASR (`-Only vibevoice`, saisie vocale lot 5)
+
+Le micro du salon entend plusieurs joueurs autour de la télé ; Whisper les met tous sous « Salon ». Ce banc dit si **VibeVoice-ASR** (Microsoft, MIT, transcription avec qui parle et quand) peut les séparer la nuit, sur la GTX 1080 (CDC Saisie vocale v1.1, SV-6 et SV-12) :
+
+- **Salon à voix connues** : 72 répliques d'une partie (`gpubench/vibe_config.py`), quatre voix de synthèse (chaque voix dessinée une fois par Qwen3-TTS VoiceDesign, puis clonée pour toutes ses répliques), placées sur un seul micro : gain selon la distance, réverbération courte, bruit à 20 dB. La vérité terrain (qui, quand, quoi) est connue réplique par réplique. Le dialogue (~7 min) est répété pour faire une heure.
+- **Modèle** : VibeVoice-ASR 7B (`microsoft/VibeVoice-ASR-HF`, révision figée) compressé en 4 bits NF4 au chargement (bitsandbytes), calcul en fp16 (Pascal n'a pas de bf16) ; les encodeurs audio restent en fp16. Image à part (`Dockerfile.vibevoice`, transformers 5).
+- **Cas** : `whisper-60s` (référence, réglages du serveur, morceaux d'une minute comme les envoie la table), `nf4-long` (le dialogue d'un bloc) et `nf4-60s` (une heure en morceaux d'une minute).
+- **Mesures** : VRAM (débordement en mémoire partagée compté comme « ne tient pas »), temps de calcul pour une heure, taux d'erreur de mots, noms propres, part du temps de parole attribuée à la bonne voix, morceau par morceau et sur toute la séance (« voix 1 » reste-t-elle la même personne ?).
+
+`resultats/rapport-vibevoice.md` donne le tableau et le choix proposé : VibeVoice retenu s'il tient sans déborder, finit une séance de 4 h en une nuit (2 × la durée au plus), ne fait pas plus de 5 points d'erreurs de plus que Whisper et attribue 85 % du temps de parole à la bonne voix. Sous Linux : `docker compose run --rm --entrypoint python3 bench -m gpubench.vibe_run --stage salon`, puis `docker compose --profile vibevoice run --rm vibevoice --stage vibevoice` et `--stage rapport`. Tests sans GPU : `python -m pytest tests/test_vibevoice_bench.py`.
+
 # Banc musique (lot 0, musique générée)
 
 Mesure, sur la même carte, de quoi choisir le modèle de musique générée (CDC « Musique générée en local », MG-8, MG-9, MG-11) :
