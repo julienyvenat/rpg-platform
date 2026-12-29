@@ -65,12 +65,15 @@ DEFAULT_SEED = 1
 MAX_PAUSED = 100  # parties d'exécutions précédentes mises en pause au plus, au démarrage d'une partie au MJ humain
 PREGENS = ('magicien-humain', 'guerriere-naine')  # personnages prêts proposés par le hub au siège d'un joueur
 LOCAL_USERS = {'hote': 'admin', 'mj': 'admin', 'joueur1': 'alice', 'joueur2': 'bob',
-               'joueur3': 'carol', 'joueur4': 'dave', 'observateur1': 'carol', 'observateur2': 'dave'}
+               'joueur3': 'carol', 'joueur4': 'dave', 'observateur1': 'carol', 'observateur2': 'dave',
+               'meneur-sf': 'dave'}
 # Quatre joueurs pour le parcours du nouvel hôte : la préprod n'a que trois comptes de joueur, le MJ fait le quatrième.
 # Observateurs (passage observateur) : deux comptes du hub qui ne sont pas de la partie de l'hôte qu'ils regardent.
+# Meneur de la campagne Starfinder (passage systemes-de-regles) : un MJ humain ne mène qu'une partie active (ART-10),
+# celle en 5e du MJ simulé continue en même temps ; l'hôte en préprod (sa partie au MJ IA ne compte pas), dave en local.
 PREPROD_USERS = {'hote': preprod.HOTE, 'mj': preprod.MJ, 'joueur1': preprod.JOUEURS[0], 'joueur2': preprod.JOUEURS[1],
                  'joueur3': preprod.JOUEURS[2], 'joueur4': preprod.MJ,
-                 'observateur1': preprod.JOUEURS[2], 'observateur2': preprod.MJ}
+                 'observateur1': preprod.JOUEURS[2], 'observateur2': preprod.MJ, 'meneur-sf': preprod.HOTE}
 NEW_HOST_PLAYERS = ('joueur1', 'joueur2', 'joueur3', 'joueur4')
 NEW_HOST_LIMIT = 15 * 60  # CDC § 7 et § 13 : du compte au lancement de la partie avec 4 joueurs
 LOCAL_PASSWORD = 'A-private-long-password'  # comptes de la pile locale (recette/support/hub.py)
@@ -513,19 +516,21 @@ class Demo:
             self.sleep(every)
 
     # ---- parties ----
-    def open_game(self, owner, gm_type, players, slug):
-        """Partie créée au salon, joueurs assis avec un personnage prêt ; pas encore démarrée."""
+    def open_game(self, owner, gm_type, players, slug, *, edition=preprod.EDITION, scenario=None, pregens=PREGENS):
+        """Partie créée au salon, joueurs assis avec un personnage prêt ; pas encore démarrée. Par défaut, le Phare des
+        Brumes en 5e ; `scenario` ({id, name}) et `pregens` pour un autre univers, déjà semé."""
         status, _ = self.team[owner].api('GET', 'codex', f'/api/v1/universes/{slug}')
         if status == 404:  # pile locale : univers semé ici ; en préprod, par `preprod seed`
             preprod.seed_universe(self.team[owner], slug, self.demo)
         lobby = self.call(owner, 'POST', 'hub', '/api/v1/games', {
-            'universe_ref': f'codex:universe/{slug}', 'edition_id': preprod.EDITION, 'gm_type': gm_type,
+            'universe_ref': f'codex:universe/{slug}', 'edition_id': edition, 'gm_type': gm_type,
             'expected_players': len(players), 'lang': 'fr',
-            'scenario': {'id': 'codex:' + self.demo['scenario'], 'name': 'Le Phare des Brumes'}}, what='création de la partie')
+            'scenario': scenario or {'id': 'codex:' + self.demo['scenario'], 'name': 'Le Phare des Brumes'}},
+            what='création de la partie')
         session = lobby['session_id'].split('/', 1)[1]
         self.team[owner].forget()  # le jeton porte la nouvelle campagne
         characters = {}
-        for role, pregen in zip(players, PREGENS):
+        for role, pregen in zip(players, pregens):
             self.call(role, 'POST', 'hub', '/api/v1/join', {'token': lobby['join_url'].rsplit('/', 1)[1]},
                       what=f'{role} rejoint la partie')
             self.team[role].forget()
@@ -5109,6 +5114,194 @@ def check_quick_phone(d):
                  'libellés en anglais')
 
 
+# ------------------------------------------------------------------------------------------------ systèmes de règles (lot 5)
+# CDC « Systèmes de règles multiples » : une campagne Starfinder 2e, dans un univers de science-fiction, menée en même
+# temps que la partie 5e du MJ simulé (Côte des Brumes). L'univers est un univers de test de la recette
+# (preprod.RECETTE_UNIVERSES), créé par son meneur s'il manque ; ses fiches, avant la partie (une campagne lit la version
+# de l'univers prise à sa création). Starfinder n'a pas encore de création de personnage : fiche en texte seul (R-4).
+STARFINDER = 'sf2e-player-core'
+SF_SLUG = 'station-kepler'
+SF_UNIVERSE = {'name': {'fr': 'Station Kepler', 'en': 'Kepler Station'},
+               'description': {'fr': 'Station orbitale aux confins du système, où une panne attire les pilleurs.',
+                               'en': 'An orbital station on the edge of the system, where a blackout draws raiders.'}}
+SF_SCENARIO = {'id': 'scenario/panne-sur-kepler', 'type': 'scenario', 'visibility': 'gm',
+               'name': {'fr': 'Panne sur Kepler', 'en': 'Blackout on Kepler'},
+               'data': {'summary': {'fr': 'La station est plongée dans le noir ; des pirates du vide abordent le quai.',
+                                    'en': 'The station goes dark; void pirates board the dock.'},
+                        'pregens': [{'id': 'mecanicienne', 'name': {'fr': 'Nadia Orsel', 'en': 'Nadia Orsel'},
+                                     'summary': {'fr': 'Mécanicienne de bord, agile et débrouillarde.',
+                                                 'en': 'Ship mechanic, nimble and resourceful.'},
+                                     'text_sheet': {'fr': 'Mécanicienne de bord. Acrobaties et Informatique entraînées.',
+                                                    'en': 'Ship mechanic. Trained in Acrobatics and Computers.'}}]}}
+SF_PIRATE = {'id': 'npc/pirate-du-vide', 'type': 'npc', 'visibility': 'gm',
+             'name': {'fr': 'Pirate du vide', 'en': 'Void pirate'}, 'data': {}}
+SF_GAME = {'id': 'codex:' + SF_SCENARIO['id'], 'name': 'Panne sur Kepler'}
+SF_PLAYER = 'joueur3'
+SF_CONDITION, DND_CONDITION = 'condition/off-guard', 'condition/poisoned'  # propre à chaque système
+# Jet d'Acrobaties joué dans les deux campagnes : +15 contre DD 15. Starfinder : 25 ou plus est un succès critique
+# (DD + 10), et un 1 naturel baisse d'un degré ; en 5e, les deux sont une réussite (pas de degré, pas d'échec automatique
+# sur un test de caractéristique).
+SF_CHECK = {'kind': 'ability_check', 'ability': 'dex', 'skill': 'acrobatics', 'dc': 15}
+SF_BONUS = 15
+
+
+def setup_rules_systems(d):
+    """Univers Station Kepler (Starfinder 2e) avec son scénario et son pirate, partie au MJ humain lancée, carte et pions
+    posés. La partie 5e du MJ simulé est celle du passage précédent, toujours en cours."""
+    gm, slug, base = 'meneur-sf', SF_SLUG, f'/api/v1/universes/{SF_SLUG}'
+    status, _ = d.team[gm].api('GET', 'codex', base)
+    if status == 404:
+        d.call(gm, 'POST', 'codex', '/api/v1/universes', {'id': 'universe/' + slug, 'owner_sub': d.team[gm].sub,
+                                                          'edition_id': STARFINDER, **SF_UNIVERSE}, what='univers Starfinder')
+        d.team[gm].forget()  # le nouveau jeton porte l'univers créé
+    for entity in (SF_SCENARIO, SF_PIRATE):
+        status, _ = d.team[gm].api('POST', 'codex', f'{base}/entities', {'universe_id': 'universe/' + slug, **entity})
+        expect(status, (201, 409), f"fiche {entity['id']} de Station Kepler")  # 409 : déjà là (exécution précédente)
+    d.games['sf'] = d.open_game(gm, 'human', [SF_PLAYER], slug, edition=STARFINDER, scenario=SF_GAME,
+                                pregens=('mecanicienne',))
+    d.start_game('sf', 'human')
+    d.gm_write('sf', 'PATCH', '/map', {'map': {'width': 20, 'height': 10}})
+    g = d.games['sf']
+    d.present('sf')  # le pion d'un personnage cherche son joueur parmi les présents
+    character = g['characters'][SF_PLAYER]
+    created = d.gm_write('sf', 'POST', '/tokens', {'source_ref': character, 'name': {'fr': 'Nadia'}, 'x': 2, 'y': 4,
+                                                   'visibility': 'public'})
+    g['tokens'] = {SF_PLAYER: token_id(created, character, d, 'sf')}
+    created = d.gm_write('sf', 'POST', '/tokens', {'source_ref': 'codex:' + SF_PIRATE['id'], 'name': {'fr': 'Pirate'},
+                                                   'x': 12, 'y': 4, 'visibility': 'public'})
+    g['tokens'][SF_PIRATE['id']] = token_id(created, 'codex:' + SF_PIRATE['id'], d, 'sf')
+
+
+def dnd_game(d):
+    """Partie 5e du MJ simulé, en cours pendant le passage (lancée par la mise en place « mj »)."""
+    if 'mj' not in d.games:
+        raise Failed('partie 5e du MJ simulé absente : la campagne Starfinder doit se jouer en même temps')
+    d.present('mj')
+    return d.games['mj']
+
+
+def check_systems_choice(d):
+    """SR-6, SR-7 : chaque univers donne ses systèmes, la campagne prend l'un d'eux à sa création et le garde ; un système
+    absent de l'univers est refusé. Licence ORC et langue du module affichables (§ 7)."""
+    gm, g = 'meneur-sf', d.games['sf']
+    listed = {u['ref']: u.get('editions') for u in d.call(gm, 'GET', 'hub', '/api/v1/ui/universes?limit=200')['items']}
+    if listed.get(f'codex:universe/{SF_SLUG}') != [STARFINDER]:
+        raise Failed(f"systèmes de Station Kepler au hub : {listed.get(f'codex:universe/{SF_SLUG}')}")
+    mine = d.call('mj', 'GET', 'hub', '/api/v1/ui/universes?limit=200')['items']
+    dnd = next((u.get('editions') for u in mine if u['ref'] == f"codex:universe/{d.slugs['mj']}"), None)
+    if dnd != [preprod.EDITION]:
+        raise Failed(f'systèmes de la Côte des Brumes au hub : {dnd}')
+    status, value = d.team[gm].api('POST', 'hub', '/api/v1/games', {
+        'universe_ref': f'codex:universe/{SF_SLUG}', 'edition_id': preprod.EDITION, 'gm_type': 'human',
+        'expected_players': 1, 'lang': 'fr', 'scenario': SF_GAME})
+    if status in (200, 201):
+        raise Failed('une campagne en 5e a été créée dans Station Kepler, qui ne se joue qu’avec Starfinder 2e')
+    path = '/api/v1/campaigns/' + g['campaign'].split('/', 1)[1]
+    campaign = d.call(gm, 'GET', 'hub', path, what='campagne Starfinder')
+    status, _ = d.team[gm].api('PATCH', 'hub', path, {'names': campaign['names'], 'gm_type': campaign['gm_type'],
+                                                      'expected_version': campaign['version'], 'edition_id': preprod.EDITION})
+    after = d.call(gm, 'GET', 'hub', path, what='campagne Starfinder relue')['edition_id']
+    if status in (200, 201) or after != STARFINDER:
+        raise Failed(f'système de la campagne changé en cours de campagne (HTTP {status}, maintenant {after})')
+    module = d.call(gm, 'GET', 'rules', f'/api/v1/editions/{STARFINDER}/module?lang=fr', what='module Starfinder')
+    languages = (module.get('data') or {}).get('languages')  # enveloppe de rpg-rules : licence à côté des données
+    if 'ORC' not in json.dumps(module.get('license')) or not module.get('attribution') or languages != ['en']:
+        raise Failed(f"module Starfinder sans licence ORC, attribution ou langue signalée : licence "
+                     f"{json.dumps(module.get('license'), ensure_ascii=False)[:200]}, langues {languages}")
+    return (f'Station Kepler se joue en Starfinder 2e, la Côte des Brumes en 5e ; campagne créée en Starfinder 2e, la 5e '
+            f'refusée dans cet univers (HTTP {status}), système gardé ; licence ORC, module en anglais signalé')
+
+
+def module_of(d, game, role):
+    view = d.table(game, role, 'GET', '/rules/module?lang=fr', what='module de la campagne')
+    if not view.get('available'):
+        raise Failed(f'module de la campagne {game} indisponible à la table')
+    return view
+
+
+def check_systems_interface(d):
+    """SR-12, SR-13 : pendant que la partie 5e tourne, la table de la campagne Starfinder montre trois actions et une
+    réaction, quatre degrés, aucun avantage, Vigueur, Réflexes, Volonté ; celle de la 5e, rien de Starfinder."""
+    dnd = dnd_game(d)
+    sf, five = module_of(d, 'sf', SF_PLAYER), module_of(d, 'mj', dnd['players'][0])
+    pips = lambda view: [(p['id'], p['count']) for p in view.get('per_turn') or []]  # noqa: E731
+    ids = lambda view, key: [i['id'] for i in view.get(key) or []]  # noqa: E731
+    wanted = {'pastilles': (pips(sf), [('action', 3), ('reaction', 1)]),
+              'modes': (ids(sf, 'modes'), ['normal']),
+              'degrés': (ids(sf, 'degrees'), ['critical_failure', 'failure', 'success', 'critical_success']),
+              'sauvegardes': (ids(sf, 'saves'), ['fortitude', 'reflex', 'will'])}
+    wrong = {name: seen for name, (seen, expected) in wanted.items() if seen != expected}
+    if wrong:
+        raise Failed(f'table de la campagne Starfinder : {wrong}')
+    if (pips(five) != [('action', 1), ('bonus', 1), ('reaction', 1)] or 'advantage' not in ids(five, 'modes')
+            or ids(five, 'saves') or 'critical_success' in ids(five, 'degrees')):
+        raise Failed(f"table de la partie 5e : pastilles {pips(five)}, modes {ids(five, 'modes')}, degrés "
+                     f"{ids(five, 'degrees')}, sauvegardes {ids(five, 'saves')}")
+    labels = [p['label'] for p in sf['per_turn']] + [s['label'] for s in sf['saves']]
+    return (f"en même temps : Starfinder, trois actions et une réaction, quatre degrés, aucun avantage, {', '.join(labels[2:])} ; "
+            '5e, action, action bonus et réaction, avantage proposé')
+
+
+def degree_of(d, game, token, low, high, mode=None):
+    """Jet d'Acrobaties du personnage (+15 contre DD 15) joué par le MJ avec le dé du joueur : l'effet du moteur."""
+    action = SF_CHECK | {'rollers': [{'creature': token, 'modifier': SF_BONUS}]} | ({'mode': mode} if mode else {})
+    answer = with_dice(d, game, d.games[game]['gm'], '/resolve', {'action': action, 'lang': 'fr'}, 'jet d’Acrobaties',
+                       {'ability_check': (low, high)})
+    effects = (answer.get('rules') or {}).get('effects') or []
+    if answer.get('outcome') != 'effects' or not effects:
+        return answer.get('outcome'), None
+    return effects[0].get('degree') or ('success' if effects[0].get('success') else 'failure'), effects[0]
+
+
+def check_systems_roll(d):
+    """SR-14 : en Starfinder, un total de DD + 10 est un succès critique et un 1 naturel baisse d'un degré ; l'avantage
+    n'existe pas. Le même jet en 5e est une réussite, sans degré."""
+    dnd, sf = dnd_game(d), d.games['sf']
+    token = sf['tokens'][SF_PLAYER]
+    high, effect = degree_of(d, 'sf', token, 10, 19)
+    low, _ = degree_of(d, 'sf', token, 1, 1)
+    if (high, low) != ('critical_success', 'failure'):
+        raise Failed(f'Starfinder, +15 contre DD 15 : {high} au dé de 10 à 19 (attendu critical_success), {low} sur un 1 '
+                     'naturel (attendu failure)')
+    refused, _ = degree_of(d, 'sf', token, 10, 19, mode='advantage')
+    if refused != 'gm_referral':
+        raise Failed(f'Starfinder : un jet avec avantage a donné {refused}, au lieu d’être renvoyé au MJ')
+    five, _ = degree_of(d, 'mj', dnd['tokens'][dnd['players'][0]], 10, 19)
+    five_low, _ = degree_of(d, 'mj', dnd['tokens'][dnd['players'][0]], 1, 1)
+    if (five, five_low) != ('success', 'success'):
+        raise Failed(f'5e, même jet : {five} au dé de 10 à 19, {five_low} sur un 1 naturel (attendu : réussite, sans degré)')
+    return (f"Starfinder : {effect['total']} contre DD 15, succès critique ; 1 naturel, échec ; avantage renvoyé au MJ. "
+            '5e : réussite dans les deux cas')
+
+
+def condition_ids(d, game, role):
+    catalog = d.table(game, role, 'GET', '/conditions/catalog?lang=fr', what='états de la campagne')
+    return {c.get('id') for c in catalog.get('conditions') or []}
+
+
+def check_systems_conditions(d):
+    """SR-12 : les états viennent du module de la campagne : « off-guard » en Starfinder, sans « empoisonné » ; la 5e
+    garde les siens. Posé sur le pirate, vu du joueur. Le moteur Starfinder ne pose pas encore d'état (renvoi au MJ,
+    `unsupported_action`) : le MJ le pose alors à la main, comme quand rpg-rules ne répond pas (CDC États, § 7)."""
+    dnd, g = dnd_game(d), d.games['sf']
+    sf, five = condition_ids(d, 'sf', SF_PLAYER), condition_ids(d, 'mj', dnd['players'][0])
+    if SF_CONDITION not in sf or DND_CONDITION in sf or DND_CONDITION not in five or SF_CONDITION in five:
+        raise Failed(f'états : Starfinder {len(sf)} (off-guard {SF_CONDITION in sf}, empoisonné {DND_CONDITION in sf}), '
+                     f'5e {len(five)} (empoisonné {DND_CONDITION in five}, off-guard {SF_CONDITION in five})')
+    pirate = g['tokens'][SF_PIRATE['id']]
+    posed = d.gm_write('sf', 'POST', '/conditions', {'target': pirate, 'condition': SF_CONDITION})
+    how = 'par le moteur de règles'
+    if posed.get('outcome') != 'effects':
+        d.gm_write('sf', 'POST', '/conditions', {'target': pirate, 'condition': SF_CONDITION, 'manual': True})
+        how = f"à la main par le MJ (moteur : {posed.get('outcome')})"
+    token = next((t for t in state_tokens(d, 'sf', SF_PLAYER) if t['id'] == pirate), {})
+    if SF_CONDITION not in json.dumps((token.get('rules') or {}).get('conditions') or []):
+        raise Failed(f'« off-guard » posé {how}, absent du pion du pirate chez le joueur')
+    return (f'{len(sf)} états Starfinder, sans « empoisonné » ; off-guard posé sur le pirate {how} et vu du joueur ; '
+            f'{len(five)} états 5e, sans off-guard')
+
+
+SETUPS['systemes'] = setup_rules_systems
 SETUPS['observateur'] = setup_observers
 SETUPS['musique'] = setup_music
 
@@ -5218,6 +5411,10 @@ CHECKS = {
     'acces-rapide-porte': ('mj', 'mj', check_quick_door),
     'acces-rapide-secrets': ('mj', 'mj', check_quick_secrets),
     'acces-rapide-telephone': ('mj', 'mj', check_quick_phone),
+    'systemes-de-regles-choix': ('systemes', 'sf', check_systems_choice),
+    'systemes-de-regles-interface': ('systemes', 'sf', check_systems_interface),
+    'systemes-de-regles-jet': ('systemes', 'sf', check_systems_roll),
+    'systemes-de-regles-etats': ('systemes', 'sf', check_systems_conditions),
 }
 
 

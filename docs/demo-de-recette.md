@@ -318,6 +318,29 @@ corrigée reçue après la porte (`acces-rapide-secrets`). `acces-rapide-telepho
 icône sur l'écran d'accueil, onglet et brouillon retrouvés, médianes de la page santé, FR + EN. Le refus d'une deuxième
 partie active d'un MJ humain (ART-10) reste l'étape `taverne-une-partie`.
 
+**Systèmes de règles multiples** (passage `systemes-de-regles`, YVE-473, CDC Systèmes de règles multiples, lot 5 ;
+contrats : `docs/systemes-de-regles.md` et `docs/starfinder-2e.md` de rpg-rules, `docs/combat.md` de rpg-table). Une
+campagne Starfinder 2e dans un univers de science-fiction, « Station Kepler » (`universe/station-kepler`, univers de test
+créé par la démo s'il manque, avec son scénario « Panne sur Kepler » et un pirate du vide ; `preprod verify` l'admet),
+menée par `meneur-sf` (l'hôte en préprod, dave en local) avec joueur3 et la mécanicienne Nadia Orsel, **pendant** la
+partie 5e du MJ simulé, laissée en cours par les passages précédents : un MJ humain ne mène qu'une partie active
+(ART-10). Starfinder n'a pas encore de création de personnage : la fiche de Nadia est en texte seul (R-4).
+Au hub, Station Kepler se joue avec Starfinder 2e, la Côte des Brumes avec la 5e ; la campagne est créée en Starfinder 2e,
+une partie en 5e est refusée dans cet univers, `PATCH` de la campagne avec un autre `edition_id` refusé et le système
+relu inchangé ; le module de rpg-rules donne sa licence ORC, son attribution et la langue `en` seule
+(`systemes-de-regles-choix`). Les deux tables lisent chacune le module de sa campagne : trois actions et une réaction,
+quatre degrés, mode `normal` seul, Vigueur, Réflexes, Volonté d'un côté ; action, action bonus, réaction, avantage et
+deux issues de l'autre (`systemes-de-regles-interface`). Acrobaties +15 contre DD 15, joué par chaque MJ avec le dé du
+joueur : en Starfinder, un dé de 10 à 19 donne un succès critique (DD + 10) et un 1 naturel un échec (un degré de moins) ;
+avec avantage, le jet est renvoyé au MJ ; en 5e, les deux sont une réussite (`systemes-de-regles-jet`). Les états
+viennent du module : `condition/off-guard` en Starfinder, sans `condition/poisoned`, et l'inverse en 5e ; « off-guard »
+est posé sur le pirate et vu de joueur3. Le moteur Starfinder renvoie encore la pose d'un état au MJ
+(`unsupported_action`) : le MJ le pose alors à la main (`manual`, CDC États § 7) ; l'étape dit quel chemin a servi
+(`systemes-de-regles-etats`).
+Pas encore dans le passage, faute de module : le combat Starfinder (initiative et vitesse viennent de la fiche ou du
+bloc de statistiques, que ni une fiche en texte seul ni un PNJ Starfinder n'ont), les jets cachés (réussite binaire de
+la 5e) et le MJ IA (consignes de l'arbitre écrites pour la 5e) ; leurs lots ajouteront leurs étapes ici.
+
 ## Nouvel hôte de bout en bout (lot 7)
 
 L'étape `arrivee-nouvel-hote` joue le parcours de l'hôte du hub (`docs/onboarding.md` du hub, lots 3 et 6) avant la
