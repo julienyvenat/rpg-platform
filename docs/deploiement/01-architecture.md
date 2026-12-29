@@ -132,6 +132,16 @@ le collecteur, les sept services et le hub), `alertes` (sortie vers `api.pushove
   donc `openrouter.ai` en sortie, comme pour les modèles personnels, avec la clé maître et le secret du hub déjà montés.
   Aucun service, secret, migration ni variable obligatoire nouveaux ; `MEDIA_TRANSCRIPTION_EXTERNAL` (`openrouter`, `fake`
   sur une pile de test, `off` pour s'en passer) et le modèle (`openai/whisper-large-v3-turbo`) restent à leur défaut.
+- **Saisie vocale, transcription de la séance** (lot 5) : avec l'accord de tous les joueurs de la campagne (connectés ou non), les écrans du chat
+  vocal envoient leur micro par morceaux d'une minute à la table, qui les relaie à rpg-media
+  (`/api/v1/session-recordings`, contrat : `docs/session-transcription.md` de rpg-media et de rpg-table). rpg-media
+  **garde l'audio sur son volume de données** (`recordings/`, 0700) jusqu'à la transcription, faite **la nuit** (hors
+  partie, comme la musique, avec `MEDIA_GAME_ACTIVITY_URL` et `RPG_SANTE_TOKEN` déjà montés) sur le PC à GTX 1080, puis
+  l'efface ; seul le texte reste, pour le MJ. Il faut **reconstruire** le serveur du PC (`maj-serveur.yml`, nouvelle route
+  `/transcribe-session`) ; un serveur plus ancien laisse les séances en attente, audio compris, au plus 7 jours. La
+  sauvegarde du volume de rpg-media peut donc contenir de l'audio de séance non encore transcrit. Aucun service, secret,
+  migration manuelle ni variable obligatoire nouveaux (tables SQLite créées au démarrage) ;
+  `MEDIA_RECORDING_IDLE_HOURS` (6) et `MEDIA_RECORDING_KEEP_DAYS` (7) restent à leur défaut.
 - **Temps réel** : WebSocket de la table `/api/v1/sessions/{id}/ws`.
 - **Chat vocal** (CDC Chat vocal, lot 0) : le son passe directement d'un navigateur à l'autre (WebRTC, chiffré
   DTLS-SRTP) ; la table ne fait que relayer la signalisation par sa WebSocket et n'enregistre rien. Quand la connexion
