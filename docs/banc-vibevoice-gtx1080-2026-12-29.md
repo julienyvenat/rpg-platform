@@ -3,7 +3,7 @@
 CDC : « JDR 4.0 - CDC Saisie vocale avec Whisper » v1.1, lot 5 (SV-6, SV-12). Tâche YVE-503, mère YVE-463.
 Kit : `bench/gpu` (`run-whisper.ps1 -Only vibevoice`, voir son README). Résultats **officiels** du 29/12/2026, lancés par
 l'exécuteur `gpu-bancs` sur le PC Windows de la GTX 1080, au commit `2a32376` de `main` : travail 52510065884, zip
-`resultats-whisper-20261229-1631.zip` (12:23 → 16:31 UTC).
+`resultats-whisper-20261229-1631.zip` (11:23 → 15:31 UTC).
 
 Le premier passage (travail 52494201398, commit `74d8dec`) n'est pas repris pour VibeVoice : ses deux cas ont échoué au
 chargement (transformers 5 remplaçait une normalisation par un noyau Triton du Hub, sans compilateur C dans l'image ni
@@ -14,11 +14,11 @@ cible Pascal ; corrigé par `use_kernels=False`, rpg-platform#166). Ses mesures 
 **VibeVoice-ASR n'est pas retenu. Whisper `large-v3-turbo` int8 reste pour la transcription de séance, et les lignes du
 salon restent « Salon », sans numéro de voix.**
 
-- **Trop lent (rédhibitoire)** : 14 516 s de calcul pour une heure de séance, soit **3,8 × la durée** (seuil : 2 ×).
+- **Trop lent (rédhibitoire)** : 14 516 s de calcul pour 3 809 s de séance, soit **3,8 × la durée** (seuil : 2 ×).
   Une séance de 4 h demanderait environ 15 h 15 : elle ne finit pas dans la nuit. Le modèle produit environ
-  2,2 jetons par seconde, de 113 à 262 s par minute d'audio.
-- **Ne tient pas d'un bloc** : le dialogue de 6 min 21 s passé en une fois sature la carte (manque de mémoire CUDA à
-  7 245 Mio). Seuls les morceaux d'une minute passent, et alors les numéros de voix ne suivent pas les personnes d'une
+  2,2 jetons par seconde, de 196 à 262 s par minute d'audio.
+- **Ne tient pas d'un bloc** : le dialogue de 381 s passé en une fois manque de mémoire CUDA (pic à 7 245 Mio sur la
+  carte). Seuls les morceaux d'une minute passent, et alors les numéros de voix ne suivent pas les personnes d'une
   minute à l'autre (voir « Voix »).
 - **Ce qui marchait** : la qualité. 2,4 % de mots erronés contre 6,3 % pour Whisper sur le même audio, 12 noms propres
   sur 12, et 92 % du temps de parole attribué à la bonne voix à l'intérieur d'une minute.
@@ -53,13 +53,15 @@ TEM = taux d'erreur de mots ; « × durée » = temps de calcul divisé par la d
 | VibeVoice NF4, morceaux de 60 s | ok | 3 809 s | 41 s | 14 516 s | **3,81** | 7 284 Mio | **2,4 %** | 12/12 | 92,1 % | **46,3 %** | 3,5 / 4 |
 
 Critères du kit pour retenir VibeVoice : tenir sans déborder, 2 × la durée au plus, pas plus de 5 points d'erreurs de
-plus que Whisper, 85 % du temps de parole à la bonne voix. Seule la vitesse échoue sur le cas en morceaux ; la
-qualité passe largement.
+plus que Whisper, 85 % du temps de parole à la bonne voix à l'intérieur de chaque morceau. Seule la vitesse échoue sur
+le cas en morceaux ; la qualité passe largement. Les 46,3 % sur la séance ne font pas échouer le cas, mais disent que
+les numéros de voix ne seraient pas stables (voir « Voix »).
 
 ### Vitesse
 
-64 morceaux d'une minute, de 113 à 262 s chacun. La génération reste à environ 2,2 jetons par seconde : sur Pascal, le
-7B en NF4 décompresse ses poids à chaque jeton sans noyau rapide. Le chargement (41 s) ne compte pas. À ce rythme, il
+63 morceaux d'une minute, de 196 à 262 s chacun, puis un dernier morceau de 28,7 s calculé en 113 s. La génération
+reste à environ 2,2 jetons par seconde. Cause probable, non mesurée par le banc (ni cas fp16 ni profilage) : sur
+Pascal, le 7B en NF4 décompresse ses poids à chaque jeton sans noyau rapide. Le chargement (41 s) ne compte pas. À ce rythme, il
 faudrait une carte récente (bf16, noyaux 4 bits rapides) ou un modèle plus petit qui garde les locuteurs ; aucun des
 deux n'existe sur notre matériel aujourd'hui (la version BitNet de Microsoft tourne sur processeur et ne rend que du
 texte, sans locuteur).
@@ -68,7 +70,8 @@ texte, sans locuteur).
 
 En morceaux d'une minute, le pic est de 7 284 Mio sur 8 192 : VibeVoice prend la carte entière, sans débordement en
 mémoire partagée. Il ne pourrait tourner que la nuit, seul, tous les autres modèles déchargés. Le dialogue de 381 s d'un
-bloc ne passe pas : le modèle de langue manque de mémoire pendant la génération (6,41 Gio alloués par PyTorch).
+bloc ne passe pas : le modèle de langue manque de mémoire pendant la génération (6,41 Gio alloués par PyTorch, contre
+un plafond de 6,52 Gio que le kit pose à la mémoire libre moins 1 Gio ; il restait 420 Mio libres sur la carte).
 
 ### Voix
 
@@ -76,8 +79,8 @@ bloc ne passe pas : le modèle de langue manque de mémoire pendant la générat
 3,5 voix trouvées en moyenne sur 4, une voix pouvant se taire pendant une minute). Mais chaque morceau numérote ses voix
 à partir de zéro : « voix 1 » de la minute 3 n'est pas forcément « voix 1 » de la minute 4. Sur toute la séance, seuls
 46,3 % du temps de parole gardent le bon numéro. Les lignes « Salon — voix 1 », « Salon — voix 2 » prévues par le CDC
-seraient donc trompeuses d'une minute à l'autre, et des blocs plus longs, qui garderaient les numéros, ne tiennent pas
-en mémoire.
+seraient donc trompeuses d'une minute à l'autre. Des blocs plus longs garderaient peut-être les numéros, mais ne
+tiennent pas en mémoire, ce qui n'a donc pas pu être mesuré.
 
 ### Qualité du texte
 
