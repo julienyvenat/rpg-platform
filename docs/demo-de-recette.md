@@ -325,7 +325,11 @@ créé par la démo s'il manque, avec son scénario « Panne sur Kepler » et un
 menée par `meneur-sf` (l'hôte en préprod, dave en local) avec joueur3 et la mécanicienne Nadia Orsel, **pendant** la
 partie 5e du MJ simulé, laissée en cours par les passages précédents (lancée par le passage s'ils sont désactivés,
 séance vérifiée `running` à chaque étape) : un MJ humain ne mène qu'une partie active (ART-10) ; en préprod, les parties
-au MJ humain de l'hôte (parcours, observateur) sont mises en pause au démarrage, comme le propose le salon. Starfinder n'a pas encore de création de personnage : la fiche de Nadia est en texte seul (R-4).
+au MJ humain de l'hôte (parcours, observateur) sont mises en pause au démarrage, comme le propose le salon. Nadia est un
+prêt-à-jouer à règles (classe, ascendance, historique dans le scénario ; un scénario semé avant reçoit ce profil) : sa
+fiche est calculée par rpg-characters depuis la facette `character_creation` du module, avec les noms anglais
+(Operative, Human, Bounty Hunter), Perception, sauvegardes, PV et CA, et un bloc de combat (initiative = Perception,
+vitesse) sous licence ORC (`systemes-de-regles-fiche`, YVE-505).
 Au hub, Station Kepler se joue avec Starfinder 2e, la Côte des Brumes avec la 5e ; la campagne est créée en Starfinder 2e,
 une partie en 5e est refusée dans cet univers (422 `invalid_reference`, pas un service injoignable) ; la campagne n'a
 aucun champ pour changer de système (une modification qui porte `edition_id` est refusée) et le système relu reste
@@ -338,9 +342,14 @@ demandé avec avantage (`roll_mode` du lanceur), le jet est renvoyé au MJ, alor
 avantage par la 5e (témoin d'une demande bien formée) ; en 5e, les deux jets sont une réussite, sans degré
 (`systemes-de-regles-jet`). Les états
 viennent du module : `condition/off-guard` en Starfinder, sans `condition/poisoned`, et l'inverse en 5e ; « off-guard »
-est posé sur le pirate et vu de joueur3. Le moteur Starfinder renvoie encore la pose d'un état au MJ
-(`unsupported_action`) : le MJ le pose alors à la main (`manual`, CDC États § 7) ; l'étape dit quel chemin a servi
-(`systemes-de-regles-etats`).
+est posé sur le pirate par le moteur de règles (`apply_condition` du noyau `d20_degrees`, YVE-506 ; un renvoi au MJ
+fait échouer l'étape) et vu de joueur3 (`systemes-de-regles-etats`).
+Le combat se joue de bout en bout (`systemes-de-regles-combat`, YVE-506) : le pirate du vide emprunte le bloc de
+statistiques d'une créature d'Alien Core (`rules:monster/line-class-soldier-robot`, posé avant la partie sur un pirate
+semé plus tôt) ; le MJ lance le combat entre Nadia (initiative de sa fiche) et le pirate (initiative de son bloc), passe
+au tour de Nadia ; joueur3 marque quatre actions et une réaction, et la table n'en garde que trois puis la réaction ; le
+MJ joue deux attaques de Nadia (+7) avec le dé du joueur, contre la CA du bloc baissée de 2 par « off-guard » : un 20
+naturel donne un succès critique, un 1 naturel un échec critique ; le combat est ensuite clos.
 L'arbitre du MJ IA suit le module de la campagne : le MJ relie la table aux agents (`POST /agent-session`) et demande à
 l'arbitre de résoudre une fouille de Nadia (`POST /consult/arbiter`, le même arbitre que celui d'une partie au MJ IA) ;
 les jets sont en mode `normal` seul, la règle `rules:module/resolution` est citée sous licence ORC et l'issue est l'un
@@ -349,8 +358,6 @@ des quatre degrés du module (`systemes-de-regles-mj-ia`). Avec le faux fourniss
 Jet caché (SR-1) : le MJ lance en secret `1d20+15` contre DD 15 avec son vrai dé (`POST /hidden-rolls`, `entered`) ; l'issue
 vient du moteur de la campagne (`outcome_source: rules`) : un 10 donne `critical_success`, un 1 `failure`. Le joueur ne
 reçoit ni DD, ni issue, ni degré avant la révélation (`systemes-de-regles-jet-cache`).
-Pas encore dans le passage, faute de module : le combat Starfinder (initiative et vitesse viennent de la fiche ou du
-bloc de statistiques, que ni une fiche en texte seul ni un PNJ Starfinder n'ont) ; son lot ajoutera son étape ici.
 
 ## Nouvel hôte de bout en bout (lot 7)
 
