@@ -4734,6 +4734,9 @@ def check_drawing_touch(d):
 # un NAS chargé ralentit parfois une ouverture isolée.
 QUICK_OPEN, QUICK_SWITCH, QUICK_VIEW, QUICK_TRIES = 3.0, 2.0, 1.0, 3
 QUICK_SERVED = 10  # secondes au plus, après l'affichage, pour qu'une table ouverte serve sa première commande
+# Relevé de l'écran par tranches courtes : une phase s'arrête à l'arrivée de sa trame, pas à la fin d'une tranche de
+# 0,1 s (YVE-512 : jusqu'à 0,15 s de plus par ouverture, sans rien d'arrivé plus tard).
+QUICK_SLICE = 0.01
 MODES = ('narration', 'exploration', 'combat')
 DOOR_SCENE, AMBUSH_SCENE = 'scene/la-porte', 'scene/l-embuscade'
 # Correction du MJ dans « À venir » : la narration préparée de l'embuscade, suivie de cette marque. Le texte corrigé reste
@@ -4773,7 +4776,7 @@ def screen(d, nav, game, after, begin):
             sock.close()
             raise Failed(f"table de la partie {game} sans instantané ni session.ready après 10 s : "
                          f"{sorted({f.get('type') for f in frames})}")
-        frames += sock.frames(0.05)
+        frames += sock.frames(QUICK_SLICE)
     return sock, frames
 
 
@@ -4814,7 +4817,7 @@ def pong(sock, wait=30, clock=time.monotonic):
     rejoué d'une ouverture compris. None sans `pong` en `wait` secondes."""
     ping, frames, end = sock.send('ping', {}), [], clock() + wait
     while clock() < end:
-        frames += sock.frames(0.1)
+        frames += sock.frames(QUICK_SLICE)
         if any(f.get('type') == 'pong' and f.get('request_id') == ping for f in frames):
             return frames
     return None
@@ -5049,16 +5052,35 @@ def check_quick_door(d):
         watch.close()
         raise Failed(f'écran de joueur1 fermé par la table avant la porte ({watch.closed}) : fuites non relevables')
     acces['launch_after'] = after
+    done = {}
+
+    def launch():
+        try:
+            d.table('mj', g['gm'], 'POST', '/scenes/l-embuscade/launch', {'operation_id': str(uuid4()), 'lang': 'fr'},
+                    what='la porte ouverte : lancement de l’embuscade')
+        except BaseException as error:  # noqa: BLE001 - relevée dans le fil de l'étape
+            done['error'] = error
     try:
+        # L'écran de joueur1 est lu pendant le lancement : c'est l'arrivée de la scène qui est chronométrée, pas la
+        # réponse au MJ, qui peut venir après (YVE-512 : 7,9 s de préchargement jugées sans avoir lu l'écran).
+        worker = threading.Thread(target=launch, daemon=True)
         begin = d.clock()
-        d.table('mj', g['gm'], 'POST', '/scenes/l-embuscade/launch', {'operation_id': str(uuid4()), 'lang': 'fr'},
-                what='la porte ouverte : lancement de l’embuscade')
+        worker.start()
         while not {'narration.published', 'scene.stage'} <= {f.get('type') for f in acces['after_frames']}:
+            if 'error' in done:
+                raise done['error']
             if d.clock() - begin > 5:
                 raise Failed('embuscade lancée sans narration préparée ni décor à l’écran de joueur1 en 5 s : '
                              f"{[f.get('type') for f in acces['after_frames']]}")
             acces['after_frames'] += watch.frames(0.02)
         seconds = d.clock() - begin
+        while worker.is_alive() and d.clock() - begin < 30:  # jusqu'à la réponse au MJ, l'écran reste relevé (fuites)
+            acces['after_frames'] += watch.frames(0.05)
+        if 'error' in done:
+            raise done['error']
+        if worker.is_alive():
+            raise Failed('lancement de l’embuscade sans réponse au MJ en 30 s')
+        acces['after_frames'] += watch.frames(0.2)  # ce qui suit de peu la réponse, comme avant
     finally:
         watch.close()
     told = ' '.join(str((e.get('payload') or {}).get('text')) for e in d.events('mj', 'joueur1', after)
