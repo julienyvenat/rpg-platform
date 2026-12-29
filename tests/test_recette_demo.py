@@ -4486,7 +4486,7 @@ class SystemsPlatform:
     `broken` : ce que la plateforme ferait de travers (règle de la 5e en Starfinder, système modifiable, etc.)."""
 
     def __init__(self, broken=()):
-        self.broken, self.calls, self.conditions = set(broken), [], []
+        self.broken, self.calls, self.conditions, self.combat = set(broken), [], [], None
 
     def member(self, role):
         platform = self
@@ -4539,7 +4539,11 @@ class SystemsPlatform:
             return 200, module
         if path.endswith('/state'):
             pirate = {'id': 'token/pirate', 'rules': {'conditions': [{'id': c} for c in self.conditions]}}
-            return 200, {'version': 4, 'tokens': [pirate]}
+            return 200, {'version': 4, 'tokens': [pirate], 'combat': self.combat}
+        if '/combat/' in path:
+            return 200, self.fight(path.rsplit('/', 1)[1], body)
+        if path.endswith('/resolve') and body['action']['kind'] == 'attack_roll':
+            return 200, self.attack(body)
         if path.endswith('/resolve'):
             action = body['action']
             roller = action['rollers'][0]
@@ -4559,7 +4563,8 @@ class SystemsPlatform:
         if path.endswith('/agent-session'):  # pont vers gm-agents, relié par le MJ pour consulter l'arbitre
             if method == 'POST':
                 self.linked = True
-            return 200, {'status': 'ready' if getattr(self, 'linked', False) else 'pending'}
+            linked = getattr(self, 'linked', False)
+            return (200, {'status': 'ready'}) if linked else (404, {'error': {'code': 'not_found'}})
         if path.endswith('/consult/arbiter'):
             self.consulted = body
             return 202, {'action_id': 'action/a1', 'status': 'queued'}
@@ -4569,10 +4574,52 @@ class SystemsPlatform:
             ids = ['condition/poisoned', 'condition/prone'] if session == 's-mj' else ['condition/off-guard', 'condition/prone']
             return 200, {'conditions': [{'id': i} for i in ids + (['condition/poisoned'] if 'catalog' in self.broken else [])]}
         if path.endswith('/conditions'):
-            if body.get('manual') and 'manual' not in self.broken:
+            if 'engine-referral' in self.broken:
+                return 200, {'outcome': 'gm_referral'}
+            if 'unseen' not in self.broken:
                 self.conditions.append(body['condition'])
-            return 200, {'outcome': 'gm_referral'}
+            return 200, {'outcome': 'effects'}
         raise AssertionError((role, method, service, path))
+
+    def fight(self, command, body):
+        """Combat de la table : initiative de la fiche et du bloc de statistiques, pastilles du module (trois actions, une
+        réaction), comme rpg_table/combat.py."""
+        if command == 'start':
+            initiative = None if 'no-stat-block' in self.broken else 6
+            self.combat = {'order': [{'token_id': 'token/pirate', 'initiative': initiative},
+                                     {'token_id': 'token/nadia', 'initiative': 4}],
+                           'active_token_id': 'token/pirate', 'spent': {}}
+        elif command == 'next':
+            self.combat['active_token_id'] = 'token/nadia'
+        elif command == 'spend':
+            used = self.combat['spent'].setdefault('token/' + body['token_id'], [])
+            cap = 4 if 'economy-5e' in self.broken else {'action': 3, 'reaction': 1}[body['resource']]
+            if used.count(body['resource']) < cap:
+                used.append(body['resource'])
+            used.sort(key=['action', 'reaction'].index)
+        elif command == 'end':
+            self.combat = None
+        return {}
+
+    def attack(self, body):
+        """Attaque de Nadia (+7) contre la CA 17 du pirate, baissée de 2 par off-guard : quatre degrés."""
+        roller = body['action']['rollers'][0]
+        if not body['rolls']:
+            return {'outcome': 'roll_required', 'rules': {'outcome': 'roll_required', 'rolls': [
+                {'id': 'attack_roll:' + roller['creature'], 'dice': {'count': 1, 'faces': 20}}]}}
+        die = body['rolls'][0]['dice'][0]
+        lowered = 'condition/off-guard' in self.conditions and 'defense-ignored' not in self.broken
+        modifiers = [{'source': 'condition/off-guard', 'value': -2, 'type': 'circumstance', 'applied': True}] if lowered else []
+        ac, total = 17 - 2 * lowered, die + roller['modifier']
+        rank = 2 if total >= ac + 10 else 1 if total >= ac else 0
+        rank = rank + 1 + (die == 20) - (die == 1)
+        if 'binary-attack' in self.broken:
+            degree = 'success' if total >= ac else 'failure'
+        else:
+            degree = ('critical_failure', 'failure', 'success', 'critical_success')[max(0, min(rank, 3))]
+        effect = {'brick': 'outcome.d20_test', 'degree': degree, 'total': total,
+                  'target': {'kind': 'ac', 'base': 17, 'value': ac, 'modifiers': modifiers}}
+        return {'outcome': 'effects', 'rules': {'effects': [effect]}}
 
 
     def sheet(self):
@@ -4592,7 +4639,9 @@ class SystemsPlatform:
         return {'sheet_mode': 'rules', 'adapter_version': 'module-1.1.0', 'derived': derived, 'combat': combat,
                 'data': {'module_choices': {'class_ref': 'class/operative', 'ancestry_ref': 'ancestry/human',
                                             'heritage_ref': 'heritage/urbanite-human',
-                                            'background_ref': 'background/bounty-hunter', 'armor_ref': None}}}
+                                            'background_ref': 'background/bounty-hunter', 'armor_ref': None,
+                                            'class_options': {'specialization': 'feature/sniper'},
+                                            'skills': ['acrobatics', 'computers']}}}
 
 
 def arbiter_result(broken):
@@ -4628,7 +4677,7 @@ def test_une_campagne_starfinder_se_joue_en_meme_temps_que_la_partie_5e_avec_les
                                          'initiative +6, vitesse 25 pi, licence ORC')
     assert rd.check_systems_interface(d).startswith('en même temps : Starfinder, trois actions et une réaction')
     assert 'succès critique ; 1 naturel, échec ; avantage renvoyé au MJ. 5e : avantage demandé' in rd.check_systems_roll(d)
-    assert 'off-guard posé sur le pirate à la main par le MJ' in rd.check_systems_conditions(d)
+    assert 'off-guard posé sur le pirate par le moteur de règles et vu du joueur' in rd.check_systems_conditions(d)
     assert rd.check_systems_ai_arbiter(d).endswith('module Starfinder cité (ORC), degré critical_success')
     assert platform.linked and platform.consulted['character_ref'] == d.games['sf']['characters']['joueur3']
     patches = [body for _, method, _, path, body in platform.calls if method == 'PATCH']
@@ -4656,7 +4705,13 @@ def test_une_campagne_starfinder_se_joue_en_meme_temps_que_la_partie_5e_avec_les
     ('pause-5e', 'interface', 'au lieu de continuer'),
     ('degree-5e', 'roll', 'sans degré'),
     ('catalog', 'conditions', 'empoisonné True'),
-    ('manual', 'conditions', 'absent du pion du pirate'),
+    ('engine-referral', 'conditions', 'gm_referral, au lieu d’être posé par le moteur'),
+    ('unseen', 'conditions', 'absent du pion du pirate'),
+    ('no-stat-block', 'combat', 'initiative Starfinder'),
+    ('economy-5e', 'combat', 'au lieu de trois actions puis une réaction'),
+    ('binary-attack', 'combat', 'success sur un 20, failure sur un 1'),
+    ('defense-ignored', 'combat', 'off-guard appliqué : False'),
+    ('engine-referral', 'combat', 'au lieu d’être posé par le moteur'),
     ('arbiter-adv', 'ai_arbiter', 'au lieu de jets en mode normal seul'),
     ('arbiter-5e', 'ai_arbiter', 'règle du module non citée'),
 ])
@@ -4664,6 +4719,32 @@ def test_une_regle_de_la_5e_dans_la_campagne_starfinder_fait_echouer_l_etape(bro
     d = systems_demo(SystemsPlatform([broken]))
     with pytest.raises(rd.Failed, match=message):
         getattr(rd, 'check_systems_' + check)(d)
+
+
+def test_une_rencontre_starfinder_se_joue_de_bout_en_bout():
+    """YVE-506 : initiative de la fiche et du bloc de statistiques, trois actions puis une réaction au tour de Nadia,
+    attaque à quatre degrés contre la CA baissée par off-guard posé par le moteur, combat clos."""
+    platform = SystemsPlatform()
+    d = systems_demo(platform)
+    assert rd.check_systems_combat(d) == (
+        'initiative de Nadia 4 (fiche), du pirate 6 (bloc) ; trois actions puis une réaction, la quatrième action sans '
+        'effet ; attaque +7 contre CA 17 baissée à 15 par off-guard posé par le moteur : succès critique sur un 20, échec '
+        'critique sur un 1')
+    assert platform.conditions == ['condition/off-guard'] and platform.combat is None
+    spends = [(role, body['resource']) for role, _, _, path, body in platform.calls if path.endswith('/combat/spend')]
+    assert spends == [('joueur3', 'action')] * 4 + [('joueur3', 'reaction')]
+    attacks = [(role, body['rolls'][0]['dice']) for role, _, _, path, body in platform.calls if path.endswith('/resolve')]
+    # Chaque attaque : demande sans dés puis avec le dé (même corps, complété) ; jouées par le MJ avec le dé du joueur.
+    assert attacks == [('meneur-sf', [20])] * 2 + [('meneur-sf', [1])] * 2
+
+
+def test_le_pirate_du_vide_a_le_bloc_de_statistiques_d_une_creature_starfinder():
+    assert rd.SF_PIRATE['data']['stat_block'] == {'base': {'ref': 'rules:monster/line-class-soldier-robot',
+                                                           'edition_id': rd.STARFINDER}}
+    steps = [step['id'] for step in json.loads((ROOT / 'recette/demo/liste-de-controle.json').read_text(encoding='utf-8'))[
+        'steps'] if step.get('passage') == 'systemes-de-regles']
+    assert steps.index('systemes-de-regles-combat') == steps.index('systemes-de-regles-etats') + 1
+    assert set(steps) <= set(rd.CHECKS)
 
 
 def test_l_avantage_se_demande_par_le_roll_mode_du_lanceur_et_la_5e_le_prend():

@@ -5138,8 +5138,11 @@ SF_SCENARIO = {'id': SF_SCENARIO_ID, 'type': 'scenario', 'visibility': 'gm',
                                      'background_ref': 'background/bounty-hunter',
                                      'text_sheet': {'fr': 'Mécanicienne de bord. Acrobaties et Informatique entraînées.',
                                                     'en': 'Ship mechanic. Trained in Acrobatics and Computers.'}}]}}
+# Le pirate emprunte le bloc de statistiques d'une créature d'Alien Core (YVE-506) : initiative et vitesse pour le combat,
+# CA pour l'attaque (CA 17, initiative +6, 30 pieds).
 SF_PIRATE = {'id': 'npc/pirate-du-vide', 'type': 'npc', 'visibility': 'gm',
-             'name': {'fr': 'Pirate du vide', 'en': 'Void pirate'}, 'data': {}}
+             'name': {'fr': 'Pirate du vide', 'en': 'Void pirate'},
+             'data': {'stat_block': {'base': {'ref': 'rules:monster/line-class-soldier-robot', 'edition_id': STARFINDER}}}}
 SF_GAME = {'id': 'codex:' + SF_SCENARIO_ID, 'name': 'Panne sur Kepler'}
 # Noms anglais (licence ORC, anglais seul) que la fiche de Nadia doit montrer, par référence du module.
 SF_NAMES = {'class/operative': 'Operative', 'ancestry/human': 'Human', 'background/bounty-hunter': 'Bounty Hunter'}
@@ -5167,11 +5170,14 @@ def setup_rules_systems(d):
     for entity in (SF_SCENARIO, SF_PIRATE):
         status, _ = d.team[gm].api('POST', 'codex', f'{base}/entities', {'universe_id': 'universe/' + slug, **entity})
         expect(status, (201, 409), f"fiche {entity['id']} de Station Kepler")  # 409 : déjà là (exécution précédente)
-    # Un scénario semé avant YVE-505 a un prêt-à-jouer en texte seul : il reçoit le profil à règles.
-    current = d.call(gm, 'GET', 'codex', f'{base}/entities/{SF_SCENARIO_ID}?view=bilingual', what='scénario de Kepler')
-    if (current.get('data') or {}).get('pregens') != SF_SCENARIO['data']['pregens']:
-        d.call(gm, 'PATCH', 'codex', f'{base}/entities/{SF_SCENARIO_ID}', {
-            'expected_revision': current['revision'], 'data': SF_SCENARIO['data']}, what='prêt-à-jouer à règles de Kepler')
+    # Semés avant YVE-505 et YVE-506 : le prêt-à-jouer en texte seul reçoit son profil à règles, le pirate son bloc de
+    # statistiques (avant la partie, qui lit la version de l'univers prise à sa création).
+    for entity, key, what in ((SF_SCENARIO, 'pregens', 'prêt-à-jouer à règles de Kepler'),
+                              (SF_PIRATE, 'stat_block', 'bloc de statistiques du pirate')):
+        current = d.call(gm, 'GET', 'codex', f"{base}/entities/{entity['id']}?view=bilingual", what=what)
+        if (current.get('data') or {}).get(key) != entity['data'][key]:
+            d.call(gm, 'PATCH', 'codex', f"{base}/entities/{entity['id']}", {
+                'expected_revision': current['revision'], 'data': entity['data']}, what=what)
     d.games['sf'] = d.open_game(gm, 'human', [SF_PLAYER], slug, edition=STARFINDER, scenario=SF_GAME,
                                 pregens=('mecanicienne',))
     d.start_game('sf', 'human')
@@ -5257,7 +5263,8 @@ def check_systems_sheet(d):
             or 'module_choices' not in data:
         raise Failed(f"fiche de Nadia : {sheet.get('sheet_mode')}, adaptateur {sheet.get('adapter_version')}, au lieu "
                      'd’une fiche à règles calculée par le module Starfinder')
-    names, chosen = derived.get('names') or {}, set(data['module_choices'].values()) - {None}
+    names = derived.get('names') or {}
+    chosen = {value for value in data['module_choices'].values() if isinstance(value, str)}  # options et listes à part
     wrong = {ref: names.get(ref) for ref, name in SF_NAMES.items() if ref not in chosen or names.get(ref) != name}
     if wrong or derived.get('level') != 1:
         raise Failed(f"fiche de Nadia : noms {wrong}, niveau {derived.get('level')}")
@@ -5367,24 +5374,89 @@ def condition_ids(d, game, role):
 
 def check_systems_conditions(d):
     """SR-12 : les états viennent du module de la campagne : « off-guard » en Starfinder, sans « empoisonné » ; la 5e
-    garde les siens. Posé sur le pirate, vu du joueur. Le moteur Starfinder ne pose pas encore d'état (renvoi au MJ,
-    `unsupported_action`) : le MJ le pose alors à la main, comme quand rpg-rules ne répond pas (CDC États, § 7)."""
+    garde les siens. Posé sur le pirate par le moteur de règles (`apply_condition` du noyau `d20_degrees`, YVE-506), vu
+    du joueur."""
     dnd, g = dnd_game(d), d.games['sf']
     sf, five = condition_ids(d, 'sf', SF_PLAYER), condition_ids(d, 'mj', dnd['players'][0])
     if SF_CONDITION not in sf or DND_CONDITION in sf or DND_CONDITION not in five or SF_CONDITION in five:
         raise Failed(f'états : Starfinder {len(sf)} (off-guard {SF_CONDITION in sf}, empoisonné {DND_CONDITION in sf}), '
                      f'5e {len(five)} (empoisonné {DND_CONDITION in five}, off-guard {SF_CONDITION in five})')
     pirate = g['tokens'][SF_PIRATE['id']]
-    posed = d.gm_write('sf', 'POST', '/conditions', {'target': pirate, 'condition': SF_CONDITION})
-    how = 'par le moteur de règles'
-    if posed.get('outcome') != 'effects':
-        d.gm_write('sf', 'POST', '/conditions', {'target': pirate, 'condition': SF_CONDITION, 'manual': True})
-        how = f"à la main par le MJ (moteur : {posed.get('outcome')})"
-    token = next((t for t in state_tokens(d, 'sf', SF_PLAYER) if t['id'] == pirate), {})
-    if SF_CONDITION not in json.dumps((token.get('rules') or {}).get('conditions') or []):
-        raise Failed(f'« off-guard » posé {how}, absent du pion du pirate chez le joueur')
-    return (f'{len(sf)} états Starfinder, sans « empoisonné » ; off-guard posé sur le pirate {how} et vu du joueur ; '
-            f'{len(five)} états 5e, sans off-guard')
+    if not off_guard(d, SF_PLAYER):
+        posed = d.gm_write('sf', 'POST', '/conditions', {'target': pirate, 'condition': SF_CONDITION})
+        if posed.get('outcome') != 'effects':
+            raise Failed(f"« off-guard » sur le pirate : {posed.get('outcome')}, au lieu d’être posé par le moteur de règles")
+    if not off_guard(d, SF_PLAYER):
+        raise Failed('« off-guard » posé par le moteur, absent du pion du pirate chez le joueur')
+    return (f'{len(sf)} états Starfinder, sans « empoisonné » ; off-guard posé sur le pirate par le moteur de règles et vu '
+            f'du joueur ; {len(five)} états 5e, sans off-guard')
+
+
+def off_guard(d, role):
+    """« off-guard » sur le pion du pirate, vu de `role`."""
+    pirate = d.games['sf']['tokens'][SF_PIRATE['id']]
+    token = next((t for t in state_tokens(d, 'sf', role) if t['id'] == pirate), {})
+    return SF_CONDITION in json.dumps((token.get('rules') or {}).get('conditions') or [])
+
+
+# Attaque de Nadia (modificateur fixe, comme SF_BONUS) contre le pirate : un 20 naturel est un succès critique, un 1
+# naturel un échec critique, quelle que soit la CA du bloc de statistiques.
+SF_ATTACK = 7
+SF_TURN = ['action', 'action', 'action', 'reaction']
+
+
+def sf_attack(d, face):
+    """Attaque de Nadia jouée par le MJ avec le dé du joueur : l'effet `outcome.d20_test` du moteur."""
+    g = d.games['sf']
+    nadia, pirate = g['tokens'][SF_PLAYER], g['tokens'][SF_PIRATE['id']]
+    action = {'kind': 'attack_roll', 'user': nadia, 'target': pirate, 'rollers': [{'creature': nadia, 'modifier': SF_ATTACK}]}
+    answer = with_dice(d, 'sf', g['gm'], '/resolve', {'action': action, 'lang': 'fr'}, 'attaque de Nadia',
+                       {'attack_roll': (face, face)})
+    effect = next((e for e in (answer.get('rules') or {}).get('effects') or [] if e.get('brick') == 'outcome.d20_test'), None)
+    if effect is None:
+        raise Failed(f"attaque de Nadia : {answer.get('outcome')}, pas de jet d20 joué contre le pirate")
+    return effect
+
+
+def check_systems_combat(d):
+    """SR-1, SR-3, SR-13, SR-14 (YVE-506) : une rencontre Starfinder de bout en bout. Initiative de Nadia (fiche) et du
+    pirate (bloc de statistiques d'Alien Core) ; au tour de Nadia, trois actions puis une réaction, la quatrième action
+    sans effet ; attaque à quatre degrés contre la CA du bloc, baissée par « off-guard » que le moteur a posé."""
+    g = d.games['sf']
+    nadia, pirate = g['tokens'][SF_PLAYER], g['tokens'][SF_PIRATE['id']]
+    d.gm_write('sf', 'POST', '/combat/start', {'token_ids': [nadia, pirate]})
+    combat = d.table('sf', g['gm'], 'GET', '/state').get('combat') or {}
+    order = combat.get('order') or []
+    if len(order) != 2 or not all(isinstance(o.get('initiative'), int) for o in order):
+        raise Failed(f"initiative Starfinder : {[(o.get('token_id'), o.get('initiative')) for o in order]}, au lieu de "
+                     'Nadia (fiche) et du pirate (bloc de statistiques)')
+    if len((d.table('sf', SF_PLAYER, 'GET', '/state').get('combat') or {}).get('order') or []) != 2:
+        raise Failed('ordre des tours Starfinder non affiché au joueur')
+    if combat.get('active_token_id') != nadia:
+        d.gm_write('sf', 'POST', '/combat/next', {})
+    for resource in ['action'] + SF_TURN:  # une action de trop : sans effet
+        version = d.table('sf', g['gm'], 'GET', '/state')['version']
+        d.table('sf', SF_PLAYER, 'POST', '/combat/spend', {
+            'operation_id': str(uuid4()), 'expected_version': version, 'token_id': nadia.removeprefix('token/'),
+            'resource': resource}, what=f'pastille {resource} de Nadia')
+    spent = ((d.table('sf', g['gm'], 'GET', '/state').get('combat') or {}).get('spent') or {}).get(nadia)
+    if spent != SF_TURN:
+        raise Failed(f'tour de Nadia : pastilles {spent}, au lieu de trois actions puis une réaction')
+    if not off_guard(d, g['gm']):
+        posed = d.gm_write('sf', 'POST', '/conditions', {'target': pirate, 'condition': SF_CONDITION})
+        if posed.get('outcome') != 'effects':
+            raise Failed(f"« off-guard » sur le pirate : {posed.get('outcome')}, au lieu d’être posé par le moteur")
+    high, low = sf_attack(d, 20), sf_attack(d, 1)
+    target = high.get('target') or {}
+    lowered = [m for m in target.get('modifiers') or [] if m.get('source') == SF_CONDITION and m.get('applied')]
+    if (high.get('degree'), low.get('degree')) != ('critical_success', 'critical_failure') or not lowered:
+        raise Failed(f"attaque de Nadia : {high.get('degree')} sur un 20, {low.get('degree')} sur un 1, CA "
+                     f"{target.get('base')} → {target.get('value')} (off-guard appliqué : {bool(lowered)})")
+    d.gm_write('sf', 'POST', '/combat/end', {})
+    rolled = {o['token_id']: o['initiative'] for o in order}
+    return (f"initiative de Nadia {rolled.get(nadia)} (fiche), du pirate {rolled.get(pirate)} (bloc) ; trois actions puis une réaction, la quatrième "
+            f"action sans effet ; attaque +{SF_ATTACK} contre CA {target.get('base')} baissée à {target.get('value')} par "
+            'off-guard posé par le moteur : succès critique sur un 20, échec critique sur un 1')
 
 
 
@@ -5395,7 +5467,8 @@ SF_DEGREES = ('critical_failure', 'failure', 'success', 'critical_success')
 def link_agents(d, game):
     """Pont de la table vers gm-agents, que le MJ humain relie lui-même pour consulter l'arbitre (rpg-table, agents.md)."""
     gm = d.games[game]['gm']
-    if (d.table(game, gm, 'GET', '/agent-session', what='liaison aux agents') or {}).get('status') != 'ready':
+    # 404 tant que la table n'a jamais été reliée (rpg-table, agents.py `binding`).
+    if (d.table(game, gm, 'GET', '/agent-session', accepted=(200, 404), what='liaison aux agents') or {}).get('status') != 'ready':
         d.table(game, gm, 'POST', '/agent-session', {'operation_id': str(uuid4()), 'lang': 'fr'}, what='liaison aux agents')
     d.wait('liaison aux agents', lambda: (d.table(game, gm, 'GET', '/agent-session') or {}).get('status') == 'ready',
            timeout=60, every=1)
@@ -5546,6 +5619,7 @@ CHECKS = {
     'systemes-de-regles-interface': ('systemes', 'sf', check_systems_interface),
     'systemes-de-regles-jet': ('systemes', 'sf', check_systems_roll),
     'systemes-de-regles-etats': ('systemes', 'sf', check_systems_conditions),
+    'systemes-de-regles-combat': ('systemes', 'sf', check_systems_combat),
     'systemes-de-regles-mj-ia': ('systemes', 'sf', check_systems_ai_arbiter),
 }
 
