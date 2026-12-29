@@ -213,6 +213,11 @@ gardent leur connexion directe, un joueur relayé se reconnecte (les identifiant
 Clés de fournisseurs d'images et de voix : `OPENROUTER_API_KEY`, `OPENAI_API_KEY` (mêmes variables que gm-agents, dans
 `.env`). Sans budget (`MEDIA_BUDGET_EUR=0`), aucune dépense n'est possible.
 
+| Secret | Emplacement | Fournisseur |
+|---|---|---|
+| `CLOUDFLARE_ACCOUNT_ID` | `.env` (facultatif, avec le jeton) | Cloudflare (compte de Julien) : identifiant du compte, 32 caractères hexadécimaux |
+| `CLOUDFLARE_API_TOKEN` | `.env` (facultatif, avec l'identifiant) ; aussi Paperclip Secrets pour les bancs | Cloudflare : jeton dédié, limité à Workers AI ; le compte reste sur le plan **Workers Free** (un plan payant facturerait le dépassement au lieu de le refuser) ; portraits FLUX.2 klein des PNJ (YVE-495) |
+
 ## Où sont les secrets selon l'environnement
 
 | Secret | Local (`--local`) | Préprod | Production |
