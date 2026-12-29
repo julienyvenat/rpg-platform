@@ -4585,6 +4585,16 @@ class SystemsPlatform:
             effect = {'success': degree != 'failure', 'total': total} | \
                 ({} if session == 's-mj' and 'degree-5e' not in self.broken else {'degree': degree})
             return 200, {'outcome': 'effects', 'rules': {'effects': [effect]}}
+        if path.endswith('/hidden-rolls') and method == 'POST':  # jet secret du MJ : l'issue vient du moteur de règles
+            face = body['entered'][0]
+            degree = {10: 'critical_success', 1: 'failure'}[face]
+            degree = 'success' if 'hidden-5e' in self.broken else degree
+            self.hidden = getattr(self, 'hidden', []) + [f'hidden-roll/h{face}']
+            return 200, {'hidden_roll_id': f'hidden-roll/h{face}', 'outcome': degree,
+                         'result': {'total': face + 15, 'outcome_source': 'fallback' if 'hidden-fallback' in self.broken else 'rules'}}
+        if path.endswith('/hidden-rolls?recent=true'):
+            leak = {'difficulty': 15} if 'hidden-leak' in self.broken else {}
+            return 200, {'items': [{'hidden_roll_id': h, 'status': 'rolled'} | leak for h in getattr(self, 'hidden', [])]}
         if path.endswith('/agent-session'):  # pont vers gm-agents, relié par le MJ pour consulter l'arbitre
             if method == 'POST':
                 self.linked = True
@@ -4704,6 +4714,7 @@ def test_une_campagne_starfinder_se_joue_en_meme_temps_que_la_partie_5e_avec_les
     assert 'succès critique ; 1 naturel, échec ; avantage renvoyé au MJ. 5e : avantage demandé' in rd.check_systems_roll(d)
     assert 'off-guard posé sur le pirate par le moteur de règles et vu du joueur' in rd.check_systems_conditions(d)
     assert rd.check_systems_ai_arbiter(d).endswith('module Starfinder cité (ORC), degré critical_success')
+    assert 'dé de 10 critical_success, dé de 1 failure, rien chez le joueur' in rd.check_systems_hidden_roll(d)
     assert platform.linked and platform.consulted['character_ref'] == d.games['sf']['characters']['joueur3']
     patches = [body for _, method, _, path, body in platform.calls if method == 'PATCH']
     assert patches == [{'names': {'fr': 'Kepler'}, 'gm_type': 'human', 'expected_version': 3, 'edition_id': rd.preprod.EDITION}]
@@ -4739,6 +4750,9 @@ def test_une_campagne_starfinder_se_joue_en_meme_temps_que_la_partie_5e_avec_les
     ('engine-referral', 'combat', 'au lieu d’être posé par le moteur'),
     ('arbiter-adv', 'ai_arbiter', 'au lieu de jets en mode normal seul'),
     ('arbiter-5e', 'ai_arbiter', 'règle du module non citée'),
+    ('hidden-5e', 'hidden_roll', 'au lieu de \\[critical_success'),
+    ('hidden-fallback', 'hidden_roll', 'au lieu du moteur de règles'),
+    ('hidden-leak', 'hidden_roll', 'voit la difficulté ou l'+"'"+'issue avant la révélation'),
 ])
 def test_une_regle_de_la_5e_dans_la_campagne_starfinder_fait_echouer_l_etape(broken, check, message):
     d = systems_demo(SystemsPlatform([broken]))
