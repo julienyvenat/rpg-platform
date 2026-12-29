@@ -5074,11 +5074,13 @@ def check_quick_door(d):
                              f"{[f.get('type') for f in acces['after_frames']]}")
             acces['after_frames'] += watch.frames(0.02)
         seconds = d.clock() - begin
-        worker.join(30)
+        while worker.is_alive() and d.clock() - begin < 30:  # jusqu'à la réponse au MJ, l'écran reste relevé (fuites)
+            acces['after_frames'] += watch.frames(0.05)
         if 'error' in done:
             raise done['error']
         if worker.is_alive():
             raise Failed('lancement de l’embuscade sans réponse au MJ en 30 s')
+        acces['after_frames'] += watch.frames(0.2)  # ce qui suit de peu la réponse, comme avant
     finally:
         watch.close()
     told = ' '.join(str((e.get('payload') or {}).get('text')) for e in d.events('mj', 'joueur1', after)

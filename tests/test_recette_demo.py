@@ -4199,13 +4199,13 @@ class QuickWorld:
 
     def __init__(self, open=1.0, view=0.2, cache='public, max-age=300', timing_error=False, lost_view=False,
                  player_status=403, preload=False, uncorrected=False, changed_to_player=False, missing_game=False,
-                 snapshot_leak=False, unprepared=False, deaf=False, slow_launch=0):
+                 snapshot_leak=False, unprepared=False, deaf=False, slow_launch=0, late_leak=False):
         self.clock, self.open, self.view, self.cache = 0.0, open, view, cache
         self.timing_error, self.lost_view, self.player_status = timing_error, lost_view, player_status
         self.preload, self.uncorrected, self.changed_to_player, self.missing_game = preload, uncorrected, changed_to_player, missing_game
         self.mode, self.current, self.events, self.sockets, self.timings, self.entered = 'combat', None, [], {}, [], []
         self.paused, self.resumed, self.snapshot_leak, self.unprepared, self.deaf = False, [], snapshot_leak, unprepared, deaf
-        self.slow_launch = slow_launch
+        self.slow_launch, self.late_leak = slow_launch, late_leak
         self.items = [
             {'id': 'prepared/l-embuscade-narration-1', 'kind': 'narration', 'key': 'main', 'text': "Des silhouettes surgissent."},
             {'id': 'prepared/l-embuscade-image-2', 'kind': 'image', 'key': 'encounter/naufrageurs', 'text': ''},
@@ -4268,6 +4268,8 @@ class QuickWorld:
                 deadline = time.monotonic() + 5
                 while any(sock.queue for sock in self.sockets['joueur1']) and time.monotonic() < deadline:
                     time.sleep(0.001)
+                if self.late_leak:  # trame envoyée à tort à joueur1 après le décor, avant la réponse au MJ
+                    self.push('joueur1', {'type': 'upcoming.changed', 'payload': {}})
                 self.clock += self.slow_launch
             return {}
         raise AssertionError(path)
@@ -4429,6 +4431,11 @@ def test_l_embuscade_est_chronometree_a_l_ecran_de_joueur1_pas_a_la_reponse_du_m
     rd.check_quick_upcoming(d)
     assert 'embuscade affichée à l’écran de joueur1 en 0.' in rd.check_quick_door(d)
     assert world.clock > 8  # la réponse du MJ est bien attendue avant la suite
+    # Ce qui arrive à joueur1 après le décor, jusqu'à la réponse au MJ, compte encore pour les fuites.
+    d, world = quick_demo(monkeypatch, slow_launch=8, late_leak=True)
+    rd.check_quick_upcoming(d), rd.check_quick_door(d)
+    with pytest.raises(rd.Failed, match='upcoming.changed'):
+        rd.check_quick_secrets(d)
 
 
 def test_une_porte_sans_la_correction_ou_sans_temoin_ne_passe_pas(monkeypatch):
