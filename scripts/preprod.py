@@ -55,8 +55,8 @@ SECRETS = '.local/preprod-comptes.json'
 DEMO_HOST = '@demo'
 DEMO_UNIVERSE = re.compile(r'universe/demo-[0-9a-f]{12}')
 # Créés par la démo de recette à sa première exécution (scripts/recette-demo.py) : univers de test, pas de partie semée.
-# Station Kepler : la campagne Starfinder 2e du passage systemes-de-regles.
-RECETTE_UNIVERSES = ('universe/station-kepler',)
+# Station Kepler : la campagne Starfinder 2e du passage systemes-de-regles ; l'Archipel des Vents : le passage partage-univers.
+RECETTE_UNIVERSES = ('universe/station-kepler', 'universe/archipel-des-vents')
 
 
 class Refused(Exception):

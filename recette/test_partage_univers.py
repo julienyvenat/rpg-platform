@@ -185,7 +185,8 @@ def test_0_admin_cree_l_archipel_avec_un_scenario_garde_et_un_scenario_partage(s
         "id": U, "owner_sub": stack.hub["admin"], "edition_id": EDITION, "name": text("L'Archipel des Vents", "The Wind Archipelago"),
         "description": text("Des îles balayées par des vents qu'on dit vivants.")})
     for item in (
-        entity("location", "port-vent", "Port-Vent", visibility="players", body=text("Le port aux mille girouettes.")),
+        entity("location", "port-vent", "Port-Vent", visibility="players", body=text("Le port aux mille girouettes."),
+               field_visibility={"name": "players", "body": "players"}),
         entity("npc", "roi-aldric", "Le roi Aldric", visibility="players", field_visibility={"name": "players"}),
         entity("location", "la-crypte-des-marees", "La Crypte des marées", body=text(CRYPT_SECRET + ".")),
         entity("scenario", "la-couronne-volee", "La Couronne volée",
@@ -434,7 +435,7 @@ def test_5_le_retrait_du_partage_ne_modifie_pas_la_campagne_en_cours(stack):
     refused = hub(stack, "bob", "POST", "/api/v1/games", expect=None, json={
         "universe_ref": "codex:" + U, "edition_id": EDITION, "gm_type": "ai", "expected_players": 1,
         "scenario": {"id": "codex:" + SHARED, "name": "La Foire aux vents"}, "lang": "fr"})
-    assert refused.status_code in (403, 404, 409, 422), refused.text
+    assert refused.status_code == 422, refused.text  # refusée par le hub, pas un service injoignable
     print("\nrecette : partage retiré, la campagne de bob continue avec sa version ; nouvelle partie refusée",
           refused.status_code)
 
@@ -528,6 +529,3 @@ def test_4_bis_edition_simultanee_visible_en_moins_d_une_seconde(stack):
     assert stale.status_code == 409
     print(f"\nrecette : modification de carol reçue par admin en {change[0] - sent:.3f} s ; version dépassée refusée")
 
-
-def zz_probe(stack):  # SONDE TEMPORAIRE
-    exec(open("/paperclip/instances/default/workspaces/456b6b0e-b73e-434a-9003-73c57c6c1613/yve-480/drive/probe.py").read(), {**globals(), "stack": stack})
