@@ -3728,8 +3728,10 @@ class FakeDrawing:
     case occupée), `leak_private` (dessin privé envoyé à tous), `no_expire` (l'éphémère reste), `no_clear` (« Tout
     effacer » oublie les épinglés), `no_cut` (dessin coupé sans effet), `ai_silent` (le MJ IA ne lit pas le plan),
     `refused_broadcast` (trait refusé sous le brouillard mais diffusé aux autres), `stroke_spike` (un seul tracé en
-    retard), `late_ready` (instantané et session.ready au deuxième relevé). Une connexion non lue pendant un tour du MJ IA
-    est fermée (uvicorn : ping sans réponse)."""
+    retard), `late_ready` (instantané et session.ready au deuxième relevé), `catching_up` (l'écran du MJ reçoit son
+    instantané puis l'historique de la partie, rejoué pendant trois relevés : il n'est dans la salle, et ne reçoit les
+    images en direct, qu'après ; son `pong` vient après l'historique). Une connexion non lue pendant un tour du MJ IA est
+    fermée (uvicorn : ping sans réponse)."""
     COLORS = {'joueur1': '#e07a5f', 'joueur2': '#3d85c6', 'mj': '#9b59b6'}
     GWEN = (16, 3)
 
@@ -3763,6 +3765,9 @@ class FakeDrawing:
 
         def refuse(code):
             sock.inbox.append({'type': 'error', 'request_id': rid, 'payload': {'error': {'code': code}}})
+        if kind == 'ping':
+            sock.pong = rid
+            return sock.catch_up(0)
         if kind == 'resume':
             pinned = [self.public(i) for i, v in self.drawings.items() if v['pinned'] and self.visible(v, sock.who, sock.kind)]
             sock.inbox.append({'type': 'session.ready', 'payload': {} if sock.kind == 'tv' else {
@@ -3786,13 +3791,13 @@ class FakeDrawing:
             except ValueError:
                 return refuse('validation_error')
         if kind == 'pointer.show':
-            for other in self.sockets:
+            for other in [o for o in self.sockets if o.lag == 0]:
                 other.inbox.append({'type': 'pointer.shown', 'payload': {
                     'author_sub': 'user/' + sock.who, 'color': self.COLORS[sock.who], 'x': payload['x'], 'y': payload['y']}})
         elif kind == 'drawing.stroke':
             self.strokes += 1
             for other in self.sockets:
-                if other is not sock:
+                if other is not sock and other.lag == 0:
                     other.inbox.append({'type': 'drawing.stroke', 'payload': {**payload, 'author_sub': 'user/' + sock.who}})
         elif kind == 'drawing.create':
             if payload.get('visibility') == 'private' and player:
@@ -3840,7 +3845,17 @@ class FakeDrawing:
         class Socket:
             def __init__(self):
                 self.who, self.kind, self.inbox, self.closed = who, kind, [], None
+                self.lag, self.pong = 3 if world.faults.get('catching_up') and who == 'mj' else 0, None
                 world.sockets.append(self)
+
+            def catch_up(self, reads):
+                """L'historique rejoué avance de `reads` relevés ; le `pong` attendu part une fois l'écran dans la salle."""
+                self.lag = max(0, self.lag - reads)
+                if self.lag == 0 and self.pong and world.faults.get('catching_up') == 'drop' and who == 'mj':
+                    self.closed, self.pong = 1013, None  # file pleine côté table pendant le rejeu
+                if self.lag == 0 and self.pong:
+                    self.inbox.append({'type': 'pong', 'request_id': self.pong, 'payload': {}})
+                    self.pong = None
 
             def send(self, kind_, payload):
                 rid = f'r{len(world.sockets)}-{id(payload)}'
@@ -3851,6 +3866,7 @@ class FakeDrawing:
                 world.reads.append(self)
                 if world.faults.get('late_ready') and world.reads.count(self) == 1:
                     return []
+                self.catch_up(1)
                 found, self.inbox = self.inbox, []
                 kinds = {f['type'] for f in found}
                 if ('pointer.shown' in kinds and (world.faults.get('slow') or world.faults.get('slow_tv') and self.kind == 'tv')
@@ -3975,6 +3991,13 @@ def test_le_pointage_et_la_fleche_arrivent_chez_tous_dans_sa_couleur_puis_la_fle
     assert 'tracés en cours reçus en' in rd.check_drawing_live(d) and world.strokes == 5
     d, _ = drawing_demo(monkeypatch, late_ready=True)  # NAS chargé : l'instantané n'est pas là au premier relevé
     assert 'trois couleurs distinctes' in rd.check_drawing_live(d)
+    # YVE-499 : l'écran du MJ a son instantané mais rejoue encore l'historique ; on attend qu'il soit dans la salle.
+    d, world = drawing_demo(monkeypatch, catching_up=True)
+    assert 'trois couleurs distinctes' in rd.check_drawing_live(d) and world.sockets == []
+    d, world = drawing_demo(monkeypatch, catching_up='drop')
+    with pytest.raises(rd.Failed, match=r'écran de mj : connexion fermée \(1013\) pendant le rejeu'):
+        rd.check_drawing_live(d)
+    assert world.sockets == [] and world.detached == 1
 
 
 def test_les_echecs_du_dessin_ne_recopient_ni_auteur_ni_session(monkeypatch):

@@ -15,6 +15,7 @@ import argparse
 import gc
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -24,6 +25,7 @@ import urllib.request
 from pathlib import Path
 
 from . import ident_config as ic
+from . import portrait_config as pc
 from .vram import PeakSampler
 
 
@@ -149,36 +151,63 @@ class RealEngine:
         sf.write(path, np.asarray(audio, dtype=np.float32), sr, format="OGG", subtype="VORBIS")
 
     # ComfyUI : serveur lancé dans le conteneur, recettes envoyées par son API HTTP.
-    def comfy_start(self, out: Path):
+    def comfy_start(self, out: Path, case: dict = ic.COMFY_CASE):
         home = Path(os.environ.get("COMFY_HOME", "/opt/comfyui"))
         from huggingface_hub import hf_hub_download
 
         # Poids dans le cache Hugging Face (volume conservé), lien dans le dossier des modèles de ComfyUI.
-        weights = Path(hf_hub_download(ic.COMFY["repo"], ic.COMFY["checkpoint"], revision=ic.COMFY["revision"]))
-        link = home / "models" / "checkpoints" / ic.COMFY["checkpoint"]
-        link.parent.mkdir(parents=True, exist_ok=True)
-        link.unlink(missing_ok=True)
-        link.symlink_to(weights)
-        output = out / "images" / ic.COMFY_CASE["id"]
+        if case.get("model") == "flux2":
+            k = pc.FLUX2_KLEIN
+            files = [("diffusion_models", k["diffusion_repo"], k["diffusion_file"], k["diffusion_revision"]),
+                     ("text_encoders", k["text_encoder_repo"], k["text_encoder_file"], k["text_encoder_revision"]),
+                     ("vae", k["support_repo"], k["vae_file"], k["support_revision"])]
+            # Poids fp8, calculs en fp32 (Pascal, choix automatique de ComfyUI). Cache classique, indépendant de la
+            # RAM libre : la 2e graine d'un même prompt réutilise toujours l'encodage du texte.
+            flags = ["--cache-classic"]
+        else:
+            files = [("checkpoints", ic.COMFY["repo"], ic.COMFY["checkpoint"], ic.COMFY["revision"])]
+            # Pascal : fp32 imposé comme au serveur GPU ; aucun cache de nœuds, pour recalculer chaque reproduction.
+            flags = ["--force-fp32", "--cache-none"]
+        for folder, repo, filename, revision in files:
+            weights = Path(hf_hub_download(repo, filename, revision=revision))
+            link = home / "models" / folder / Path(filename).name
+            link.parent.mkdir(parents=True, exist_ok=True)
+            link.unlink(missing_ok=True)
+            link.symlink_to(weights)
+        output = out / "images" / case["id"]
         output.mkdir(parents=True, exist_ok=True)
-        # Pascal : fp32 imposé comme au serveur GPU ; aucun cache de nœuds, pour recalculer chaque reproduction.
-        log = (out / "logs" / "comfyui-serveur.log").open("w", encoding="utf-8")
-        proc = subprocess.Popen([sys.executable, "main.py", "--listen", "127.0.0.1", "--port", "8188", "--force-fp32",
-                                 "--cache-none", "--disable-auto-launch", "--output-directory", str(output),
-                                 "--database-url", "sqlite:///:memory:"],
+        inputs = out / "entrees" / case["id"]
+        inputs.mkdir(parents=True, exist_ok=True)
+        log = (out / "logs" / f"comfyui-serveur-{case['id']}.log").open("w", encoding="utf-8")
+        proc = subprocess.Popen([sys.executable, "main.py", "--listen", "127.0.0.1", "--port", "8188", *flags,
+                                 "--disable-auto-launch", "--output-directory", str(output),
+                                 "--input-directory", str(inputs), "--database-url", "sqlite:///:memory:"],
                                 cwd=home, stdout=log, stderr=subprocess.STDOUT)
         deadline = time.monotonic() + 600
         while time.monotonic() < deadline:
             if proc.poll() is not None:
                 raise RuntimeError(f"ComfyUI s'est arrêté au démarrage (code {proc.returncode}), voir "
-                                   "logs/comfyui-serveur.log")
+                                   f"logs/comfyui-serveur-{case['id']}.log")
             try:
                 urllib.request.urlopen("http://127.0.0.1:8188/system_stats", timeout=5).read()
-                return {"proc": proc, "log": log, "output": output}
+                return {"proc": proc, "log": log, "output": output, "inputs": inputs}
             except OSError:
                 time.sleep(2)
         proc.kill()
         raise RuntimeError("ComfyUI ne répond pas après 10 min")
+
+    def comfy_input(self, server: dict, image: Path) -> str:
+        """Copie un portrait dans le dossier d'entrée de ComfyUI (image de référence) et rend son nom."""
+        shutil.copyfile(image, server["inputs"] / image.name)
+        return image.name
+
+    def ram_peak_mib(self, server: dict) -> int | None:
+        """Pic de mémoire vive du serveur ComfyUI (VmHWM), à lire avant de l'arrêter."""
+        try:
+            status = Path(f"/proc/{server['proc'].pid}/status").read_text()
+            return int(next(line.split()[1] for line in status.splitlines() if line.startswith("VmHWM:"))) // 1024
+        except (OSError, ValueError, StopIteration):
+            return None
 
     def comfy_run(self, server: dict, recipe: dict) -> Path:
         """Envoie une recette, attend la fin, rend le PNG produit."""
@@ -195,7 +224,10 @@ class RealEngine:
             if entry and entry.get("status", {}).get("completed"):
                 break
             if entry and entry.get("status", {}).get("status_str") == "error":
-                raise RuntimeError(f"ComfyUI : {json.dumps(entry['status'].get('messages'))[-1500:]}")
+                # Type et message de l'exception en tête : un manque de mémoire doit rester reconnaissable.
+                errors = [m[1] for m in entry["status"].get("messages", []) if m[0] == "execution_error"]
+                detail = "; ".join(f"{e.get('exception_type')}: {e.get('exception_message')}" for e in errors)
+                raise RuntimeError(f"ComfyUI : {detail or json.dumps(entry['status'].get('messages'))}"[:1500])
             time.sleep(0.5)
         image = next(img for node in entry["outputs"].values() for img in node.get("images", []))
         return server["output"] / image.get("subfolder", "") / image["filename"]
@@ -319,11 +351,18 @@ class SimEngine:
     def save_audio(self, path: Path, audio, sr: int) -> None:
         return None
 
-    def comfy_start(self, out: Path):
+    def comfy_start(self, out: Path, case: dict = ic.COMFY_CASE):
         return {"output": Path("/simulation")}
 
     def comfy_run(self, server: dict, recipe: dict) -> Path:
-        return Path("/simulation") / f"{recipe['7']['inputs']['filename_prefix']}.png"
+        prefix = next(node["inputs"]["filename_prefix"] for node in recipe.values() if node["class_type"] == "SaveImage")
+        return Path("/simulation") / f"{prefix}.png"
+
+    def comfy_input(self, server: dict, image: Path) -> str:
+        return image.name
+
+    def ram_peak_mib(self, server: dict) -> int | None:
+        return 9000
 
     def recipe_from_png(self, path: Path) -> dict:
         portrait = next(p for p in ic.PORTRAITS if p["id"] in path.stem)
@@ -448,6 +487,53 @@ def run_comfy(engine, out: Path) -> dict:
     return {"status": "ok", "start_s": start_s, "load_s": load_s, "samples": samples}
 
 
+# --- Portraits comparés : SD 1.5 et FLUX.2 klein, prompts court et riche, variantes (YVE-495) ----------------------
+
+
+def run_portraits(engine, case: dict, out: Path) -> dict:
+    """Toutes les images de `portrait_config.plan()` avec un moteur. Une image en échec est consignée et le banc
+    continue, sauf un manque de mémoire, qui arrête le cas : c'est la réponse « ça ne tient pas »."""
+    sim = isinstance(engine, SimEngine)
+    workflow = pc.WORKFLOWS[case["model"]]
+    server, start_s = _timed(engine.comfy_start, out, case)
+    made: dict[str, Path] = {}
+    samples: list[dict] = []
+    ram_mib = None
+    status = "ok"
+    try:
+        # Préchauffage hors mesure : chargement des modèles dans ComfyUI.
+        _, load_s = _timed(engine.comfy_run, server, workflow("warm-up portrait", 1, "prechauffage"))
+        if sim:
+            load_s = engine.LOAD_S
+        for item in pc.plan():
+            text = pc.text_for(item, case["model"])
+            sample = {k: item[k] for k in ("name", "npc", "kind", "seed", "variant")}
+            try:
+                if item["reference"] and item["reference"] not in made:
+                    raise RuntimeError(f"portrait de référence absent : {item['reference']}")
+                reference = engine.comfy_input(server, made[item["reference"]]) if item["reference"] else None
+                image, gen_s = _timed(engine.comfy_run, server, workflow(text, item["seed"], item["name"], reference))
+                if sim:
+                    gen_s = engine.IMAGE_S
+                made[item["name"]] = image
+                sample.update(status="ok", gen_s=gen_s, black=engine.black(image),
+                              file=None if sim else str(image.relative_to(out)))
+            except Exception as exc:  # noqa: BLE001
+                failure = _failure(exc)
+                failure.pop("traceback", None)
+                samples.append({**sample, **failure})
+                if failure["status"] == "oom":
+                    # Ça ne tient pas : le cas s'arrête, les images déjà faites restent dans le rapport.
+                    status = "oom"
+                    break
+                continue
+            samples.append(sample)
+        ram_mib = engine.ram_peak_mib(server)
+    finally:
+        engine.comfy_stop(server)
+    return {"status": status, "start_s": start_s, "load_s": load_s, "ram_peak_mib": ram_mib, "samples": samples}
+
+
 # --- LivePortrait --------------------------------------------------------------------------------------------------
 
 
@@ -483,7 +569,7 @@ def run_liveportrait(engine, case: dict, out: Path) -> dict:
 
 
 def find(case_id: str) -> dict:
-    for case in [*ic.VOICE_CASES, ic.COMFY_CASE, *ic.LP_CASES]:
+    for case in [*ic.VOICE_CASES, ic.COMFY_CASE, *pc.CASES, *ic.LP_CASES]:
         if case["id"] == case_id:
             return case
     raise SystemExit(f"cas inconnu : {case_id}")
@@ -509,13 +595,15 @@ def main(argv: list[str] | None = None) -> None:
                 result = run_voice(engine, case, args.out)
             elif case["engine"] == "comfy":
                 result = run_comfy(engine, args.out)
+            elif case["engine"] == "portraits":
+                result = run_portraits(engine, case, args.out)
             else:
                 result = run_liveportrait(engine, case, args.out)
         except Exception as exc:  # noqa: BLE001 - tout échec est consigné dans le rapport
             result = _failure(exc)
     vram = sampler.summary()
     if args.simulate:
-        mib = {"qwen": 5900, "fish": 3600, "comfy": 4100, "liveportrait": 2300}[case["engine"]]
+        mib = {"qwen": 5900, "fish": 3600, "comfy": 4100, "portraits": 6500, "liveportrait": 2300}[case["engine"]]
         vram = {"baseline_mib": 1700, "peak_mib": 1700 + mib, "delta_mib": mib}
     result.update({"id": case["id"], "case": case, "vram": vram})
     result_path.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
