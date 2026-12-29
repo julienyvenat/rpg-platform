@@ -333,6 +333,9 @@
                   "en": "A Starfinder encounter plays end to end: initiative for Nadia (her sheet) and the void pirate (stat block of an Alien Core creature), turn order seen by the player; on Nadia's turn, three actions then one reaction, a fourth action has no effect; her attack against the pirate's AC, lowered by “off-guard” set by the engine, is a critical success on a 20 and a critical failure on a 1."}},
     {"id": "systemes-de-regles-mj-ia", "passage": "systemes-de-regles", "service": "gm-agents",
      "expected": {"fr": "L'arbitre du MJ IA suit le module de la campagne : le MJ de la partie Starfinder lui demande de résoudre une fouille de Nadia ; jets en mode normal seul, règle du module Starfinder citée sous licence ORC, issue donnée par l'un des quatre degrés de réussite.",
-                  "en": "The AI GM's arbiter follows the campaign's module: the Starfinder game's GM asks it to resolve Nadia's search; rolls in normal mode only, the Starfinder module's rule cited under the ORC licence, outcome given as one of the four degrees of success."}}
+                  "en": "The AI GM's arbiter follows the campaign's module: the Starfinder game's GM asks it to resolve Nadia's search; rolls in normal mode only, the Starfinder module's rule cited under the ORC licence, outcome given as one of the four degrees of success."}},
+    {"id": "systemes-de-regles-jet-cache", "passage": "systemes-de-regles", "service": "table",
+     "expected": {"fr": "En Starfinder, le MJ lance en secret 1d20+15 contre DD 15 avec son vrai dé : un 10 donne un succès critique, un 1 un échec, l'issue venant du moteur de règles de la campagne ; le joueur ne voit ni le DD ni l'issue avant la révélation.",
+                  "en": "In Starfinder, the GM secretly rolls 1d20+15 against DC 15 with their real die: a 10 gives a critical success, a 1 a failure, the outcome coming from the campaign's rules engine; the player sees neither the DC nor the outcome before the reveal."}}
   ]
 }
