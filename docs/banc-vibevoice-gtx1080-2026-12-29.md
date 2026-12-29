@@ -71,8 +71,8 @@ texte, sans locuteur).
 En morceaux d'une minute, le pic est de 7 284 Mio sur 8 192 : VibeVoice prend la carte entière, sans débordement en
 mémoire partagée. Il ne pourrait tourner que la nuit, seul, tous les autres modèles déchargés. Le dialogue de 381 s d'un
 bloc ne passe pas : le modèle de langue manque de mémoire pendant la génération (6,41 Gio alloués par PyTorch, contre
-un plafond de 6,52 Gio que le kit pose : mémoire déjà réservée plus mémoire libre, moins 512 Mio de marge ; il
-restait 420 Mio libres sur la carte).
+un plafond de 6,52 Gio que le kit pose : mémoire libre au départ moins 512 Mio de marge, pour qu'un manque de
+mémoire soit une erreur et non un débordement très lent en mémoire partagée ; il restait 420 Mio libres sur la carte).
 
 ### Voix
 
