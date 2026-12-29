@@ -4569,7 +4569,8 @@ class SystemsPlatform:
                          'result': {'total': face + 15, 'outcome_source': 'fallback' if 'hidden-fallback' in self.broken else 'rules'}}
         if path.endswith('/hidden-rolls?recent=true'):
             leak = {'difficulty': 15} if 'hidden-leak' in self.broken else {}
-            return 200, {'items': [{'hidden_roll_id': h, 'status': 'rolled'} | leak for h in getattr(self, 'hidden', [])]}
+            hidden = [] if 'hidden-absent' in self.broken else getattr(self, 'hidden', [])  # indicateurs absents de la liste
+            return 200, {'items': [{'hidden_roll_id': h, 'status': 'rolled'} | leak for h in hidden]}
         if path.endswith('/agent-session'):  # pont vers gm-agents, relié par le MJ pour consulter l'arbitre
             if method == 'POST':
                 self.linked = True
@@ -4728,6 +4729,7 @@ def test_une_campagne_starfinder_se_joue_en_meme_temps_que_la_partie_5e_avec_les
     ('hidden-5e', 'hidden_roll', 'au lieu de \\[critical_success'),
     ('hidden-fallback', 'hidden_roll', 'au lieu du moteur de règles'),
     ('hidden-leak', 'hidden_roll', 'voit la difficulté ou l'+"'"+'issue avant la révélation'),
+    ('hidden-absent', 'hidden_roll', 'manque dans la liste du joueur'),
 ])
 def test_une_regle_de_la_5e_dans_la_campagne_starfinder_fait_echouer_l_etape(broken, check, message):
     d = systems_demo(SystemsPlatform([broken]))
