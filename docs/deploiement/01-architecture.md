@@ -78,7 +78,8 @@ le collecteur, les sept services et le hub), `alertes` (sortie vers `api.pushove
   jeton, `read` sur la campagne). Aucun service, secret ni variable nouveaux.
 - **Systèmes de règles par univers et par campagne** (CDC « Systèmes de règles multiples », lot 3) : le codex garde les
   systèmes compatibles de chaque univers (colonne `editions` de `codex_universe`, migration **29** du codex, remplie avec
-  l'édition actuelle de chaque univers ; aucune autre donnée touchée). Le hub fait choisir le système d'une nouvelle
+  l'édition actuelle de chaque univers) et, pour le rattachement, les univers en texte seul en attente et les éditions
+  déjà vues (tables `codex_text_only_wait` et `codex_rules_edition`, même migration) ; aucune autre donnée touchée. Le hub fait choisir le système d'une nouvelle
   campagne parmi eux (pas de migration). Le codex rattache seul un univers en texte seul dès que rpg-rules publie son
   système : il interroge `https://rules.<domaine>` (`/api/v1/editions`, `/api/v1/systems`) au démarrage puis toutes les
   `CODEX_RULES_ATTACH_SECONDS` secondes (facultative, 300 par défaut, 0 la coupe), avec l'origine déjà configurée
