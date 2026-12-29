@@ -32,7 +32,8 @@ DEMO = {'scenario': 'scenario/phare-des-brumes',
                      for p in ('arrivee', 'garde-fous', 'taverne', 'sentier', 'porte', 'combat', 'effets-de-combat', 'butin',
                                'inventaire-de-groupe', 'vision', 'hauteur', 'xp', 'fin', 'tables-aleatoires', 'carnet',
                                'exports-pdf', 'jets-un-clic', 'carte-du-monde', 'ecran-salle', 'observateur', 'musique-generee',
-                               'chat-vocal', 'saisie-vocale', 'dessin', 'acces-rapide', 'systemes-de-regles', 'pupitre')]}
+                               'chat-vocal', 'saisie-vocale', 'dessin', 'acces-rapide', 'systemes-de-regles', 'partage-univers',
+                               'pupitre')]}
 
 
 def demo(**kw):

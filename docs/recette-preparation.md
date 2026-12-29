@@ -12,7 +12,8 @@ Code : `recette/test_phare_des_brumes.py` (un test par critère, dans l'ordre du
 Sept services réels tournent chacun dans son processus, avec son venv, sa base SQLite et un port local : hub, rules,
 characters, codex, media, table et gm-agents. Les jetons viennent du vrai hub. Chaque client de service reçoit les
 droits que son code demande, jamais plus que ceux de production, préparation comprise : `codex:prepare` et
-`media:prepare` pour gm-agents, `codex:write` pour la table. Ils reçoivent la campagne au lancement de la partie,
+`media:prepare` pour gm-agents, `codex:write` pour la table et pour gm-agents (monde partagé : nouvelles marquées vues,
+événements proposés). Ils reçoivent la campagne au lancement de la partie,
 comme en production (pas de `--all-campaigns`). Écart relevé : la table demande `media:generate` et `characters:state`,
 absents de sa ligne dans `docs/identity.md` du hub.
 

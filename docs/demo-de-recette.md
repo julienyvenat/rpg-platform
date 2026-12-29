@@ -359,6 +359,31 @@ Jet caché (SR-1) : le MJ lance en secret `1d20+15` contre DD 15 avec son vrai d
 vient du moteur de la campagne (`outcome_source: rules`) : un 10 donne `critical_success`, un 1 `failure`. Le joueur ne
 reçoit ni DD, ni issue, ni degré avant la révélation (`systemes-de-regles-jet-cache`).
 
+**Partage d'univers** (passage `partage-univers`, YVE-480, CDC Partage d'univers, monde partagé et co-création, lot 5 ;
+contrats : `docs/sharing.md`, `docs/shared-world.md` et `docs/cocreation.md` de rpg-codex, `docs/universe-co-creators.md`
+de rpg-hub). « L'Archipel des Vents » (`universe/archipel-des-vents`, univers de test créé par la démo s'il manque ;
+`preprod verify` l'admet) a un secret de l'univers (la crypte), un scénario que son créateur garde (« La Couronne
+volée », avec son acte, sa scène, son indice et sa rencontre) et un scénario qu'il partage à part (« La Foire aux
+vents »). Quatre comptes de joueur, qui ne mènent aucune autre partie (ART-10) : `createur`, `ami`, `co-createur`,
+`contributeur` (joueur1, joueur2, joueur3 et le MJ en préprod ; alice, bob, carol, dave en local). Chaque exécution
+repart d'un partage privé, sans invité. Un lien vers l'univers encore privé est refusé (`sharing_private`) ; partagé
+avec des personnes choisies, l'univers et « La Foire aux vents » arrivent à l'ami par deux liens du hub ; il en fait une
+partie au MJ humain où le créateur est joueur, et le créateur en mène une autre (« La Couronne volée »), les deux
+reliées au même monde. L'ami voit l'univers crédité au créateur ; dans sa campagne, la crypte et son secret, « La Foire
+aux vents », la relation du roi au port, aucune fiche ni relation de « La Couronne volée » (`404`) ; le créateur, joueur
+chez lui, n'y voit que Port-Vent, révélé par l'ami ; le partage retiré, la campagne garde sa version et une nouvelle
+partie est refusée (`partage-univers-sans-scenario`). Le roi renversé chez le créateur devient officiel ; le même roi
+tué chez l'ami est un conflit, vu du créateur avec sa campagne d'origine et tranché par lui ; l'ami reçoit la nouvelle
+et sa rumeur sans savoir d'où elle vient, puis la marque vue ; le créateur joueur ne lit pas le monde de l'ami
+(`partage-univers-monde-partage`). Une co-créatrice et un contributeur invités par le hub : la faction du contributeur
+(une par exécution) reste une proposition (`202`) que lui-même ne peut pas valider, la co-créatrice l'accepte ;
+l'historique nomme l'auteur et le proposant ; enregistrer sur une version dépassée est refusé (`409`) ; le retour en
+arrière rétablit le roi ; les crédits nomment les trois (`partage-univers-co-creation`).
+Vérifiés sur la vraie pile locale seulement, par `recette/test_partage_univers.py` : le MJ IA de la campagne de l'ami
+(aucune requête au modèle ne contient le scénario gardé ; à la séance suivante, la rumeur arrive au narrateur, jamais le
+résumé pour les MJ), la WebSocket de la table trame par trame, la recherche et le MCP du codex, l'édition simultanée
+(modification reçue par l'autre éditeur en moins d'une seconde, présence).
+
 ## Nouvel hôte de bout en bout (lot 7)
 
 L'étape `arrivee-nouvel-hote` joue le parcours de l'hôte du hub (`docs/onboarding.md` du hub, lots 3 et 6) avant la

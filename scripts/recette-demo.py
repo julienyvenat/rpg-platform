@@ -66,15 +66,19 @@ MAX_PAUSED = 100  # parties d'exécutions précédentes mises en pause au plus, 
 PREGENS = ('magicien-humain', 'guerriere-naine')  # personnages prêts proposés par le hub au siège d'un joueur
 LOCAL_USERS = {'hote': 'admin', 'mj': 'admin', 'joueur1': 'alice', 'joueur2': 'bob',
                'joueur3': 'carol', 'joueur4': 'dave', 'observateur1': 'carol', 'observateur2': 'dave',
-               'meneur-sf': 'dave'}
+               'meneur-sf': 'dave', 'createur': 'alice', 'ami': 'bob', 'co-createur': 'carol', 'contributeur': 'dave'}
 # Quatre joueurs pour le parcours du nouvel hôte : la préprod n'a que trois comptes de joueur, le MJ fait le quatrième.
 # Observateurs (passage observateur) : deux comptes du hub qui ne sont pas de la partie de l'hôte qu'ils regardent.
 # Meneur de la campagne Starfinder (passage systemes-de-regles) : un MJ humain ne mène qu'une partie active (ART-10),
 # celle en 5e du MJ simulé continue en même temps. L'hôte en préprod : ses parties au MJ humain des passages précédents
 # (parcours, observateur) sont mises en pause au démarrage, comme le propose le salon ; dave en local.
+# Partage d'univers : créateur, ami qui reçoit l'univers, co-créatrice et contributeur. Le créateur et l'ami mènent chacun
+# une partie : des comptes de joueur, qui ne mènent aucune autre partie (ART-10).
 PREPROD_USERS = {'hote': preprod.HOTE, 'mj': preprod.MJ, 'joueur1': preprod.JOUEURS[0], 'joueur2': preprod.JOUEURS[1],
                  'joueur3': preprod.JOUEURS[2], 'joueur4': preprod.MJ,
-                 'observateur1': preprod.JOUEURS[2], 'observateur2': preprod.MJ, 'meneur-sf': preprod.HOTE}
+                 'observateur1': preprod.JOUEURS[2], 'observateur2': preprod.MJ, 'meneur-sf': preprod.HOTE,
+                 'createur': preprod.JOUEURS[0], 'ami': preprod.JOUEURS[1], 'co-createur': preprod.JOUEURS[2],
+                 'contributeur': preprod.MJ}
 NEW_HOST_PLAYERS = ('joueur1', 'joueur2', 'joueur3', 'joueur4')
 NEW_HOST_LIMIT = 15 * 60  # CDC § 7 et § 13 : du compte au lancement de la partie avec 4 joueurs
 LOCAL_PASSWORD = 'A-private-long-password'  # comptes de la pile locale (recette/support/hub.py)
@@ -5558,7 +5562,273 @@ def check_systems_hidden_roll(d):
     return f'Starfinder : jet caché +15 contre DD 15, dé de 10 {outcomes[0]}, dé de 1 {outcomes[1]}, rien chez le joueur avant la révélation'
 
 
+# ------------------------------------------------------------------------------------------------ partage d'univers (lot 5)
+# CDC « Partage d'univers, monde partagé et co-création » : « L'Archipel des Vents », univers de test de la recette
+# (preprod.RECETTE_UNIVERSES) créé par `createur` s'il manque, avec un scénario qu'il garde (« La Couronne volée ») et un
+# scénario qu'il partage à part (« La Foire aux vents »). `ami` le reçoit par un lien du hub et le fait jouer (MJ humain),
+# `createur` y est joueur ; les deux campagnes vivent dans un monde partagé ; `co-createur` et `contributeur` créent avec
+# lui. Comptes de joueurs : aucun ne mène déjà une partie (ART-10). Le MJ IA (rumeur, requêtes au modèle) est vérifié sur
+# la vraie pile locale par recette/test_partage_univers.py.
+SHARE_SLUG = 'archipel-des-vents'
+SHARE_U = 'universe/' + SHARE_SLUG
+SHARE_BASE = f'/api/v1/universes/{SHARE_SLUG}'
+SHARE_KEPT, SHARE_SHARED = 'scenario/la-couronne-volee', 'scenario/la-foire-aux-vents'
+SHARE_KEPT_IDS = (SHARE_KEPT, 'act/le-vol', 'scene/la-salle-du-tresor', 'clue/le-sceau-brise',
+                  'encounter/les-gardes-du-chancelier')
+SHARE_KEPT_TEXTS = ('Couronne volée', 'Salle du trésor', 'chancelier Morvan', 'sceau brisé', 'Gardes du chancelier')
+SHARE_CRYPT, SHARE_CRYPT_SECRET = 'location/la-crypte-des-marees', 'Sous la crypte dort le dernier vent captif'
+SHARE_SUMMARY = "Le chancelier Morvan a fait tomber le roi pour s'emparer du trône"
+SHARE_RUMOR = 'On raconte au port que le roi Aldric a perdu son trône'
+SHARE_WORLD = 'archipel'
+
+
+def _fr(text):
+    return {'fr': text, 'en': text}
+
+
+def _share_entity(kind, slug, name, data=None, **fields):
+    return {'id': f'{kind}/{slug}', 'universe_id': SHARE_U, 'type': kind, 'name': _fr(name), 'data': data or {}, **fields}
+
+
+SHARE_ENTITIES = (
+    _share_entity('location', 'port-vent', 'Port-Vent', visibility='players', body=_fr('Le port aux mille girouettes.'),
+                  field_visibility={'name': 'players', 'body': 'players'}),
+    _share_entity('npc', 'roi-aldric', 'Le roi Aldric', visibility='players', field_visibility={'name': 'players'}),
+    _share_entity('location', 'la-crypte-des-marees', 'La Crypte des marées', body=_fr(SHARE_CRYPT_SECRET + '.')),
+    _share_entity('scenario', 'la-couronne-volee', 'La Couronne volée',
+                  {'summary': _fr('Le chancelier Morvan vole la couronne pour renverser le roi.')}),
+    _share_entity('act', 'le-vol', 'Le vol', {'scenario_id': SHARE_KEPT, 'position': 0}),
+    _share_entity('scene', 'la-salle-du-tresor', 'La Salle du trésor',
+                  {'act_id': 'act/le-vol', 'position': 0, 'location_id': 'location/port-vent'}),
+    _share_entity('clue', 'le-sceau-brise', 'Le sceau brisé', {'scene_id': 'scene/la-salle-du-tresor', 'position': 0,
+                                                              'text': _fr('Un sceau brisé aux armes du chancelier Morvan.')}),
+    _share_entity('encounter', 'les-gardes-du-chancelier', 'Les Gardes du chancelier', {
+        'scene_id': 'scene/la-salle-du-tresor', 'position': 1,
+        'creatures': [{'rules_ref': {'ref': 'rules:monster/bandit', 'edition_id': preprod.EDITION}, 'count': 2}]}),
+    _share_entity('scenario', 'la-foire-aux-vents', 'La Foire aux vents',
+                  {'summary': _fr("Une foire où l'on vend du vent en bouteille.")}),
+    _share_entity('act', 'la-foire', 'La foire', {'scenario_id': SHARE_SHARED, 'position': 0}),
+    _share_entity('scene', 'la-grand-place', 'La Grand-Place',
+                  {'act_id': 'act/la-foire', 'position': 0, 'location_id': 'location/port-vent'},
+                  body=_fr('Les marchands crient sur la Grand-Place.')),
+    _share_entity('lore', 'la-legende-des-vents', 'La légende des vents', visibility='players'),
+)
+SHARE_RELATIONS = (('legende-tresor', 'lore/la-legende-des-vents', 'scene/la-salle-du-tresor', 'related_to'),
+                   ('roi-port', 'npc/roi-aldric', 'location/port-vent', 'located_in'))
+
+
+def share_leaks(value, secrets=SHARE_KEPT_IDS + SHARE_KEPT_TEXTS):
+    """Ce que `value` (réponse décodée) contient des `secrets`, clés comprises, sans tenir compte de la casse."""
+    text = json.dumps(value, ensure_ascii=False).lower()
+    return [secret for secret in secrets if secret.lower() in text]
+
+
+def share_ids(page):
+    return {item.get('id') for item in (page or {}).get('items') or []}
+
+
+def share_browser(d, role, method, path, body=None, accepted=(200, 201), what=None):
+    """Page « Co-création » du hub ouverte par la session du navigateur du compte (cookie et CSRF)."""
+    status, value = d.team[role].browser(method, path, body)
+    if status not in accepted:
+        raise Failed(f'{what or method + " " + path} : HTTP {status}{reason(value)}')
+    return value
+
+
+def share_link(d, scenario=None):
+    """Lien de partage du créateur, consommé par l'ami (PU-1) ; un lien vers un contenu privé est refusé."""
+    link = share_browser(d, 'createur', 'POST', f'{SHARE_BASE}/share-links', {'scenario_id': scenario}, what='lien de partage')
+    accepted = share_browser(d, 'ami', 'POST', '/api/v1/share-links/accept', {'token': link['token']}, what='lien reçu')
+    if accepted.get('universe_id') != SHARE_U:
+        raise Failed(f'lien de partage reçu pour {accepted.get("universe_id")}')
+
+
+def setup_sharing(d):
+    """L'Archipel (créé s'il manque, fiches 409 si déjà là) repart d'un partage privé, sans co-créateur ; l'ami le reçoit
+    par deux liens (univers, « La Foire aux vents ») ; deux parties au MJ humain : celle de l'ami dans l'univers reçu
+    (le créateur y est joueur), celle du créateur (« La Couronne volée », co-createur joueur), reliées au même monde."""
+    gm = 'createur'
+    status, _ = d.team[gm].api('GET', 'codex', SHARE_BASE)
+    if status == 404:
+        d.call(gm, 'POST', 'codex', '/api/v1/universes', {
+            'id': SHARE_U, 'owner_sub': d.team[gm].sub, 'edition_id': preprod.EDITION,
+            'name': {'fr': "L'Archipel des Vents", 'en': 'The Wind Archipelago'},
+            'description': _fr('Des îles balayées par des vents qu’on dit vivants.')}, what='univers de l’Archipel')
+        d.team[gm].forget()
+    for entity in SHARE_ENTITIES:
+        status, _ = d.team[gm].api('POST', 'codex', f'{SHARE_BASE}/entities', entity)
+        expect(status, (201, 409), f"fiche {entity['id']} de l'Archipel")
+    for slug, source, target, kind in SHARE_RELATIONS:
+        status, _ = d.team[gm].api('POST', 'codex', f'{SHARE_BASE}/relations', {
+            'id': 'relation/' + slug, 'universe_id': SHARE_U, 'source_id': source, 'target_id': target, 'kind': kind})
+        expect(status, (201, 409), f'relation {slug} de l’Archipel')
+    hub = SHARE_BASE  # réglages du partage et invités : mêmes chemins au hub, session du navigateur
+    for level in ({'level': 'private', 'scenario_id': SHARE_SHARED}, {'level': 'private'}):
+        share_browser(d, gm, 'PUT', f'{hub}/sharing', level, what='partage remis à privé')
+    for member in share_browser(d, gm, 'GET', f'{hub}/co-creators', what='co-créateurs').get('items') or []:
+        share_browser(d, gm, 'DELETE', f"{hub}/co-creators/{member['user_id'].removeprefix('user/')}", what='retrait d’un invité')
+    status, value = d.team[gm].browser('POST', f'{hub}/share-links', {})
+    d.games['partage'] = {'private_link': (status, error_code(value))}  # privé : un lien ne donnerait rien (PU-1)
+    for level in ({'level': 'people'}, {'level': 'people', 'scenario_id': SHARE_SHARED}):
+        share_browser(d, gm, 'PUT', f'{hub}/sharing', level, what='partage avec des personnes choisies')
+        share_link(d, level.get('scenario_id'))
+    d.team['ami'].forget()
+    d.games['partage-ami'] = d.open_game('ami', 'human', ['createur'], SHARE_SLUG,
+                                         scenario={'id': 'codex:' + SHARE_SHARED, 'name': 'La Foire aux vents'})
+    d.start_game('partage-ami', 'human')
+    d.games['partage-createur'] = d.open_game(gm, 'human', ['co-createur'], SHARE_SLUG,
+                                              scenario={'id': 'codex:' + SHARE_KEPT, 'name': 'La Couronne volée'})
+    d.start_game('partage-createur', 'human')
+    for role in ('ami', 'createur', 'co-createur'):
+        d.team[role].forget()  # les jetons portent les nouvelles campagnes
+    d.call(gm, 'PUT', 'codex', f'{SHARE_BASE}/worlds/{SHARE_WORLD}', {'name': "L'Archipel commun"}, what='monde partagé')
+    for game in ('partage-createur', 'partage-ami'):
+        d.call(gm, 'POST', 'codex', f'{SHARE_BASE}/worlds/{SHARE_WORLD}/campaigns',
+               {'campaign_ref': d.games[game]['campaign']}, what='campagne reliée au monde')
+
+
+def check_share_no_scenario(d):
+    """PU-1 à PU-4, PU-6, PU-13, PU-16 (§ 13, n° 1, 2 et 5) : l'univers reçu sans le scénario gardé, crédité au créateur ;
+    le créateur joueur chez l'ami n'a que la vue joueur ; le retrait ne change pas la campagne en cours."""
+    if d.games['partage']['private_link'] != (409, 'sharing_private'):
+        raise Failed(f"lien vers un univers privé : {d.games['partage']['private_link']}, au lieu du refus sharing_private")
+    ami, g = 'ami', d.games['partage-ami']
+    campaign = f"campaign_ref={g['campaign']}"
+    universe = d.call(ami, 'GET', 'codex', SHARE_BASE, what='univers reçu')
+    if universe.get('creator_sub') != d.team['createur'].sub:
+        raise Failed(f"univers reçu crédité à {universe.get('creator_sub')}, pas à son créateur")
+    credits = share_browser(d, ami, 'GET', f'{SHARE_BASE}/credits', what='crédits')
+    if credits.get('creator') != d.team['createur'].name:
+        raise Failed(f"crédits de l'univers reçu : {credits}")
+    # Dans sa campagne, l'ami voit le secret de l'univers (PU-4), jamais le scénario gardé (PU-3) : fiche, liste, relations.
+    crypt = d.call(ami, 'GET', 'codex', f'{SHARE_BASE}/entities/{SHARE_CRYPT}?{campaign}&lang=fr', what='secret de l’univers')
+    listed = d.call(ami, 'GET', 'codex', f'{SHARE_BASE}/entities?{campaign}&limit=200', what='fiches de la campagne')
+    relations = d.call(ami, 'GET', 'codex', f'{SHARE_BASE}/relations?{campaign}&limit=200', what='relations')
+    if SHARE_CRYPT_SECRET not in json.dumps(crypt, ensure_ascii=False) or SHARE_SHARED not in share_ids(listed):
+        raise Failed('le MJ de la campagne ne voit pas le secret de l’univers ou le scénario partagé à part')
+    hidden = [rid for rid in SHARE_KEPT_IDS if d.team[ami].api('GET', 'codex', f'{SHARE_BASE}/entities/{rid}?{campaign}')[0] != 404]
+    found = share_leaks(listed) + share_leaks(relations)
+    if hidden or found or share_ids(relations) != {'relation/roi-port'}:
+        raise Failed(f'scénario gardé visible de l’ami : fiches {hidden}, traces {found}, relations {sorted(share_ids(relations))}')
+    # Le créateur, joueur dans la campagne de l'ami : vue joueur seulement (PU-6). Témoin : le lieu que l'ami révèle.
+    d.call(ami, 'POST', 'codex', f'{SHARE_BASE}/revelations', {'resource_id': 'location/port-vent',
+                                                              'campaign_ref': g['campaign'], 'scope': 'all_fields'},
+           what='Port-Vent révélé aux joueurs')
+    seen = d.call('createur', 'GET', 'codex', f'{SHARE_BASE}/entities?{campaign}&limit=200', what='vue joueur du créateur')
+    refused = [rid for rid in (SHARE_CRYPT, SHARE_SHARED) + SHARE_KEPT_IDS
+               if d.team['createur'].api('GET', 'codex', f'{SHARE_BASE}/entities/{rid}?{campaign}')[0] != 404]
+    if share_ids(seen) != {'location/port-vent'} or refused:
+        raise Failed(f'créateur joueur chez l’ami : voit {sorted(share_ids(seen))}, fiches non refusées {refused}')
+    # Retrait (PU-16) : la campagne en cours garde sa version ; plus de catalogue ni de nouvelle partie.
+    share_browser(d, 'createur', 'PUT', f'{SHARE_BASE}/sharing', {'level': 'private'}, what='retrait du partage')
+    d.team[ami].forget()
+    after = d.call(ami, 'GET', 'codex', f'{SHARE_BASE}/entities/{SHARE_CRYPT}?{campaign}&lang=fr', what='campagne après retrait')
+    status, value = d.team[ami].api('POST', 'hub', '/api/v1/games', {
+        'universe_ref': 'codex:' + SHARE_U, 'edition_id': preprod.EDITION, 'gm_type': 'human', 'expected_players': 1,
+        'lang': 'fr', 'scenario': {'id': 'codex:' + SHARE_SHARED, 'name': 'La Foire aux vents'}})
+    code = error_code(value) or ((value or {}).get('error') or {}).get('code')
+    if after.get('revision') != crypt.get('revision') or after.get('body') != crypt.get('body') or (status, code) != (
+            422, 'invalid_reference'):  # le refus du hub, pas un service injoignable ni une autre partie déjà menée
+        raise Failed(f'après le retrait : révision {crypt.get("revision")} → {after.get("revision")}, nouvelle partie '
+                     f'HTTP {status} {code}, au lieu du refus invalid_reference')
+    return (f"Archipel reçu par lien, crédité à {credits['creator']} ; dans sa campagne, l'ami voit la crypte et « La Foire "
+            f"aux vents », aucune des {len(SHARE_KEPT_IDS)} fiches de « La Couronne volée » ; le créateur joueur n'y voit que "
+            f"Port-Vent révélé ; partage retiré : campagne inchangée, nouvelle partie refusée ({code})")
+
+
+def world_event(d, role, game, proposal, what):
+    campaign = d.games[game]['campaign']
+    created = d.call(role, 'POST', 'codex', f'{SHARE_BASE}/world/events?campaign_ref={campaign}',
+                     {'proposals': [proposal]}, what=f'{what} proposé')['created'][0]
+    return d.call(role, 'POST', 'codex', f"{SHARE_BASE}/world/events/{created['id'].removeprefix('event/')}/validate"
+                  f'?campaign_ref={campaign}', {'decision': 'official'}, what=f'{what} validé')
+
+
+def check_share_world(d):
+    """PU-8 à PU-12 (§ 13, n° 3) : un événement validé dans A est une nouvelle pour B ; le même PNJ touché par B avant de
+    l'avoir vue est un conflit que le créateur tranche ; rien ne dit à B d'où vient la nouvelle."""
+    b = d.games['partage-ami']
+    official = world_event(d, 'createur', 'partage-createur', {
+        'title': 'Le roi Aldric renversé', 'summary': SHARE_SUMMARY, 'rumor': SHARE_RUMOR, 'resource_ids': ['npc/roi-aldric']},
+        'événement de la campagne du créateur')
+    clash = world_event(d, 'ami', 'partage-ami', {
+        'title': 'Le roi Aldric assassiné', 'summary': 'Tué à la foire par un marchand de vent.',
+        'rumor': 'Le roi serait mort à la foire.', 'resource_ids': ['npc/roi-aldric']}, 'événement de la campagne de l’ami')
+    if official.get('status') != 'official' or clash.get('status') != 'conflict':
+        raise Failed(f"événements : {official.get('status')} dans A, {clash.get('status')} dans B (attendu : official, conflict)")
+    conflicts = d.call('createur', 'GET', 'codex', f'{SHARE_BASE}/world-events', what='conflits du monde')
+    mine = next((e for e in conflicts.get('items') or [] if e['id'] == clash['id']), {})
+    if mine.get('conflict_with') != [official['id']] or mine.get('origin_campaign_ref') != b['campaign']:
+        raise Failed(f'conflit vu du créateur : {mine}')
+    d.call('createur', 'POST', 'codex', f"{SHARE_BASE}/world-events/{clash['id'].removeprefix('event/')}/resolve",
+           {'decision': 'rejected'}, what='conflit tranché')
+    news = d.call('ami', 'GET', 'codex', f"{SHARE_BASE}/world/news?campaign_ref={b['campaign']}", what='nouvelles du monde')
+    items = [(e.get('title'), e.get('rumor'), e.get('origin')) for e in news.get('items') or []]
+    if items != [('Le roi Aldric renversé', SHARE_RUMOR, 'other')] or 'origin_campaign_ref' in json.dumps(news):
+        raise Failed(f'nouvelles de la campagne de l’ami : {items}')
+    status, _ = d.team['createur'].api('GET', 'codex', f"{SHARE_BASE}/world?campaign_ref={b['campaign']}")
+    if status != 404:
+        raise Failed(f'le créateur, joueur dans la campagne de l’ami, lit son monde (HTTP {status})')
+    d.call('ami', 'POST', 'codex', f"{SHARE_BASE}/world/news/seen?campaign_ref={b['campaign']}",
+           {'upto_seq': news['upto_seq']}, what='nouvelles vues')
+    left = d.call('ami', 'GET', 'codex', f"{SHARE_BASE}/world/news?campaign_ref={b['campaign']}", what='nouvelles restantes')
+    if left.get('items'):
+        raise Failed('nouvelles encore à voir après les avoir marquées vues')
+    return ('roi renversé dans la campagne du créateur, officiel ; le même roi tué chez l’ami : conflit, tranché par le '
+            'créateur ; l’ami reçoit la nouvelle et sa rumeur, sans savoir d’où elle vient ; le créateur joueur n’y voit rien')
+
+
+def check_share_cocreation(d):
+    """PU-17 à PU-21 (§ 13, n° 4) : le contributeur propose, la co-créatrice valide ; historique, retour en arrière,
+    crédits ; enregistrer sur une version dépassée est refusé."""
+    for role, kind in (('co-createur', 'co_creator'), ('contributeur', 'contributor')):
+        invited = share_browser(d, 'createur', 'POST', f'{SHARE_BASE}/invitations', {'role': kind}, what=f'invitation {kind}')
+        share_browser(d, role, 'POST', '/api/v1/universe-invitations/accept', {'token': invited['token']},
+                      what=f'invitation acceptée par {role}')
+        d.team[role].forget()
+    slug = 'souffleurs-' + uuid4().hex[:6]  # une faction par exécution : l'univers de test garde celles des précédentes
+    faction = _share_entity('faction', slug, 'Les Souffleurs', body=_fr('Guilde qui met le vent en bouteille.'))
+    status, proposed = d.team['contributeur'].api('POST', 'codex', f'{SHARE_BASE}/entities', faction)
+    direct = d.team['co-createur'].api('GET', 'codex', f'{SHARE_BASE}/entities/faction/{slug}')[0]
+    if status != 202 or not (proposed or {}).get('pending_change') or direct != 404:
+        raise Failed(f'écriture du contributeur : HTTP {status}, faction visible avant validation : {direct != 404}')
+    pending = d.call('co-createur', 'GET', 'codex', f'{SHARE_BASE}/pending-changes', what='propositions')
+    mine = next((p for p in pending.get('items') or [] if p.get('resource_id') == f'faction/{slug}'), None)
+    if not mine or mine.get('proposed_by_name') != d.team['contributeur'].name:
+        raise Failed(f'proposition du contributeur absente ou sans son nom : {mine}')
+    pid = mine['id'].split('/', 1)[-1]
+    if d.team['contributeur'].api('POST', 'codex', f'{SHARE_BASE}/pending-changes/{pid}/decision',
+                                  {'decision': 'accept'})[0] not in (403, 404):
+        raise Failed('le contributeur a validé sa propre proposition')
+    d.call('co-createur', 'POST', 'codex', f'{SHARE_BASE}/pending-changes/{pid}/decision', {'decision': 'accept'},
+           what='proposition validée')
+    history = d.call('createur', 'GET', 'codex', f'{SHARE_BASE}/history?resource_id=faction/{slug}', what='historique')
+    entry = (history.get('items') or [{}])[0]
+    who = ((entry.get('author') or {}).get('name'), (entry.get('proposed_by') or {}).get('name'))
+    if who != (d.team['co-createur'].name, d.team['contributeur'].name):
+        raise Failed(f'historique de la faction : auteur et proposant {who}')
+    king = d.call('co-createur', 'GET', 'codex', f'{SHARE_BASE}/entities/npc/roi-aldric', what='roi Aldric')
+    d.call('co-createur', 'PATCH', 'codex', f'{SHARE_BASE}/entities/npc/roi-aldric',
+           {'expected_revision': king['revision'], 'body': _fr('Un roi déchu.')}, what='roi modifié')
+    stale, _ = d.team['createur'].api('PATCH', 'codex', f'{SHARE_BASE}/entities/npc/roi-aldric',
+                                      {'expected_revision': king['revision'], 'body': _fr('Version sur l’ancienne.')})
+    last = (d.call('createur', 'GET', 'codex', f'{SHARE_BASE}/history?resource_id=npc/roi-aldric', what='historique du roi')
+            .get('items') or [{}])[0]
+    now = d.call('createur', 'GET', 'codex', f'{SHARE_BASE}/entities/npc/roi-aldric', what='roi relu')
+    d.call('createur', 'POST', 'codex', f"{SHARE_BASE}/history/{last.get('seq')}/restore",
+           {'expected_revision': now['revision']}, what='retour en arrière')
+    back = d.call('createur', 'GET', 'codex', f'{SHARE_BASE}/entities/npc/roi-aldric', what='roi rétabli')
+    credits = share_browser(d, 'createur', 'GET', f'{SHARE_BASE}/credits', what='crédits')
+    names = (credits.get('creator'), credits.get('co_creators'), credits.get('contributors'))
+    expected = (d.team['createur'].name, [d.team['co-createur'].name], [d.team['contributeur'].name])
+    if stale != 409 or back.get('body') != king.get('body') or names != expected:
+        raise Failed(f'version dépassée HTTP {stale}, retour en arrière {back.get("body") == king.get("body")}, crédits {names}')
+    return ('faction du contributeur en attente puis validée par la co-créatrice ; historique : auteur et proposant ; '
+            'version dépassée refusée (409), retour en arrière ; crédits : créateur, co-créatrice, contributeur')
+
+
 SETUPS['systemes'] = setup_rules_systems
+SETUPS['partage'] = setup_sharing
 SETUPS['observateur'] = setup_observers
 SETUPS['musique'] = setup_music
 
@@ -5676,6 +5946,9 @@ CHECKS = {
     'systemes-de-regles-combat': ('systemes', 'sf', check_systems_combat),
     'systemes-de-regles-mj-ia': ('systemes', 'sf', check_systems_ai_arbiter),
     'systemes-de-regles-jet-cache': ('systemes', 'sf', check_systems_hidden_roll),
+    'partage-univers-sans-scenario': ('partage', 'partage-ami', check_share_no_scenario),
+    'partage-univers-monde-partage': ('partage', 'partage-ami', check_share_world),
+    'partage-univers-co-creation': ('partage', 'partage-createur', check_share_cocreation),
 }
 
 
