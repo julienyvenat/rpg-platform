@@ -120,6 +120,8 @@ Le micro du salon entend plusieurs joueurs autour de la télé ; Whisper les met
 
 `resultats/rapport-vibevoice.md` donne le tableau et le choix proposé : VibeVoice retenu s'il tient sans déborder, finit une séance de 4 h en une nuit (2 × la durée au plus), ne fait pas plus de 5 points d'erreurs de plus que Whisper et attribue 85 % du temps de parole à la bonne voix. Sous Linux : `docker compose run --rm --entrypoint python3 bench -m gpubench.vibe_run --stage salon`, puis `docker compose --profile vibevoice run --rm vibevoice --stage vibevoice` et `--stage rapport`. Tests sans GPU : `python -m pytest tests/test_vibevoice_bench.py`.
 
+Banc du 29/12/2026 : VibeVoice-ASR non retenu, 3,8 × la durée en morceaux d'une minute et manque de mémoire d'un bloc ; Whisper reste (voir `docs/banc-vibevoice-gtx1080-2026-12-29.md`).
+
 # Banc musique (lot 0, musique générée)
 
 Mesure, sur la même carte, de quoi choisir le modèle de musique générée (CDC « Musique générée en local », MG-8, MG-9, MG-11) :
