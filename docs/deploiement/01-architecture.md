@@ -129,6 +129,12 @@ le collecteur, les sept services et le hub), `alertes` (sortie vers `api.pushove
   la carte (8 032 Mio sur 8 192) : il décharge Whisper et l'image, la dictée passe d'abord, d'où la génération des
   répliques la nuit. Aucun service, secret, migration ni variable obligatoire nouveaux sur le NAS. Contrat :
   `docs/local-gpu.md` de rpg-media.
+- **Direction artistique par univers** (lot 1, YVE-251) : à chaque image d'un univers, rpg-media lit la partie
+  « images » de la fiche auprès du codex (`MEDIA_CODEX_ORIGIN`, `GET /api/v1/universes/{slug}/art-direction/generation`,
+  jeton de service `codex:read` du client `media`) et la met à la place du style fixe. Codex absent, fiche vide ou droit
+  manquant : la charte commune, la génération continue. Aucune migration ; ordre indifférent (un rpg-media plus récent
+  que le codex reçoit `not_found` et applique la charte). Contrat : `docs/art-direction.md` du codex,
+  `docs/image-providers.md` de rpg-media.
 - **Portraits des PNJ par Cloudflare** (identité v1.2, YVE-495) : rpg-media dessine les portraits FLUX.2 klein 4B sur
   l'offre **gratuite** de Cloudflare Workers AI (`api.cloudflare.com` en sortie), tant que le quota du jour le permet
   (10 000 neurons, environ 90 portraits, remis à zéro à 00:00 UTC), puis sur le PC à GTX 1080 ; sans PC, les portraits

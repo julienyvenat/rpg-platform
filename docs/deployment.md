@@ -203,7 +203,7 @@ docker exec $HUB rpg-hub register-service-client table --global-membership --all
 docker exec $HUB rpg-hub register-service-client gm-agents --global-membership --all-campaigns \
   --grants '{"rpg-hub":["hub:read","hub:membership","hub:append"],"rpg-rules":["rules:read","rules:write"],"rpg-characters":["characters:read","characters:state"],"rpg-codex":["codex:read","codex:write","codex:prepare"],"rpg-media":["media:read","media:generate","media:prepare"],"rpg-table":["table:read","table:state","table:write"]}'
 docker exec $HUB rpg-hub register-service-client media --global-membership --all-campaigns \
-  --grants '{"rpg-hub":["hub:membership"]}'
+  --grants '{"rpg-hub":["hub:membership"],"rpg-codex":["codex:read"]}'
 
 # codex, characters : CRÉATION (secret écrit dans le tmpfs du conteneur hub)
 docker exec $HUB rpg-hub register-service-client codex --secret-file /tmp/codex.secret --global-membership --all-campaigns \
@@ -218,7 +218,7 @@ Grants par service (exacts) :
 |---|---|
 | table | `rpg-hub`: hub:read, hub:membership, hub:append ; `rpg-media`: media:read ; `rpg-characters`: characters:read ; `rpg-codex`: codex:read, codex:write, codex:reveal (lieux entendus ou visités, carte du monde lot 4) ; `rpg-rules`: rules:read ; `rpg-gm-agents`: gm-agents:run |
 | gm-agents | `rpg-hub`: hub:read, hub:membership, hub:append (mémoire de campagne) ; `rpg-rules`: rules:read, rules:write ; `rpg-characters`: characters:read, characters:state ; `rpg-codex`: codex:read, codex:write, codex:prepare ; `rpg-media`: media:read, media:generate, media:prepare ; `rpg-table`: table:read, table:state, table:write |
-| media | `rpg-hub`: hub:membership |
+| media | `rpg-hub`: hub:membership ; `rpg-codex`: codex:read (fiche « direction artistique » de l'univers, lot 1) |
 | codex | `rpg-hub`: hub:membership ; `rpg-media`: media:read, media:generate (cartes du créateur d'univers), media:prepare (imports des identités de PNJ et médias du Studio) |
 | characters | `rpg-hub`: hub:membership, hub:read ; `rpg-codex`: codex:read ; `rpg-media`: media:read, media:generate |
 

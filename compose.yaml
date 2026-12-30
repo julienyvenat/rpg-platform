@@ -263,6 +263,8 @@ services:
       # Secret du client machine `media` (recommandé : media obtient et renouvelle ses jetons lui-même) : fichier `hub.secret`
       # DANS le même dossier que hub.token (MEDIA_HUB_TOKEN_DIRECTORY), mode 600, propriétaire MEDIA_UID. Absent = aucun jeton émis.
       MEDIA_HUB_SECRET_FILE: /run/hub-identity/hub.secret
+      # Fiche « direction artistique » des univers, lue au codex avec le secret ci-dessus (droit `codex:read` du client media).
+      MEDIA_CODEX_ORIGIN: https://codex.${PLATFORM_DOMAIN}
       # Modèles personnels : la clé OpenRouter vient du hub (« Mes fournisseurs d'IA »), chiffrée avec cette clé maître.
       MEDIA_CREDENTIAL_KEY_FILE: /run/provider-key/master.key
       MEDIA_ALLOWED_HOSTS: media.${PLATFORM_DOMAIN},media.${PLATFORM_DOMAIN}:*
