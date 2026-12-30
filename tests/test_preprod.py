@@ -709,6 +709,19 @@ def test_checklist_covers_doc9_and_links_the_report_template():
     # Garde-fous, lot 9 (GF-27, GF-28) : banc de manipulation avant chaque mise en production, bloquant.
     banc = text.split('**Banc de manipulation du MJ IA**', 1)[1].split('\n11. ', 1)[0]
     assert 'banc-manipulation haiku 1' in banc and '**bloquant**' in banc and 'accept <id> --by julien' in banc
+    # DOC-9 (v1.1) : démo de recette passée, jouée par l'agent de recette, et à la main par Julien s'il le souhaite.
+    demo = text.split('**Démo de recette**', 1)[1].split('\n9. ', 1)[0]
+    for part in ('recette-demo', "l'agent de recette", 'recette-demo-manuel', 'Julien', 'facultative',
+                 '](../demo-de-recette.md#jouer-la-démo-à-la-main-prs-16)'):
+        assert part in demo, part
+
+
+def test_preprod_demo_data_is_the_acceptance_demo_with_its_checklist():
+    """DOC-15 (v1.1) : la partie de démo de la préprod est la démo de recette, avec sa liste de contrôle."""
+    for name in ('02-environnements.md', '05-mise-en-preprod.md'):
+        text = (DOCS / name).read_text()
+        assert '](../demo-de-recette.md)' in text, name
+        assert 'recette/demo/liste-de-controle.json' in text, name
 
 
 def test_report_template_has_every_part_required_by_doc19():

@@ -61,11 +61,17 @@ démo de recette et banc de manipulation joués par l'agent de recette.
    ([9. Sauvegardes](09-sauvegardes-restauration.md#test-de-restauration-régulier)) ; la version proposée a été déployée
    en préprod par `deploy` ; le rapport donne la commande de mise en production et celle du retour arrière
    ([8. Retour arrière](08-retour-arriere.md)), dont le dossier de sauvegarde sera affiché par `deploy`.
-8. **Démo de recette** ([démo de recette](../demo-de-recette.md), CDC « Parcours », PRS-15 à PRS-18) :
+8. **Démo de recette** ([démo de recette](../demo-de-recette.md), CDC « Parcours », PRS-15 à PRS-18) : passée par
+   l'agent de recette à chaque passage en préprod :
    `scripts/platform.sh -p rpgplat-preprod recette-demo` → `Démo de recette : RÉUSSIE`, code 0. Les joueurs simulés
    jouent « Le Phare des Brumes » au faux fournisseur (aucune clé, coût nul) et cochent chaque étape de la liste de
    contrôle ; code 1 : au moins une étape échouée, recopiée **en tête du rapport** avec ce qui a été constaté et sa
    capture (`recette-demo-capture <exécution> <étape>`).
+   Recette manuelle, facultative, par Julien s'il le souhaite : `scripts/platform.sh -p rpgplat-preprod
+   recette-demo-manuel` affiche la liste à cocher des passages activés ; il joue la démo avec les comptes de test
+   ([jouer la démo à la main](../demo-de-recette.md#jouer-la-démo-à-la-main-prs-16)) et ses étapes non cochées et
+   commentaires rejoignent le rapport. Sans recette manuelle, le rapport l'indique ; la case reste cochée par la seule
+   exécution automatique.
 9. **Fournisseurs d'IA en production** (CDC Fournisseurs d'IA, lot 6), par Julien dans le dossier de production, sans
    rien démarrer ni afficher de valeur :
    ```bash

@@ -3,7 +3,8 @@
 La préprod est une copie de la production **sur le même NAS**, avec le même `compose.yaml` et le même Traefik, mais son
 propre dossier, son propre projet compose, ses propres bases et médias, son adresse à part et ses comptes de test
 (DOC-14 à DOC-17). Elle ne contient **aucun vrai compte ni univers** : seulement les comptes `preprod-*` et la partie de
-démo « Le Phare des Brumes ».
+démo « Le Phare des Brumes ». Cette partie est la [démo de recette](../demo-de-recette.md), avec sa liste de contrôle
+`recette/demo/liste-de-controle.json`, jouée à chaque passage (case 8 de la [checklist](06-checklist-production.md)).
 
 | | Valeur |
 |---|---|

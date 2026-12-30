@@ -13,7 +13,7 @@ les données et les clés changent. Chemin de toute mise à jour : **local → p
 | `PLATFORM_DOMAIN` | `jdr.test` | `preprod.jdr.yvenat.eu` | `jdr.yvenat.eu` |
 | Traefik | Traefik de test du projet, `127.0.0.1:18443`, CA jetable | Traefik du NAS, réseau `proxy-rpg-preprod` ([agents/acces.md](agents/acces.md#réseau-traefik-de-la-préprod)) | Traefik du NAS, réseau `proxy-rpg` |
 | Bases et médias | volumes du projet de test, supprimés par `down -v` | volumes `rpgplat-preprod_*` : propres à la préprod | volumes `rpgplat_*` |
-| Données | vides ou recette | données de test et partie de démo « Le Phare des Brumes », **aucun vrai compte ni univers** de joueur | données réelles |
+| Données | vides ou recette | données de test et partie de démo « Le Phare des Brumes » : la [démo de recette](../demo-de-recette.md), avec sa liste de contrôle `recette/demo/liste-de-controle.json` ; **aucun vrai compte ni univers** de joueur | données réelles |
 | Comptes | administrateur de test | comptes de test `preprod-admin`, `preprod-mj`, `preprod-hote`, `preprod-joueur1` à `3` (`preprod seed`) | comptes réels |
 | Fournisseur d'IA | valeurs factices (aucun appel) ou `LLM_PROVIDER=fake` en recette | clés de test, plafonds bas ; **clé Claude API seulement ici** | aucune clé de la plateforme (`LLM_PROVIDER=none`) : clés des membres, chiffrées au hub ; **jamais** de clé Claude API de test |
 | Qui déploie | développeur / agent | agents, en suivant [5. Mise en préprod](05-mise-en-preprod.md) | **Julien seul** |
