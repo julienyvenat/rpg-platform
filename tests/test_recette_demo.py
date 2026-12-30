@@ -1569,6 +1569,20 @@ def test_une_capture_manquee_dit_pourquoi_dans_le_rapport(fake_checks):
             in rd.render(r).split('## Étapes échouées')[1])
 
 
+def test_une_etape_sans_partie_echoue_sans_capture_et_la_demo_continue(fake_checks, monkeypatch):
+    """YVE-516 : l'état d'une étape sans partie (musique, partage) n'a pas de joueur dont capturer l'écran ; la capture
+    plantait toute la démo (KeyError 'players') au lieu de noter l'étape échouée."""
+    def music(d):
+        d.games['musique'] = {}
+        raise rd.Failed('aucune version gardée')
+    monkeypatch.setitem(rd.CHECKS, 'porte-jet-cache', ('ia', 'musique', music))
+    shots = []
+    d = demo(capture=lambda step, role, session: shots.append(step) or True)
+    results = {r['id']: r for r in d.run_steps(STEPS, {p['id']: p['enabled'] for p in DEMO['passages']})}
+    assert results['porte-jet-cache']['status'] == 'échouée' and 'capture' not in results['porte-jet-cache']
+    assert 'porte-jet-cache' not in shots and results['fin-memoire']['status'] == 'échouée'  # la suite est jouée
+
+
 # ------------------------------------------------------------------------------------------------ lancement
 def preprod_root(tmp_path):
     (tmp_path / '.env').write_text('PLATFORM_DOMAIN=preprod.jdr.example\nRPG_IMAGE_TAG=preprod\n')

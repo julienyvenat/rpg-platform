@@ -639,7 +639,8 @@ class Demo:
                 result.update(status='échouée', observed=f'{type(error).__name__} : {error}')
                 self.note('verdict', status='échouée')
             result['seconds'] = round(self.clock() - begin, 1)
-            if result['status'] == 'échouée' and self.capture and game in self.games:
+            # Capture par l'écran d'un joueur : pas pour un état d'étape sans partie (musique, partage), qui n'en a pas.
+            if result['status'] == 'échouée' and self.capture and (self.games.get(game) or {}).get('players'):
                 g = self.games[game]
                 shot = self.capture(item['id'], g['players'][0], g['session'])
                 result['capture'] = shot is True
