@@ -495,7 +495,7 @@ services:
     <<: *hardening
     tmpfs:
       - /tmp:mode=1777,size=64m
-    volumes:
+    volumes: &gm-agents-volumes
       - gm_agents_data:/var/gm-agents
       # Même clé maître que le hub (copie appartenant à GM_AGENTS_UID) : déchiffre la clé du membre qui fournit le MJ IA
       # d'une partie, au moment de l'appel seulement (CDC Fournisseurs d'IA, lot 3).
@@ -505,7 +505,7 @@ services:
         read_only: true
         bind:
           create_host_path: true
-    environment:
+    environment: &gm-agents-env
       RPG_SANTE_TOKEN: ${SANTE_PROBE_TOKEN:-}
       GM_AGENTS_ENV: ${GM_AGENTS_ENV:-production}
       GM_AGENTS_PROVIDER_KEY_FILE: /run/provider-key/master.key
@@ -581,6 +581,43 @@ services:
       - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-gm-agents-headers.headers.frameDeny=true"
       - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-rpg-gm-agents-headers.headers.referrerPolicy=strict-origin-when-cross-origin"
       - "traefik.http.services.${COMPOSE_PROJECT_NAME:?}-rpg-gm-agents.loadbalancer.server.port=8000"
+
+  # Architecte d'univers et préparation en continu (YVE-523) : même image, mêmes volumes et même environnement que
+  # rpg-gm-agents (jetons de service, URL MCP, plafonds GM_AGENTS_ARCHITECT_MAX_*), mais aucun port ni route Traefik.
+  # Un seul processus chacun : il garde ses jobs en mémoire, ne pas les répliquer. Sans eux, les tâches du codex
+  # (portraits, voix, images des lieux, fiche de direction artistique) et la préparation des scènes restent « en file ».
+  rpg-gm-agents-identities:
+    image: rpgplat-gm-agents:${RPG_IMAGE_TAG:-local}
+    <<: *hardening
+    command: ["rpg-gm-agents", "identities", "--watch"]
+    tmpfs:
+      - /tmp:mode=1777,size=64m
+    volumes: *gm-agents-volumes
+    environment: *gm-agents-env
+    # Le HEALTHCHECK de l'image sonde le port 8000, que ce processus n'ouvre pas.
+    healthcheck:
+      disable: true
+    depends_on:
+      rpg-gm-agents:
+        condition: service_healthy
+    networks:
+      - proxy
+
+  rpg-gm-agents-prepare:
+    image: rpgplat-gm-agents:${RPG_IMAGE_TAG:-local}
+    <<: *hardening
+    command: ["rpg-gm-agents", "prepare", "--watch"]
+    tmpfs:
+      - /tmp:mode=1777,size=64m
+    volumes: *gm-agents-volumes
+    environment: *gm-agents-env
+    healthcheck:
+      disable: true
+    depends_on:
+      rpg-gm-agents:
+        condition: service_healthy
+    networks:
+      - proxy
 
   # ---------------------------------------------------------------- table (PostgreSQL)
   rpg-table:

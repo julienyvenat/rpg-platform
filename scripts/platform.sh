@@ -355,7 +355,7 @@ cmd_prepare() {
 
 # --- Mise en production et retour arrière (docs/deploiement/07-migration-production.md et 08-retour-arriere.md).
 ALL_REPOS="rpg-platform $SERVICES_REPOS"
-APPS="rpg-table rpg-gm-agents rpg-characters rpg-codex rpg-media rpg-hub rpg-rules"   # tout sauf Postgres
+APPS="rpg-table rpg-gm-agents-identities rpg-gm-agents-prepare rpg-gm-agents rpg-characters rpg-codex rpg-media rpg-hub rpg-rules"   # tout sauf Postgres
 repo_dir() { if [ "$1" = rpg-platform ]; then echo "$ROOT"; else echo "$ROOT/$1"; fi; }
 again=(); [ "$LOCAL" = 1 ] && again+=(--local); again+=(-p "$PROJECT")   # même cible pour un sous-appel de ce script
 SHOWN="scripts/platform.sh ${again[*]}"; SHOWN="${SHOWN% -p rpgplat}"   # commande affichée (production : sans -p)

@@ -409,3 +409,61 @@ def test_les_ecritures_de_la_recette_ne_suivent_jamais_un_lien(tmp_path):
     with pytest.raises(OSError):
         rc.remember(out, {'label': 'x'})
     assert not target.exists()
+
+
+# ------------------------------------------------------------------------------------------------ services en continu (YVE-523)
+CONTINUS = ['rpg-gm-agents-identities', 'rpg-gm-agents-prepare']
+
+
+def _verbs(calls):
+    """Une étiquette par appel docker compose : stop / up avec la surcharge / up sans / start."""
+    out = []
+    for argv, _ in calls:
+        if 'stop' in argv:
+            out.append('stop')
+        elif 'start' in argv:
+            out.append('start')
+        elif 'up' in argv:
+            out.append('up-surcharge' if (rc.OVERRIDE in ' '.join(argv) or '-f' in argv and 'avec-cle' in ' '.join(argv)) else 'up')
+    return out
+
+
+def test_preprod_services_en_continu_arretes_pendant_la_recette_puis_relances():
+    runner = Runner()
+    with rc.claude_gm_agents('rpgplat-preprod', ROOT, rc.gm_env('claude-haiku-5-5', 2.0, 'r1'), KEY, runner):
+        pass
+    assert _verbs(runner.calls) == ['stop', 'up-surcharge', 'up', 'start']
+    for argv, _ in runner.calls:
+        if 'stop' in argv or 'start' in argv:
+            assert argv[-2:] == CONTINUS
+
+
+def test_preprod_services_en_continu_relances_meme_si_la_partie_echoue():
+    runner = Runner()
+    with pytest.raises(RuntimeError, match='boom'):
+        with rc.claude_gm_agents('rpgplat-preprod', ROOT, rc.gm_env('claude-haiku-5-5', 2.0, 'r1'), KEY, runner):
+            raise RuntimeError('boom')
+    assert _verbs(runner.calls) == ['stop', 'up-surcharge', 'up', 'start']
+
+
+def test_preprod_services_en_continu_relances_meme_si_la_recreation_echoue():
+    runner = Runner(fail=rc.OVERRIDE)
+    with pytest.raises(RuntimeError):
+        with rc.claude_gm_agents('rpgplat-preprod', ROOT, rc.gm_env('claude-haiku-5-5', 2.0, 'r1'), KEY, runner):
+            pytest.fail('la partie ne doit pas démarrer')
+    assert _verbs(runner.calls) == ['stop', 'up-surcharge', 'up', 'start']
+
+
+def test_commande_restreinte_arrete_et_relance_les_services_en_continu(tmp_path, monkeypatch):
+    monkeypatch.setenv('RPG_AGENT_GUARD', '1')
+    (tmp_path / '.env').write_text('PLATFORM_DOMAIN=preprod.jdr.yvenat.eu\n')
+    (tmp_path / 'compose.yaml').write_text('services: {}\n')
+    calls = []
+    with pytest.raises(RuntimeError, match='boom'):
+        with rc.claude_gm_agents('rpgplat-preprod', tmp_path, rc.gm_env('claude-haiku-5-5', 2.0, 'r1'), KEY,
+                                 _guard_runner(calls, GM)):
+            raise RuntimeError('boom')
+    ops = [next(w for w in ('stop', 'start', 'up') if w in argv) for argv, _ in calls
+           if any(w in argv for w in ('stop', 'start', 'up'))]
+    assert ops == ['stop', 'up', 'up', 'start']
+    assert all(argv[-2:] == CONTINUS for argv, _ in calls if 'stop' in argv or 'start' in argv)
