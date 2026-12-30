@@ -13,7 +13,7 @@ import pytest
 ROOT = Path(__file__).parents[1]
 SERVICES = ['rpg-rules', 'rpg-media', 'rpg-characters', 'rpg-codex', 'rpg-gm-agents', 'rpg-hub', 'rpg-table']
 RECIPIENT = 'age1' + 'q' * 58
-APPS = 'rpg-table rpg-gm-agents rpg-characters rpg-codex rpg-media rpg-hub rpg-rules'
+APPS = 'rpg-table rpg-gm-agents-identities rpg-gm-agents-prepare rpg-gm-agents rpg-characters rpg-codex rpg-media rpg-hub rpg-rules'
 
 # Faux scripts : ils notent leur appel dans $FAKE_LOG ; la fausse sauvegarde écrit un MANIFEST avec les versions que
 # verrait le vrai backup.sh au moment de l'appel.
