@@ -309,6 +309,21 @@ class Stack:
             raise RuntimeError("rpg-gm-agents prepare : " + (run.stdout + run.stderr)[-1500:])
         return json.loads(run.stdout)
 
+    def start_watchers(self, interval: float = 2.0) -> None:
+        """Les deux processus de production (compose.yaml : rpg-gm-agents-identities et rpg-gm-agents-prepare), tels quels :
+        `rpg-gm-agents identities --watch` et `rpg-gm-agents prepare --watch`, sur la base de rpg-gm-agents. Seul l'intervalle
+        entre deux passages sur file vide est raccourci (30 s par défaut)."""
+        base = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHONPATH", "VIRTUAL_ENV"))}
+        for command in ("identities", "prepare"):
+            name = f"{command}-watch"
+            self.logs[name] = self.tmp / f"{name}.log"
+            log = open(self.logs[name], "a")
+            self.files.append(log)
+            self.procs[name] = subprocess.Popen(
+                [str(python("gm-agents")), "-m", "rpg_gm_agents.cli", command, "--watch", "--interval", str(interval)],
+                cwd=str(self.tmp / "gm-agents"), env=base | self.gm_env, stdout=log, stderr=log, stdin=subprocess.DEVNULL,
+                start_new_session=True)
+
     def identities(self, universe: str) -> dict:
         """Un passage de `rpg-gm-agents identities` : portraits, voix et images de lieux de la liste de tâches."""
         run = subprocess.run([str(python("gm-agents")), "-m", "rpg_gm_agents.cli", "identities", "--universe", universe,
