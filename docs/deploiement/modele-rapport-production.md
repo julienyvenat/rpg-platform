@@ -18,7 +18,7 @@ capture d'écran jointe au document (PRS-17) :
 
 - `<étape>` (`<service>`) : `<constaté>` — capture `<étape>.png`
 
-Recette manuelle de Julien, s'il l'a jouée : étapes non cochées et commentaires.
+Recette manuelle de Julien (facultative) : « non jouée », ou ses étapes non cochées et commentaires (`recette-demo-manuel`).
 
 ### 1. Versions
 
