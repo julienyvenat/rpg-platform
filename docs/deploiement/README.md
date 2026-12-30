@@ -1,7 +1,7 @@
 # Documentation de déploiement JDR 4.0
 
 Source unique pour passer une mise à jour du **local** à la **préprod**, puis, après la checklist, à la **production**, et
-pour revenir en arrière (CDC « Documentation de mise en préprod et en production » v1.1, validé le 01/12/2026, démo de recette ajoutée le 03/12/2026).
+pour revenir en arrière (CDC « Documentation de mise en préprod et en production » v1.0 validée le 01/12/2026, v1.1 du 03/12/2026 : démo de recette dans la checklist).
 
 Deux lecteurs : **Julien**, qui décide et déclenche seul la mise en production, et les **agents**, qui suivent les étapes à la
 lettre et signalent tout écart. Chaque procédure est écrite en étapes numérotées, avec la commande exacte et le résultat
