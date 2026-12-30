@@ -21,6 +21,7 @@ from pathlib import Path
 import uvicorn
 from rpg_hub.api.app import create_app
 from rpg_hub.config import Settings
+from jetons import JetonsMembres
 from rpg_hub.core.observability import configure_logging
 
 data, members, port = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])
@@ -76,12 +77,28 @@ def write(path, value):
     path.write_text(value)
 
 
+def granted_campaigns(service):
+    """Campagnes que le hub accorde au client de service (lues en base, sans émettre de jeton)."""
+    from rpg_hub.identity.issuer import ServiceClient
+    from sqlmodel import Session
+    with Session(accounts.engine) as db:
+        return dict(db.get(ServiceClient, service).campaigns)
+
+
+tokens = JetonsMembres(granted_campaigns)
+
+
 def membership_files():
+    """Réécrit seulement les jetons réémis : chaque émission compte dans le quota de service du hub (YVE-519)."""
     members.mkdir(mode=0o700, exist_ok=True)
     for name, grants in MEMBERS.items():
-        write(members / f"{name}.token", issuer.service_token(name, secrets[name], "rpg-hub", grants["rpg-hub"])["access_token"])
-    write(members / "characters-codex.token",
-          issuer.service_token("characters", secrets["characters"], "rpg-codex", ["codex:read"])["access_token"])
+        token, fresh = tokens.get((name, "rpg-hub"), name, lambda: issuer.service_token(name, secrets[name], "rpg-hub", grants["rpg-hub"]))
+        if fresh or not (members / f"{name}.token").exists():
+            write(members / f"{name}.token", token)
+    token, fresh = tokens.get(("characters", "rpg-codex"), "characters",
+                              lambda: issuer.service_token("characters", secrets["characters"], "rpg-codex", ["codex:read"]))
+    if fresh or not (members / "characters-codex.token").exists():
+        write(members / "characters-codex.token", token)
     for name in ("table", "codex", "characters"):
         write(members / f"{name}.secret", secrets[name])
 
