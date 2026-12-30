@@ -12,7 +12,7 @@ Code : `recette/test_memoire_campagne.py` (un test par étape, dans l'ordre du p
 
 | Élément | Dans la recette |
 |---|---|
-| Rattrapage de la mémoire | `GM_AGENTS_MEMORY_SWEEP_S=10` (120 s par défaut) : la fin de séance est vue 10 s au plus après la clôture dans le hub |
+| Rattrapage de la mémoire | `GM_AGENTS_MEMORY_SWEEP_S=10` (120 s par défaut) : la fin d'une séance active (message ou annonce de la table depuis moins de 15 min) est vue 10 s au plus après la clôture dans le hub, celle d'une séance calme 2 min au plus |
 | Passages par lots | `GM_AGENTS_MEMORY_BATCH_CHARS=0` : passages en fin de séance seulement, comme une séance courte |
 | Préparation | aucun passage de `prepare` avant la séance 1 : seule la mémoire choisit ce qui est préparé pour la séance 2 |
 | Catalogue des scènes | la table le garde une minute par campagne ; la recette attend son expiration en début de séance 2 |
