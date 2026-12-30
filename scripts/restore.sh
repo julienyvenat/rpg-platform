@@ -121,7 +121,7 @@ IMAGE="$(docker inspect -f '{{.Config.Image}}' "$PG")"
 docker exec "$PG" test -f /docker-entrypoint-initdb.d/10-roles.sh \
   || die "/docker-entrypoint-initdb.d/10-roles.sh absent du conteneur Postgres (POSTGRES_INIT_DIRECTORY) : rien n'a été modifié"
 
-for s in rpg-table rpg-gm-agents rpg-characters rpg-codex rpg-media rpg-hub rpg-rules; do
+for s in rpg-table rpg-gm-agents-identities rpg-gm-agents-prepare rpg-gm-agents rpg-characters rpg-codex rpg-media rpg-hub rpg-rules; do
   c="$(by_label "$s")"; if [ -n "$c" ]; then docker stop "$c" >/dev/null; echo "arrêté : $s"; fi
 done
 

@@ -327,12 +327,18 @@ def run(argv, env=None):
     return done.stdout
 
 
+CONTINUOUS = ['rpg-gm-agents-identities', 'rpg-gm-agents-prepare']  # compose.yaml : identities --watch, prepare --watch
+
+
 @contextmanager
 def claude_gm_agents(project, root, env, key, runner, override=OVERRIDE):
     """gm-agents de la préprod recréé avec la clé et la configuration de la recette, puis toujours recréé sans elles.
     Sans clé (`key` vide) : la seule surcharge `override` (démo de recette au faux fournisseur, scripts/recette-demo.py)."""
     files = ['-f', 'compose.yaml'] + (['-f', 'compose.override.yaml'] if (root / 'compose.override.yaml').exists() else [])
     up = ['up', '-d', '--no-deps', '--no-build', '--force-recreate', '--wait', 'rpg-gm-agents']
+    # Les processus `--watch` (YVE-523) gardent l'environnement de la préprod : ils prendraient les jobs de la recette
+    # (mauvais fournisseur, appels hors `costs --run`). Arrêtés pendant la partie, relancés ensuite quoi qu'il arrive.
+    stop, start = ['stop', *CONTINUOUS], ['start', *CONTINUOUS]
     shell = {'RPG_CONTEXT_ROOT': str(root / '.build'), 'COMPOSE_PROJECT_NAME': project}
     with_key = shell | {'RECETTE_' + k: v for k, v in env.items()} | ({'ANTHROPIC_API_KEY': key} if key else {})
     if os.environ.get('RPG_AGENT_GUARD') == '1':
@@ -344,18 +350,26 @@ def claude_gm_agents(project, root, env, key, runner, override=OVERRIDE):
             keyed = guarded_config(project, root, [*files, '-f', override], with_key, runner, work / 'avec-cle.json')
             plain = guarded_config(project, root, files, shell, runner, work / 'sans-cle.json')
             try:
+                runner(['docker', 'compose', '-p', project, *plain, *stop], shell)
                 runner(['docker', 'compose', '-p', project, *keyed, *up], with_key)
                 yield
             finally:
-                runner(['docker', 'compose', '-p', project, *plain, *up], shell)
+                try:
+                    runner(['docker', 'compose', '-p', project, *plain, *up], shell)
+                finally:
+                    runner(['docker', 'compose', '-p', project, *plain, *start], shell)
         finally:
             shutil.rmtree(work, ignore_errors=True)
         return
     try:  # même si la recréation avec la clé échoue (santé, image), le conteneur la porte déjà : toujours la retirer
+        runner(['docker', 'compose', '-p', project, *files, *stop], shell)
         runner(['docker', 'compose', '-p', project, *files, '-f', override, *up], with_key)
         yield
     finally:
-        runner(['docker', 'compose', '-p', project, *files, *up], shell)
+        try:
+            runner(['docker', 'compose', '-p', project, *files, *up], shell)
+        finally:
+            runner(['docker', 'compose', '-p', project, *files, *start], shell)
 
 
 def _module(name, path):

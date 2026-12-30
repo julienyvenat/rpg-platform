@@ -1,4 +1,5 @@
 """YVE-523 : l'architecte (identities) et la préparation tournent en continu, sans port, avec l'image de rpg-gm-agents."""
+import re
 from pathlib import Path
 
 import yaml
@@ -39,3 +40,24 @@ def test_continuous_services_expose_nothing_and_restart():
         assert service['restart'] == 'unless-stopped'
         assert service['healthcheck'] == {'disable': True}
         assert service['depends_on']['rpg-gm-agents']['condition'] == 'service_healthy'
+
+
+def _volume_services():
+    """Services durables de compose.yaml qui montent un volume nommé de VOL_ALLOWED (restore.sh) : ils doivent être arrêtés avant."""
+    script = (ROOT / 'scripts/restore.sh').read_text()
+    allowed = re.search(r'^VOL_ALLOWED="([^"]*)"', script, re.M).group(1).split()
+    # Les services ponctuels (`restart: "no"` : init du hub, migration du codex) ne tournent pas pendant une restauration.
+    return {name for name, svc in services().items() if svc.get('restart', 'unless-stopped') != 'no'
+            and any(str(v).split(':')[0] in allowed for v in svc.get('volumes') or [])}
+
+
+def test_restore_arrete_tous_les_services_qui_montent_un_volume_sauvegarde():
+    script = (ROOT / 'scripts/restore.sh').read_text()
+    stopped = set(re.search(r'^for s in ([^;]*); do\n\s*c="\$\(by_label', script, re.M).group(1).split())
+    assert _volume_services() and _volume_services() <= stopped
+
+
+def test_platform_sh_arrete_et_relance_tous_les_services_qui_montent_un_volume_sauvegarde():
+    script = (ROOT / 'scripts/platform.sh').read_text()
+    apps = set(re.search(r'^APPS="([^"]*)"', script, re.M).group(1).split())
+    assert _volume_services() and _volume_services() <= apps
