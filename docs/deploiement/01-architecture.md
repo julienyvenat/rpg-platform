@@ -137,6 +137,16 @@ le collecteur, les sept services et le hub), `alertes` (sortie vers `api.pushove
   manquant : la charte commune, la génération continue. Aucune migration ; ordre indifférent (un rpg-media plus récent
   que le codex reçoit `not_found` et applique la charte). Contrat : `docs/art-direction.md` du codex,
   `docs/image-providers.md` de rpg-media.
+- **Direction artistique par univers** (lot 2, YVE-252) : créer un univers met en file, dans le codex, la tâche
+  `art_direction` (migration codex **33**, automatique, `rpg-codex-migrate`). L'architecte de rpg-gm-agents
+  (`rpg-gm-agents identities`, jetons `codex:prepare` et `media:prepare` existants) propose la fiche et fait générer par
+  rpg-media la planche de référence : un PNJ, un lieu, un objet (nouveau type d'image `item`) et un extrait de musique
+  (`GM_AGENTS_ART_BOARD_MUSIC_PROVIDER`, facultatif, `default` = PC de calcul ; absent, la planche est prête sans
+  musique). Aucun secret, aucun droit nouveau. Ordre : le codex avant ou avec rpg-gm-agents (un codex plus ancien refuse
+  le type de tâche et le passage de l'architecte échoue jusqu'à sa mise à jour). **Limite actuelle** : aucun service de
+  `compose.yaml` ne lance encore `rpg-gm-agents identities` (ni `prepare`) ; tant que YVE-523 ne l'ajoute pas, la tâche
+  reste « en file » en préprod et en production, comme les portraits des PNJ et les images des lieux. Contrat :
+  `docs/art-direction.md` du codex, `docs/npc-identity.md` de rpg-gm-agents.
 - **Portraits des PNJ par Cloudflare** (identité v1.2, YVE-495) : rpg-media dessine les portraits FLUX.2 klein 4B sur
   l'offre **gratuite** de Cloudflare Workers AI (`api.cloudflare.com` en sortie), tant que le quota du jour le permet
   (10 000 neurons, environ 90 portraits, remis à zéro à 00:00 UTC), puis sur le PC à GTX 1080 ; sans PC, les portraits
