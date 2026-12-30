@@ -102,7 +102,7 @@ s'arrêter et le signaler, ne pas contourner.
    reg() { docker exec $HUB rpg-hub register-service-client "$1" --secret-file /tmp/$1.secret --global-membership --all-campaigns --grants "$2"; }
    reg table '{"rpg-hub":["hub:read","hub:membership","hub:append"],"rpg-codex":["codex:read","codex:write","codex:reveal"],"rpg-media":["media:read","media:generate"],"rpg-characters":["characters:read","characters:state"],"rpg-rules":["rules:read"],"rpg-gm-agents":["gm-agents:run"]}'
    reg gm-agents '{"rpg-hub":["hub:read","hub:membership","hub:append"],"rpg-rules":["rules:read","rules:write"],"rpg-characters":["characters:read","characters:state"],"rpg-codex":["codex:read","codex:write","codex:prepare"],"rpg-media":["media:read","media:generate","media:prepare"],"rpg-table":["table:read","table:state","table:write"]}'
-   reg media '{"rpg-hub":["hub:membership"]}'
+   reg media '{"rpg-hub":["hub:membership"],"rpg-codex":["codex:read"]}'
    reg codex '{"rpg-hub":["hub:membership"],"rpg-media":["media:read","media:generate","media:prepare"]}'
    reg characters '{"rpg-hub":["hub:membership","hub:read"],"rpg-codex":["codex:read"],"rpg-media":["media:read","media:generate"]}'
    ```
