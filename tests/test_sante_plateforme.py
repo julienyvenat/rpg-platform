@@ -3,7 +3,7 @@ from pathlib import Path
 
 import yaml
 
-from test_mise_en_production import platform, run  # noqa: F401  (fixture réutilisée)
+from test_mise_en_production import FAKE_SERVICES, platform, run  # noqa: F401  (fixture réutilisée)
 
 ROOT = Path(__file__).parents[1]
 SERVICES = {'rpg-hub': 'HUB', 'rpg-rules': 'RULES', 'rpg-media': 'MEDIA', 'rpg-characters': 'CHARACTERS',
@@ -13,7 +13,7 @@ SERVICES = {'rpg-hub': 'HUB', 'rpg-rules': 'RULES', 'rpg-media': 'MEDIA', 'rpg-c
 def test_la_construction_recoit_le_commit_deploye_de_chaque_depot(platform):  # noqa: F811
     root, versions = platform
     log = root.parent / 'appels.log'
-    docker = f'() {{ echo "docker $* hub=${{RPG_VERSION_HUB:-}} table=${{RPG_VERSION_TABLE:-}}" >> {log}; return 0; }}'
+    docker = f'() {{ {FAKE_SERVICES}echo "docker $* hub=${{RPG_VERSION_HUB:-}} table=${{RPG_VERSION_TABLE:-}}" >> {log}; return 0; }}'
     result, calls = run(root, 'deploy', '--yes', f'rpg-hub={versions["rpg-hub"][1]}', env={'BASH_FUNC_docker%%': docker})
     assert result.returncode == 0, result.stderr
     build = next(call for call in calls if call.startswith('docker compose') and ' build ' in call)

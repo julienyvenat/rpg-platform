@@ -425,9 +425,15 @@ cmd_deploy() {  # deploy [--yes] [--apres-sauvegarde <dossier>] <dépôt>=<commi
     # DOC-21 : sauvegarde juste avant, avec la version en place (MANIFEST). Services applicatifs arrêtés pour des copies
     # cohérentes de leurs volumes SQLite (Postgres reste démarré pour pg_dump) ; relancés si la sauvegarde échoue.
     BACKUP_DEST="$ROOT/backups/$PROJECT-$(date +%Y%m%dT%H%M%S)"
-    compose stop $APPS
+    # Le compose.yaml encore en place peut ignorer un service ajouté par la version visée (la copie des scripts des agents
+    # est déjà à jour, elle) : n'arrêter et ne relancer que ceux qu'il définit, sinon compose refuse toute la commande.
+    local known="" running="" svc
+    known="$(compose config --services)" || die "services du compose.yaml en place illisibles : rien n'a été fait"
+    for svc in $APPS; do if grep -qxF -- "$svc" <<< "$known"; then running+=" $svc"; fi; done
+    [ -n "$running" ] || die "aucun service applicatif dans le compose.yaml en place : rien n'a été fait"
+    compose stop $running
     RPG_PROJECT="$PROJECT" "$SCRIPTS/backup.sh" "$BACKUP_DEST" || {
-      compose start $APPS || true
+      compose start $running || true
       die "sauvegarde en échec : mise en production annulée, rien n'a été mis à jour (services relancés)"; }
     echo "point de retour arrière : $BACKUP_DEST"
     rollback_hint

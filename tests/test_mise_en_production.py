@@ -28,6 +28,8 @@ mkdir -p "$1/db"
     echo "version_$s=$(git -C "$ROOT/$s" rev-parse HEAD)"; done; } > "$1/MANIFEST"
 '''
 FAKE_RESTORE = '#!/usr/bin/env bash\necho "restore $*" >> "$FAKE_LOG"\nexit "${FAKE_RESTORE_RC:-0}"\n'
+# `docker compose config --services` : les services du compose.yaml en place, sans noter l'appel (lecture seule).
+FAKE_SERVICES = (r"""case "$*" in *" config --services") sed -nE '/^services:/,/^[a-z]+:$/ s/^  ([a-z-]+):$/\1/p' compose.yaml; return 0 ;; esac; """)
 FAKE_SMOKE = '#!/usr/bin/env bash\necho "smoke $RPG_PROJECT" >> "$FAKE_LOG"\nexit "${FAKE_SMOKE_RC:-0}"\n'
 
 
@@ -73,7 +75,7 @@ def platform(tmp_path):
 def run(root, *args, env=None):
     log = root.parent / 'appels.log'
     environ = {key: value for key, value in os.environ.items() if not key.startswith(('RPG_', 'COMPOSE_', 'PLATFORM_'))}
-    environ.update({'FAKE_LOG': str(log), 'BASH_FUNC_docker%%': f'() {{ echo "docker $*" >> {log}; return 0; }}'})
+    environ.update({'FAKE_LOG': str(log), 'BASH_FUNC_docker%%': f'() {{ {FAKE_SERVICES}echo "docker $*" >> {log}; return 0; }}'})
     environ.update(env or {})
     result = subprocess.run([str(root / 'scripts/platform.sh'), *args], cwd=root, env=environ, stdin=subprocess.DEVNULL,
                             capture_output=True, text=True, timeout=120)
@@ -126,6 +128,41 @@ def test_deploy_of_rpg_platform_continues_with_the_new_scripts_after_the_backup(
     assert calls[-1] == 'smoke rpgplat'
 
 
+@pytest.mark.parametrize('backup_rc', ['0', '1'])
+def test_deploy_of_a_version_that_adds_services_only_stops_those_already_defined(platform, backup_rc):
+    """YVE-514 : la copie des scripts connaît rpg-gm-agents-identities et -prepare, le compose.yaml en place pas encore ;
+    compose refuse toute la commande pour un seul service inconnu."""
+    root, versions = platform
+    old = (root / 'compose.yaml').read_text()
+    start, end = old.index('  rpg-gm-agents-identities:\n'), old.index('  # ---------------------------------------------------------------- table')
+    (root / 'compose.yaml').write_text(old[:start] + old[end:])
+    before = commit(root, 'version en place, sans les deux services')
+    log = root.parent / 'appels.log'
+    docker = (f'() {{ {FAKE_SERVICES}echo "docker $*" >> {log}; case "$*" in *" stop "*|*" start "*) '
+              'for s in $(printf "%s\n" "$@" | grep "^rpg-"); do [ "$s" = "$PROJECT" ] || grep -q "^  $s:$" compose.yaml '
+              '|| { echo "no such service: $s" >&2; return 1; }; done ;; esac; return 0; }')
+    result, calls = run(root, 'deploy', '--yes', f'rpg-platform={versions["rpg-platform"][1]}',
+                        env={'BASH_FUNC_docker%%': docker, 'FAKE_BACKUP_RC': backup_rc})
+    present = 'rpg-table rpg-gm-agents rpg-characters rpg-codex rpg-media rpg-hub rpg-rules'
+    assert calls[0].endswith(f' stop {present}') and calls[1].startswith('backup '), result.stderr
+    if backup_rc == '1':  # sauvegarde en échec : les mêmes services sont relancés, rien n'est mis à jour
+        assert result.returncode == 1 and calls[-1].endswith(f' start {present}')
+        assert heads(root)['rpg-platform'] == before
+    else:
+        assert result.returncode == 0, result.stderr
+        assert heads(root)['rpg-platform'] == versions['rpg-platform'][1] and calls[-1] == 'smoke rpgplat'
+
+
+def test_deploy_stops_nothing_when_the_services_in_place_cannot_be_read(platform):
+    root, versions = platform
+    before = heads(root)
+    log = root.parent / 'appels.log'
+    docker = f'() {{ case "$*" in *" config --services") return 15 ;; esac; echo "docker $*" >> {log}; return 0; }}'
+    result, calls = run(root, 'deploy', '--yes', f'rpg-hub={versions["rpg-hub"][1]}', env={'BASH_FUNC_docker%%': docker})
+    assert result.returncode == 1 and 'services du compose.yaml en place illisibles' in result.stderr
+    assert calls == [] and heads(root) == before
+
+
 def test_failed_health_check_stops_and_gives_the_rollback_command(platform):
     root, versions = platform
     result, calls = run(root, 'deploy', '--yes', f'rpg-hub={versions["rpg-hub"][1]}', env={'FAKE_SMOKE_RC': '1'})
@@ -137,7 +174,7 @@ def test_failed_health_check_stops_and_gives_the_rollback_command(platform):
 def test_any_failure_after_the_backup_keeps_its_code_and_gives_the_rollback_command(platform):
     root, versions = platform
     log = root.parent / 'appels.log'
-    failing = f'() {{ echo "docker $*" >> {log}; case "$*" in *" build"*) return 17 ;; esac; return 0; }}'
+    failing = f'() {{ {FAKE_SERVICES}echo "docker $*" >> {log}; case "$*" in *" build"*) return 17 ;; esac; return 0; }}'
     result, calls = run(root, 'deploy', '--yes', f'rpg-platform={versions["rpg-platform"][1]}',
                         f'rpg-hub={versions["rpg-hub"][1]}', env={'BASH_FUNC_docker%%': failing})
     assert result.returncode == 17
