@@ -294,6 +294,22 @@ class Navigateur:
             self.csrf['table'] = me.get('csrf_token', '')
         return status
 
+    def visit(self, session):
+        """Lien vers une autre partie suivi dans la table déjà ouverte (« Mes parties ») : la page de la partie, puis
+        `/auth/me` et le contexte du navigateur que lit son paquet. La session de la table et les présences déjà données
+        à ce navigateur sont gardées : aucun passage par le hub, sauf session de la table expirée (connexion unique).
+        Rend (statut de `/auth/me`, `presence_ready`) ; sans présence, la page rejoint seule la partie (`join`)."""
+        url = f"{self.origins['table']}/sessions/{session}"
+        status, _, headers = self.raw('GET', url, headers={'Accept': 'text/html'})
+        self.follow(status, headers, url, session)
+        status, me = self.call('table', 'GET', '/auth/me')
+        if status != 200:
+            return status, False
+        self.csrf['table'] = me.get('csrf_token', '')
+        status, context = self.call('table', 'GET', f'/api/v1/sessions/{session}/browser-context')
+        expect(status, (200,), f'contexte du navigateur à la partie {session}')
+        return 200, context.get('presence_ready') is True
+
     def join(self, session):
         """« Rejoindre la session » : la présence d'un membre à la partie, sans laquelle la table refuse sa WebSocket (un
         observateur n'en a pas). Rend `presence_ready` du contexte du navigateur."""
@@ -4772,19 +4788,21 @@ def screen(d, nav, game, after, begin):
     return sock, frames
 
 
-def open_table(d, nav, role, game):
-    """Ouvre la table de `game` dans le navigateur de `role`, comme « Reprendre » ou « Mes parties » : connexion unique à
-    la partie (aucun mot de passe), « Rejoindre la session », WebSocket reprise à 0 comme le navigateur à chaque
-    ouverture, jusqu'à l'instantané et `session.ready` (scène et fiche affichées ; le paquet de la page est en cache),
-    puis jusqu'au `pong` d'un `ping` : la table est utilisable quand elle sert une commande du joueur, pas seulement
-    quand elle s'affiche. Rend (secondes, prise ouverte) ; la durée de chaque phase s'ajoute à `d.quick_phases`, pour
-    dire où passe le temps quand l'ouverture est trop lente."""
+def open_table(d, nav, role, game, link=False):
+    """Ouvre la table de `game` dans le navigateur de `role`, comme « Reprendre » : connexion unique à la partie (aucun
+    mot de passe), « Rejoindre la session », WebSocket reprise à 0 comme le navigateur à chaque ouverture, jusqu'à
+    l'instantané et `session.ready` (scène et fiche affichées ; le paquet de la page est en cache), puis jusqu'au `pong`
+    d'un `ping` : la table est utilisable quand elle sert une commande du joueur, pas seulement quand elle s'affiche.
+    `link` : lien de « Mes parties » dans la table déjà ouverte, sans connexion unique ; la présence n'est demandée que si
+    ce navigateur ne l'a pas déjà pour cette partie, comme la page (YVE-559). Rend (secondes, prise ouverte) ; la durée de
+    chaque phase s'ajoute à `d.quick_phases`, pour dire où passe le temps quand l'ouverture est trop lente."""
     session = d.games[game]['session']
     begin = d.clock()
     d.__dict__.setdefault('drawing_games', {}).pop(role, None)
-    expect(nav.enter(session), (200,), f'connexion unique de {role} à la partie {game}')
+    status, present = nav.visit(session) if link else (nav.enter(session), False)
+    expect(status, (200,), f"{'lien « Mes parties »' if link else 'connexion unique'} de {role} à la partie {game}")
     entered = d.clock()
-    if not nav.join(session):
+    if not present and not nav.join(session):
         raise Failed(f'{role} : « Rejoindre la session » sans présence à la partie {game}')
     d.drawing_games[role] = game
     joined = d.clock()
@@ -4798,10 +4816,10 @@ def open_table(d, nav, role, game):
     return d.clock() - begin, sock
 
 
-def phases(timed):
+def phases(timed, first='connexion unique'):
     """Médiane et maximum de chaque phase des ouvertures chronométrées."""
     return ', '.join(f'{name} {median([p[i] for p in timed]):.2f} s (max {max(p[i] for p in timed):.2f})'
-                     for i, name in enumerate(('connexion unique', 'présence', 'affichage', 'première commande')))
+                     for i, name in enumerate((first, 'présence', 'affichage', 'première commande')))
 
 
 def pong(sock, wait=30, clock=time.monotonic):
@@ -4863,7 +4881,9 @@ def check_quick_resume(d):
 
 def check_quick_switch(d):
     """ART-7, § 7 : « Mes parties » liste les deux parties de joueur1 ; il passe de l'une à l'autre en moins de 2 s
-    (médiane de 3 allers-retours). L'état gardé par table (onglet, brouillons, position) se voit dans le navigateur
+    (médiane de 3 allers-retours) par le lien de la liste, dans la table déjà ouverte : ni connexion unique ni, pour une
+    partie déjà rejointe dans ce navigateur, nouvelle présence (YVE-559 : les refaire comptait deux allers-retours par le
+    hub que le navigateur ne fait pas). L'état gardé par table (onglet, brouillons, position) se voit dans le navigateur
     (rpg-table, tests/test_game_switcher_browser.py)."""
     nav = drawing_navs(d, 'mj', ['joueur1'])['joueur1']
     status, mine = nav.call('table', 'GET', '/api/v1/me/games')
@@ -4876,12 +4896,12 @@ def check_quick_switch(d):
             raise Failed(f'« Mes parties » sans la partie {game} ni son lien : {sorted(listed)}')
     times = []
     for game in ('ia', 'mj') * QUICK_TRIES:
-        seconds, sock = open_table(d, nav, 'joueur1', game)
+        seconds, sock = open_table(d, nav, 'joueur1', game, link=True)
         sock.close()
         times.append(seconds)
     if median(times) > QUICK_SWITCH:
         raise Failed(f'changement de partie en {median(times):.2f} s (médiane), {QUICK_SWITCH:g} s au plus '
-                     f'({phases(d.quick_phases[-len(times):])})')
+                     f"({phases(d.quick_phases[-len(times):], 'page et contexte')})")
     return (f'« Mes parties » : 2 parties ; changement de partie en {median(times):.2f} s (médiane de '
             f'{len(times)}, max {max(times):.2f} s)')
 

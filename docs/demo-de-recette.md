@@ -301,8 +301,10 @@ commande (`pong` d'un `ping`, 10 s au plus après l'affichage) : la table rejoue
 commandes, ce qui la bloque en fin de séance (YVE-500).
 Depuis la partie au MJ IA, « Reprendre » sur l'accueil du hub ouvre la table de la taverne en moins de 3 s (médiane de
 3), sans mot de passe ; le paquet de la table est gardé en cache pour le préchargement du hub ; la mesure part à la page
-santé par la trame `timing` (`acces-rapide-reprendre`). « Mes parties » liste les deux parties ; six changements, médiane
-sous 2 s (`acces-rapide-partie`) : la présence, deuxième aller-retour par le hub, en prend plus de la moitié. Le MJ
+santé par la trame `timing` (`acces-rapide-reprendre`). « Mes parties » liste les deux parties ; six changements par le
+lien de la liste, dans la table déjà ouverte comme le navigateur, médiane sous 2 s (`acces-rapide-partie`) : ni connexion
+unique, ni présence pour une partie déjà rejointe dans ce navigateur (YVE-559 : les refaire ajoutait deux allers-retours
+par le hub, 2,06 à 3,17 s en préprod). Le MJ
 passe la table aux deux autres vues et revient ; elles arrivent à l'écran ouvert de joueur1 en moins de 1 s (médiane
 des 3), mesure `view_switch` envoyée (`acces-rapide-vue`). La porte lancée, l'agent de préparation prépare l'embuscade jusqu'à sa narration et sa
 carte de combat prêtes, à distance 1 dans « À venir » ; le MJ valide une réplique de Gwen et corrige la narration (le
