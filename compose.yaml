@@ -758,7 +758,7 @@ services:
     volumes:
       - sante_data:/var/lib/rpg-sante
     environment:
-      SANTE_TARGETS: rpg-hub=http://rpg-hub:8000,rpg-rules=http://rpg-rules:8000,rpg-media=http://rpg-media:8000,rpg-characters=http://rpg-characters:8002,rpg-codex=http://rpg-codex:8000,rpg-gm-agents=http://rpg-gm-agents:8000,rpg-table=http://rpg-table:8000
+      SANTE_TARGETS: rpg-hub=http://rpg-hub:8000,rpg-rules=http://rpg-rules:8000,rpg-media=http://rpg-media:8000,rpg-characters=http://rpg-characters:8002,rpg-codex=http://rpg-codex:8000,rpg-gm-agents=http://rpg-gm-agents:8000,rpg-table=http://rpg-table:8000,rpg-relais=http://rpg-relais:8000
       # En-tête Host des sondes : <service>.<domaine>, admis par la liste d'hôtes de chaque service.
       SANTE_DOMAIN: ${PLATFORM_DOMAIN}
       RPG_SANTE_TOKEN: ${SANTE_PROBE_TOKEN:-}
@@ -769,6 +769,40 @@ services:
     networks:
       - sante
       - alertes
+
+  # ---------------------------------------------------------------- relais interne (YVE-540)
+  # Les services s'appellent par leurs adresses publiques (https://hub.${PLATFORM_DOMAIN}…). Sans ce relais, elles se
+  # résolvent vers l'IP publique du NAS et chaque appel passe par Internet (2 à 4 s sur une ligne lente). Le relais porte
+  # ces noms en alias sur le réseau `proxy` et recopie le TCP du port 443 vers Traefik (RELAIS_CIBLE), sans déchiffrer :
+  # Traefik sert son certificat, que les services vérifient comme avant. Image du collecteur de santé (rpg_sante/relais.py).
+  # Port 443 sans capacité : Docker (20.10+) ouvre les ports bas aux conteneurs (net.ipv4.ip_unprivileged_port_start=0).
+  # S'il s'arrête, ses alias disparaissent et les appels repassent par Internet. Son /healthz (réseau sante) passe à
+  # l'orange si un nom se résout vers une adresse publique. Voir docs/deploiement/03-prerequis.md.
+  rpg-relais:
+    build:
+      context: ${RPG_CONTEXT_ROOT:-.}/rpg-sante
+      args:
+        SANTE_UID: ${SANTE_UID:-10001}
+        SANTE_GID: ${SANTE_GID:-10001}
+        RPG_VERSION: ${RPG_VERSION_SANTE:-}
+    image: rpgplat-sante:${RPG_IMAGE_TAG:-local}
+    <<: *hardening
+    command: ["python", "-m", "rpg_sante", "relais"]
+    environment:
+      # Traefik sur le réseau `proxy` : conteneur `traefik` du NAS ; local : traefik-test (compose.local.yaml).
+      RELAIS_CIBLE: ${RELAIS_CIBLE:-traefik:443}
+      RELAIS_NOMS: rules.${PLATFORM_DOMAIN},media.${PLATFORM_DOMAIN},characters.${PLATFORM_DOMAIN},codex.${PLATFORM_DOMAIN},gm-agents.${PLATFORM_DOMAIN},hub.${PLATFORM_DOMAIN},table.${PLATFORM_DOMAIN}
+    networks:
+      proxy:
+        aliases:
+          - rules.${PLATFORM_DOMAIN}
+          - media.${PLATFORM_DOMAIN}
+          - characters.${PLATFORM_DOMAIN}
+          - codex.${PLATFORM_DOMAIN}
+          - gm-agents.${PLATFORM_DOMAIN}
+          - hub.${PLATFORM_DOMAIN}
+          - table.${PLATFORM_DOMAIN}
+      sante: {}
 
 volumes:
   postgres_data:
@@ -792,7 +826,7 @@ networks:
   # Réseau interne dédié aux bases : aucune route vers l'extérieur, aucun port publié.
   db:
     internal: true
-  # Réseau interne de la page santé : le collecteur, les sept services qu'il sonde et le hub qui lit son API.
+  # Réseau interne de la page santé : le collecteur, les sept services et le relais qu'il sonde, le hub qui lit son API.
   sante:
     internal: true
   # Sortie vers api.pushover.net (alertes) et api.github.com (état de la CI, sans jeton), pour le seul collecteur

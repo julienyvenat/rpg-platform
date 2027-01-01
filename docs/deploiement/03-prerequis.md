@@ -38,11 +38,68 @@ La préprod et la production ont **chacune leur dossier** : les dossiers de secr
 |---|---|---|
 | Production | `jdr.yvenat.eu` | `hub`, `rules`, `media`, `characters`, `codex`, `gm-agents`, `table` `.jdr.yvenat.eu` (ou `*.jdr.yvenat.eu`) ; `turn.jdr.yvenat.eu` pour le relais audio (sans Traefik) |
 | Préprod | `preprod.jdr.yvenat.eu` | les mêmes sous `.preprod.jdr.yvenat.eu` ; un joker `*.jdr.yvenat.eu` **ne couvre pas** ce second niveau : créer `*.preprod.jdr.yvenat.eu` |
-| Local | `jdr.test` | aucun : `--local` résout les noms par des alias réseau |
+| Local | `jdr.test` | aucun : `--local` résout les noms par les alias du relais `rpg-relais`, vers le Traefik de test |
 
 **Hairpin** : les services appellent le JWKS du hub par son nom public en HTTPS. Depuis un conteneur, vérifier :
 `docker exec rpgplat-rpg-rules-1 python -c "import urllib.request;print(urllib.request.urlopen('https://hub.jdr.yvenat.eu/.well-known/jwks.json').status)"`
 → `200`. Sinon les services démarrent mais refusent tous les jetons.
+
+## Relais interne entre services
+
+Sans relais, les noms publics se résolvent vers l'adresse publique du NAS : chaque appel entre services sort sur Internet
+et revient (hairpin), 2 à 4 s par page sur une ligne lente, jusqu'à faire échouer la démo (YVE-540, 31/12/2026). Le
+service `rpg-relais` de `compose.yaml` porte ces sept noms en alias sur le réseau `proxy` et recopie le TCP du port 443
+vers Traefik, sans déchiffrer : les adresses publiques et la vérification des certificats ne changent pas, et rien n'est
+modifié dans `/home/julieny/docker`. Il est créé par `deployer` / `up` comme les autres services.
+
+- **Cible** : `RELAIS_CIBLE` (`.env`, défaut `traefik:443`) = le conteneur Traefik sur le réseau `proxy` et le port de
+  son entrée `websecure` **dans le conteneur**. Si Traefik écoute ailleurs que sur 443 dans son conteneur, mettre ce port.
+- **Santé** : `rpg-relais` figure sur la page santé ; orange « passe par Internet : … » si un nom se résout vers une
+  adresse publique ; rouge si `RELAIS_CIBLE` est injoignable (tous les appels entre services échouent : corriger
+  `RELAIS_CIBLE` ou arrêter le relais) ou s'il ne répond plus (les appels repassent alors par Internet).
+- **Port 443 sans droit root** : le relais tourne sans capacité ; Docker ouvre les ports bas aux conteneurs (noyau 4.11
+  ou plus). Vérifier une fois : `docker exec rpgplat-preprod-rpg-relais-1 cat /proc/sys/net/ipv4/ip_unprivileged_port_start`
+  → `0`. Sinon le relais redémarre en boucle (voyant rouge, appels par Internet) : le signaler dans la tâche.
+- **Contrôle à la main** (ici en préprod ; en production : projet `rpgplat`, domaine `jdr.yvenat.eu`) :
+
+  ```bash
+  docker exec rpgplat-preprod-rpg-rules-1 python -c "import socket,time,urllib.request;h='hub.preprod.jdr.yvenat.eu';print(socket.gethostbyname(h));t=time.time();urllib.request.urlopen('https://'+h+'/.well-known/jwks.json');print(round(time.time()-t,2),'s')"
+  ```
+
+  Attendu : une adresse privée (`172.…`), puis moins de 0,5 s.
+
+### À faire par Julien après le premier passage avec le relais (préprod)
+
+Le contournement du 31/12/2026 a posé les sept noms en alias sur le conteneur `traefik` du réseau `proxy-rpg-preprod`. Une
+fois `rpgplat-preprod-rpg-relais-1` démarré et le contrôle ci-dessus réussi, retirer ces alias (coupure de la préprod
+de quelques secondes, la production n'est pas touchée) :
+
+```bash
+docker network disconnect proxy-rpg-preprod traefik
+docker network connect proxy-rpg-preprod traefik
+docker inspect traefik --format '{{json (index .NetworkSettings.Networks "proxy-rpg-preprod").Aliases}}'
+```
+
+Attendu : plus aucun nom `*.preprod.jdr.yvenat.eu` dans la liste (`null` ou le seul identifiant court du conteneur). Puis
+relancer le contrôle à la main : adresse privée et moins de 0,5 s, cette fois par le relais seul.
+
+**Production** : rien à faire sur Traefik. Après la mise en production, relancer le contrôle à la main avec
+`rpgplat-rpg-rules-1` et `hub.jdr.yvenat.eu`.
+
+### Retour en arrière
+
+- **Arrêter le relais** (les appels repassent par Internet, plus lents, rien d'autre ne change) :
+  `docker stop rpgplat-preprod-rpg-relais-1` (production : `rpgplat-rpg-relais-1`). Le relancer :
+  `docker start …` avec le même nom. Le prochain `deployer` / `up` le recrée.
+- **Remettre le contournement du 31/12 en préprod** (si le relais ne peut pas tourner) :
+
+  ```bash
+  docker network disconnect proxy-rpg-preprod traefik
+  docker network connect $(for s in rules media characters codex gm-agents hub table; do printf -- '--alias %s.preprod.jdr.yvenat.eu ' "$s"; done) proxy-rpg-preprod traefik
+  ```
+
+  Ces alias disparaissent si Traefik est recréé.
+- **Revenir au commit précédent** : [8. Retour arrière](08-retour-arriere.md), comme pour toute mise à jour.
 
 ## Relais audio du chat vocal
 

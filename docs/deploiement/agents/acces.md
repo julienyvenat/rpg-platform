@@ -80,7 +80,9 @@ Paperclip, ou y copier un `.env`. L'accès à Docker vaut un accès administrate
       (`rpgplat-preprod_*`), un volume externe ou à options (`driver_opts`) ;
     - toute clé de service hors liste : `privileged`, `cap_add`, `devices`, `pid`, `ipc`, `network_mode`,
       `userns_mode`, `volumes_from`, `ports`, `container_name`, `sysctls`… ; `security_opt` autre que
-      `no-new-privileges` ; tout réglage d'un réseau de service (`aliases`, adresse fixe) ;
+      `no-new-privileges` ; tout réglage d'un réseau de service (`aliases`, adresse fixe), sauf les alias du relais
+      `rpg-relais` sur le réseau Traefik, limités aux noms des sept services de la préprod
+      ([relais interne](../03-prerequis.md#relais-interne-entre-services)) ;
     - une image construite autre que `rpgplat-<service>:preprod`, une image `rpgplat-*` de la production (registre
       compris) ou désignée par empreinte, et un Dockerfile qui en cite une ;
     - une étiquette Traefik (casse ignorée, comme Traefik) dont le nom n'est pas `rpgplat-preprod-*`, une règle qui ne commence pas par
