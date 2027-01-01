@@ -150,6 +150,12 @@ le collecteur, les sept services et le hub), `alertes` (sortie vers `api.pushove
   `compose.yaml` ne lance encore `rpg-gm-agents identities` (ni `prepare`) ; tant que YVE-523 ne l'ajoute pas, la tâche
   reste « en file » en préprod et en production, comme les portraits des PNJ et les images des lieux. Contrat :
   `docs/art-direction.md` du codex, `docs/npc-identity.md` de rpg-gm-agents.
+- **Cartes 3D** (YVE-526, lots 1 et 3) : les migrations codex **34** et **35**, automatiques (`rpg-codex-migrate`), ajoutent
+  la voie 2D/3D des cartes et les tables `codex_map_file` (fichiers du paquet de chaque version), `codex_campaign_maps`
+  (versions épinglées par campagne, remises à jour à chaque `POST /universes/{slug}/campaigns`) et `codex_map_snapshot`
+  (contenu des versions jouées). Les fichiers et instantanés des versions encore jouées par une campagne sont gardés
+  en base : prévoir leur poids dans la sauvegarde. Ordre : le codex avant le hub et la table. Contrat : `docs/maps-3d.md`
+  du codex.
 - **Portraits des PNJ par Cloudflare** (identité v1.2, YVE-495) : rpg-media dessine les portraits FLUX.2 klein 4B sur
   l'offre **gratuite** de Cloudflare Workers AI (`api.cloudflare.com` en sortie), tant que le quota du jour le permet
   (10 000 neurons, environ 90 portraits, remis à zéro à 00:00 UTC), puis sur le PC à GTX 1080 ; sans PC, les portraits
@@ -215,7 +221,7 @@ celui du conteneur, jamais publié (Traefik seul y accède).
 |---|---|---|---|---|
 | hub | Postgres (`hub`) ; Alembic, dernière révision **0022** ; `rpg-hub db-upgrade` lancé par `rpg-hub-init` (et au démarrage) | `GET /healthz` (HEALTHCHECK Docker), port 8000 | `hub_data` → `/var/hub` : clés privées JWT, clé de chiffrement des secrets | `docker-smoke.md`, `identity.md`, `service-tokens.md` |
 | rules | Aucune : SQLite en lecture seule reconstruite depuis `data/` au démarrage | `GET /healthz` ; HEALTHCHECK Docker sur `/api/v1/editions`, port 8000 | `rules_data` → `/var/lib/rpg-rules` (`RULES_STATE_DIR` : file de traduction `translations.sqlite`, sessions SSO `sso.sqlite`) ; jetons vérifiés contre `hub.<domaine>` (`RULES_ISSUER`) | `spec-v1.md`, `translations.md` |
-| codex | Postgres (`codex`, extension `vector`) ; schéma maison, version **32** ; `rpg-codex migrate` lancé par `rpg-codex-migrate`, contrôle `rpg-codex db-status` | `GET /healthz` (HEALTHCHECK Docker ; ne teste pas Postgres), port 8000 | `codex_data` → `/var/lib/rpg-codex` : sessions SSO | `docker.md`, `storage.md`, `migration-7-universe-ids.md` |
+| codex | Postgres (`codex`, extension `vector`) ; schéma maison, version **35** ; `rpg-codex migrate` lancé par `rpg-codex-migrate`, contrôle `rpg-codex db-status` | `GET /healthz` (HEALTHCHECK Docker ; ne teste pas Postgres), port 8000 | `codex_data` → `/var/lib/rpg-codex` : sessions SSO | `docker.md`, `storage.md`, `migration-7-universe-ids.md` |
 | characters | SQLite (`characters.sqlite`, `rules-cache.sqlite`) ; tables créées au démarrage, pas de version | `GET /healthz` (HEALTHCHECK Docker), port **8002** | `characters_data` → `/var/lib/characters` | `docker.md`, `service-tokens.md` |
 | media | SQLite (`media.sqlite`) ; tables et colonnes ajoutées au démarrage, pas de version | `GET /healthz` (HEALTHCHECK Docker), port 8000 | `media_data` → `/var/media` : assets | `docker.md`, `local-gpu.md`, `image-providers.md` |
 | gm-agents | SQLite (`gm-agents.sqlite`) ; tables créées au démarrage, migration de données `migrate_universe_refs` au démarrage | `GET /healthz` (HEALTHCHECK Docker), port 8000 | `gm_agents_data` → `/var/gm-agents` | `docker.md`, `budget.md`, `claude-gm.md` |
