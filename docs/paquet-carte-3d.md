@@ -78,11 +78,35 @@ Ambiances : `jour`, `crepuscule`, `nuit`, et `souterrain` en option. La premièr
   `porte_non_alignee`, `etat_manquant`, `etat_inconnu`, `etat_invalide`, `porte_secrete_sans_mur`, `hors_carte`,
   `zone_non_convexe`, `valeur_invalide`, `id_invalide`,
   `id_double`, `nom_inconnu`, `lumiere_invalide`, `zone_invalide`, `aucun_mur`, `trop_d_elements`,
-  `droits_non_declares`, `textures_non_emballees`. `detail.at` donne une position en cases depuis le coin en haut à gauche de l'image. Un
+  `droits_non_declares`, `textures_non_emballees`, `decoupe_hors_region`. `detail.at` donne une position en cases depuis le coin en haut à gauche de l'image. Un
   élément que rpg-codex refuserait (segment sans longueur, hauteur nulle, couleur mal écrite, zone concave…) est retiré
   de `carte.json` et signalé : ce qui est écrit respecte toujours le modèle de rpg-codex. Le codex refait ses propres vérifications à la réception (lot 1) :
   il ne se fie pas à cette liste.
 - **`rights.declared`** : le créateur déclare que les modèles et textures sont à lui ou libres de droits (DC-22).
+
+## Région et cartes découpées (lot 4, DC-11)
+
+Deux champs facultatifs, ajoutés sans changer `version` (un paquet qui ne les porte pas reste une carte de combat) :
+
+```json
+{"map": {"id": "map/vallee", "name": {"fr": "Vallée", "en": "Valley"}, "level": "region"}}
+{"map": {"id": "map/clairiere", "name": {"fr": "Clairière", "en": "Glade"}},
+ "region": {"map_id": "map/vallee", "bbox": [0.4, 0.3, 0.475, 0.35]}}
+```
+
+- **`map.level`** : `place` (carte de combat, valeur par défaut) ou `region` (carte de région de la Carte du monde).
+  Une scène de région (relief, rivières, forêts, routes, villes) est rendue comme une carte de combat, avec une grille
+  grossière (par exemple des cases de 100 m, `unit: "m"`) qui donne son étendue en mètres ; elle n'a en général ni mur ni
+  calque, et une seule ambiance (`jour`) suffit. Les contrôles propres au combat (`aucun_mur`, ambiances manquantes) ne
+  la concernent pas.
+- **`region`** (carte de combat en extérieur découpée dans une scène de région) : `map_id` est la carte de région,
+  `bbox` l'emprise `[x0, y0, x1, y1]` de la carte découpée sur l'image de la carte de région, en fractions (0 à 1,
+  `x0 < x1`, `y0 < y1`, origine en haut à gauche). Le kit la calcule depuis la place de la zone dans la scène de région
+  et la grille réellement exportée : la largeur de l'emprise fois l'étendue de la région en mètres vaut
+  `cells × cell_m` de la carte découpée (de même en hauteur). Absent pour une carte de région et pour un intérieur, qui
+  a sa propre scène.
+- Le codex garde le lien et contrôle sans bloquer que la carte de région existe, a une scène 3D, n'est pas un lieu
+  (`place`), et que l'emprise correspond à la taille de la carte découpée.
 
 ## Éclairage et caméra
 
