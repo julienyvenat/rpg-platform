@@ -29,6 +29,8 @@ BINDS_ROOT = '/var/lib/rpg-preprod/binds'
 # Seules sources de montage de l'hôte permises, relatives à BINDS_ROOT (root, hors de $PREPROD), en lecture seule.
 BINDS = {'postgres-init', 'hub-identity/media', 'hub-identity/table', 'hub-identity/codex', 'hub-identity/characters',
          'provider-key/hub', 'provider-key/media', 'provider-key/gm-agents'}
+# Services dont le relais interne porte le nom public sur le réseau Traefik (compose.yaml, rpg-relais).
+RELAIS_SERVICES = ('rules', 'media', 'characters', 'codex', 'gm-agents', 'hub', 'table')
 SOURCE_KEYS = re.compile(r"""(?:^|[\s{,"'])(include|extends|env_file|label_file)["']?\s*:""", re.M)
 UNESCAPED = re.compile(r'\$')
 
@@ -172,6 +174,16 @@ def _labels(service_name, labels, project, domain, proxy, refuse):
             refuse(f'{service_name} : étiquette Traefik {key} non permise')
 
 
+def _alias_du_relais(service, net, settings, networks, proxy, domain):
+    """Seule exception aux réglages de réseau : le relais interne (YVE-540) porte, sur le réseau Traefik, les noms des
+    sept services de CE domaine (préprod), jamais un autre nom."""
+    reseau = networks.get(net) or {}
+    aliases = settings.get('aliases') if isinstance(settings, dict) else None
+    return (service == 'rpg-relais' and set(settings) == {'aliases'} and reseau.get('external')
+            and reseau.get('name') == proxy and isinstance(aliases, list) and aliases
+            and set(aliases) <= {f'{s}.{domain}' for s in RELAIS_SERVICES})
+
+
 def check(config, root, project, domain, proxy=PROXY_NETWORK, binds_root=BINDS_ROOT):
     """Écarts de `config` (sortie JSON de docker compose config) à la liste d'autorisations ; [] si tout est permis."""
     errors = []
@@ -261,7 +273,8 @@ def check(config, root, project, domain, proxy=PROXY_NETWORK, binds_root=BINDS_R
         for net, settings in (svc.get('networks') or {}).items():
             if net not in networks:
                 refuse(f'{name} : réseau {net} non déclaré')
-            if settings:  # alias, adresse fixe… : un alias sur le réseau Traefik détournerait un nom de la production
+            if settings and not _alias_du_relais(name, net, settings, networks, proxy, domain):
+                # alias, adresse fixe… : un alias sur le réseau Traefik détournerait un nom de la production
                 refuse(f'{name} : réglages du réseau {net} non permis ({", ".join(sorted(settings))})')
 
         image = _image(svc.get('image', ''))

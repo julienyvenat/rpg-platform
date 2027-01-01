@@ -35,7 +35,8 @@ def test_compose_branche_le_collecteur_sur_le_reseau_interne():
     assert sante['environment']['PUSHOVER_USER_KEY'] == '${PUSHOVER_USER_KEY:-}'
     assert sante['environment']['SANTE_API_TOKEN'] == '${SANTE_API_TOKEN:-}'
     cibles = dict(c.split('=', 1) for c in sante['environment']['SANTE_TARGETS'].split(','))
-    assert set(cibles) == set(SERVICES)
+    # Relais interne (YVE-540) : sondé pour signaler un service qui passe par Internet (tests/test_relais.py).
+    assert set(cibles) == set(SERVICES) | {'rpg-relais'} and cibles['rpg-relais'] == 'http://rpg-relais:8000'
     for nom, prefixe in SERVICES.items():
         svc = services[nom]
         assert 'sante' in svc['networks'], nom

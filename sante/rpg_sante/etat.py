@@ -46,6 +46,9 @@ FONCTIONS = {
     'rpg-codex': (('Les univers et les scénarios sont lents en ce moment.',
                    'Les univers et les scénarios sont indisponibles pour le moment.'),
                   ('Worlds and scenarios are slow right now.', 'Worlds and scenarios are unavailable for now.')),
+    'rpg-relais': (('Les échanges entre services sont lents en ce moment.',
+                    'Les échanges entre services sont lents en ce moment.'),
+                   ('Calls between services are slow right now.', 'Calls between services are slow right now.')),
     'rpg-rules': (('Les règles du jeu sont lentes en ce moment.', 'Les règles du jeu sont indisponibles pour le moment.'),
                   ('Game rules are slow right now.', 'Game rules are unavailable for now.')),
 }
@@ -105,6 +108,9 @@ def niveau_service(echantillons, maintenant):
     deps = (dernier.get('dependencies') or {}).values()
     if any(d.get('status') == 'down' for d in deps):
         return 'red', 'dépendance en panne'
+    par_internet = (dernier.get('metrics') or {}).get('par_internet') or []
+    if par_internet:  # relais interne (YVE-540) : un service joint les autres par Internet
+        return 'orange', 'passe par Internet : ' + ', '.join(map(str, par_internet))
     if any(d.get('status') == 'degraded' for d in deps) or dernier.get('status') == 'degraded':
         return 'orange', 'dépendance dégradée'
     latence = _mediane([e['latency_ms'] for e in reussis[-3:]])

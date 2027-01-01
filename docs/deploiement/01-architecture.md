@@ -32,9 +32,10 @@ Chaque service vendore la bibliothèque d'identité commune `rpg-kit` (roue dans
 | `rpg-gm-agents-prepare` | Préparation des scènes en continu : `rpg-gm-agents prepare --watch` vide la file de préparation du codex ; mêmes réglages que ci-dessus, un seul processus | `rpg-gm-agents` sain |
 | `rpg-table` | Table | `rpg-postgres` et `rpg-hub` sains |
 | `rpg-turn` | `coturn/coturn` (`TURN_IMAGE`) : relais audio TURN du chat vocal (CDC Chat vocal, lot 0, CV-11), profil compose `turn` (production seulement, `COMPOSE_PROFILES=turn`) ; seul service à ports publiés (`TURN_PORT` UDP/TCP, `TURN_MIN_PORT`–`TURN_MAX_PORT` UDP), sans Traefik ni volume, réseau `turn` (sortie), refuse de relayer vers les adresses privées | — |
+| `rpg-relais` | Relais interne (YVE-540) : porte sur le réseau `proxy` les alias `<service>.<PLATFORM_DOMAIN>` des sept services et recopie le TCP du port 443 vers Traefik (`RELAIS_CIBLE`, défaut `traefik:443`) sans déchiffrer, pour que les appels entre services restent sur le NAS ; image de `rpg-sante` (`python -m rpg_sante relais`), rien n'est écrit (le volume anonyme hérité de l'image reste vide) ; `/healthz` (réseau `sante`) orange si un nom se résout vers une adresse publique, rouge si Traefik est injoignable ([3. Prérequis](03-prerequis.md#relais-interne-entre-services)) | — (arrêté : les appels repassent par Internet) |
 | `rpg-sante` | Collecteur de santé (page santé, lots 1, 4 et 5) : sonde `/healthz` des sept services toutes les 30 s, relève leurs journaux toutes les 10 s, calcule le voyant, envoie les alertes Pushover, garde 14 jours de détail puis un historique compressé jusqu'à 60 jours ; réseaux `sante` (interne) et `alertes` (sortie vers Pushover), sans route Traefik | — (tolère les services absents) |
 
-Réseaux : `proxy` (réseau externe `proxy-rpg`, Traefik ↔ services), `db` (interne, Postgres seulement), `sante` (interne :
+Réseaux : `proxy` (réseau externe `proxy-rpg`, Traefik ↔ services, et le relais `rpg-relais` qui y porte les noms publics), `db` (interne, Postgres seulement), `sante` (interne :
 le collecteur, les sept services et le hub), `alertes` (sortie vers `api.pushover.net`, le collecteur seul) et `turn`
 (sortie du relais audio `rpg-turn` vers les joueurs). Volumes : `postgres_data`, `hub_data`, `rules_data`, `media_data`,
 `characters_data`, `codex_data`, `gm_agents_data`, `table_data`, `sante_data` (mesures et journaux de la page santé).
@@ -47,7 +48,9 @@ le collecteur, les sept services et le hub), `alertes` (sortie vers `api.pushove
   service vérifie les jetons contre ce JWKS **en HTTPS par le nom public**. Les pages web des services renvoient vers le hub
   et reviennent sur leur `/auth/callback`.
 - **Service → service** : REST (`/api/v1/...`) et MCP (`/mcp`) en HTTPS par les noms publics, avec un jeton de service
-  obtenu du hub à partir du secret de client machine du service ([4. Secrets](04-secrets.md)).
+  obtenu du hub à partir du secret de client machine du service ([4. Secrets](04-secrets.md)). Sur le réseau `proxy`, ces
+  noms se résolvent vers `rpg-relais`, qui recopie la connexion vers Traefik : l'appel reste sur le NAS, le certificat
+  reste celui de Traefik et reste vérifié ([relais interne](03-prerequis.md#relais-interne-entre-services)).
 - **MJ IA** : `rpg-gm-agents` appelle les MCP de rules, characters, codex, media et table (`*_MCP_URL`) et le fournisseur
   d'IA (`LLM_PROVIDER`).
 - **Journal de campagne en PDF** (exports PDF, lot 2) : le hub appelle gm-agents
