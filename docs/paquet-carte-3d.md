@@ -16,7 +16,7 @@ Un dossier, ou une archive `.zip` de ce dossier, avec `carte.json` à la racine 
 |---|---|---|
 | `carte.json` | manifeste, ci-dessous | codex |
 | `ambiances/<ambiance>.webp` | image complète vue du dessus, une par ambiance (DC-4) | tous, image de base |
-| `calques/<ambiance>/<type>-<id>[-<état>].png` | calque RGBA découpé sur l'emprise d'un élément, un par état et par ambiance (DC-5) | selon `visibility` et l'état (DC-18, DC-19) |
+| `calques/<ambiance>/<type>.<id>[.<état>].png` | calque RGBA découpé sur l'emprise d'un élément, un par état et par ambiance (DC-5) | selon `visibility` et l'état (DC-18, DC-19) |
 | `scene.blend` | scène 3D, textures emballées (DC-3) | MJ et créateur seulement (DC-20) |
 | `controle.png` | rendu de contrôle : tout, éléments MJ compris, avec grille, murs, portes et lumières tracés | MJ et créateur seulement |
 
@@ -38,7 +38,7 @@ Ambiances : `jour`, `crepuscule`, `nuit`, et `souterrain` en option. La premièr
   "layers": [
     {"element": "door:d1", "kind": "door", "id": "d1", "state": "open", "visibility": "all", "secret": false,
      "initial": false, "bbox": [0.375, 0.81, 0.5, 0.85],
-     "files": {"jour": {"file": "calques/jour/door-d1-open.png", "sha256": "…"}}}
+     "files": {"jour": {"file": "calques/jour/door.d1.open.png", "sha256": "…"}}}
   ],
   "walls": [{"id": "d1", "kind": "door", "c": [0.375, 0.833333, 0.5, 0.833333], "door": "closed", "height": 3.0}],
   "lights": [{"id": "torche", "x": 0.25, "y": 0.67, "bright": 20, "dim": 40, "color": "#ffcc66", "on": true}],
@@ -48,7 +48,7 @@ Ambiances : `jour`, `crepuscule`, `nuit`, et `souterrain` en option. La premièr
   "scene": {"file": "scene.blend", "sha256": "…", "visibility": "gm"},
   "control_render": {"file": "controle.png", "sha256": "…", "visibility": "gm"},
   "rights": {"declared": true},
-  "controls": [{"code": "porte_non_alignee", "element": "door:d1", "detail": {"at": [3.5, 1.0]}}]
+  "controls": [{"code": "porte_non_alignee", "element": "door:d1", "detail": {"at": [3.5, 9.0]}}]
 }
 ```
 
@@ -64,7 +64,8 @@ Ambiances : `jour`, `crepuscule`, `nuit`, et `souterrain` en option. La premièr
   500 lumières et 500 zones de chaque type. Une porte secrète porte `secret: true, discovered: false`.
 - **`layers`** : un calque par état d'élément mobile et par ambiance, jamais une image par combinaison (DC-5).
   - `kind` : `door` (états `closed` et `open`), `prop` (élément mobile : coffre, rocher, mur destructible ; états
-    libres), `gm` (piège, trésor, ennemi ; `state` nul).
+    libres, même alphabet que les ids), `gm` (piège, trésor, ennemi ; `state` nul). Le point ne pouvant entrer ni dans un id
+    ni dans un état, deux calques n'ont jamais le même fichier.
   - `visibility` : `all` ou `gm`. Un calque `gm` n'est jamais envoyé à un joueur (DC-19).
   - `secret` : calque de la version découverte d'une porte secrète, envoyé à un joueur seulement après la découverte
     (DC-18).
@@ -74,9 +75,12 @@ Ambiances : `jour`, `crepuscule`, `nuit`, et `souterrain` en option. La premièr
   sous son aspect de mur ordinaire (DC-18). La table pose les calques selon l'état, et calcule les lumières de jeu
   (torches, sorts) en direct par-dessus (DC-6).
 - **`controls`** : contrôles faits par le kit avant l'envoi (DC-13, DC-14), sans bloquer. Codes : `mur_ouvert`,
-  `porte_non_alignee`, `etat_manquant`, `etat_inconnu`, `porte_secrete_sans_mur`, `hors_carte`, `id_invalide`,
+  `porte_non_alignee`, `etat_manquant`, `etat_inconnu`, `etat_invalide`, `porte_secrete_sans_mur`, `hors_carte`,
+  `zone_non_convexe`, `valeur_invalide`, `id_invalide`,
   `id_double`, `nom_inconnu`, `lumiere_invalide`, `zone_invalide`, `aucun_mur`, `trop_d_elements`,
-  `droits_non_declares`, `textures_non_emballees`. `detail.at` donne une position en cases. Le codex refait ses propres vérifications à la réception (lot 1) :
+  `droits_non_declares`, `textures_non_emballees`. `detail.at` donne une position en cases depuis le coin en haut à gauche de l'image. Un
+  élément que rpg-codex refuserait (segment sans longueur, hauteur nulle, couleur mal écrite, zone concave…) est retiré
+  de `carte.json` et signalé : ce qui est écrit respecte toujours le modèle de rpg-codex. Le codex refait ses propres vérifications à la réception (lot 1) :
   il ne se fie pas à cette liste.
 - **`rights.declared`** : le créateur déclare que les modèles et textures sont à lui ou libres de droits (DC-22).
 
