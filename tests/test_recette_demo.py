@@ -2374,16 +2374,12 @@ def test_l_attaque_de_la_fiche_touche_puis_ses_degats_suivent_l_attaque():
                                     'damage': [{'dice': '1d8', 'bonus': 3, 'damage_type': 'slashing'}]}
 
 
-def test_un_personnage_pret_sans_arme_recoit_une_epee_longue_du_mj_une_seule_fois():
-    """Les personnages prêts partent avec l'or de leur classe : le MJ remet une épée longue avant la première attaque."""
+def test_un_personnage_pret_sans_arme_fait_echouer_l_attaque_sans_don_du_mj():
+    """YVE-537 : les personnages prêts partent avec leurs armes ; la recette ne leur en remet plus, elle échoue."""
     d = one_click_demo(OneClickTable(armed=False))
-    rd.check_attack(d)
-    rd.check_one_click_critical(d)
-    assert d.grants == [('mj', '/api/v1/characters/b/inventory/grants', 'equipment/longsword')]
-    d = one_click_demo(OneClickTable(armed=False))
-    d.call = lambda *a, **kw: {'version': 2}  # le don ne donne pas d'arme : l'étape le dit
     with pytest.raises(rd.Failed, match='aucune arme'):
         rd.check_attack(d)
+    assert d.grants == []
 
 
 def test_avantage_propose_au_vrai_de_le_plus_haut_garde_puis_degats_tapes_et_gwen_liberee():

@@ -89,7 +89,6 @@ BANDITS = ('npc/naufrageur-du-noroit', 'npc/naufrageur-des-recifs')
 SAFETY_THEME = 'confinement'  # thème sensible déclaré par le scénario de démo (garde-fous de table, GF-5)
 POTION = 'codex:item/potion-de-soins'
 LOOT_LANTERN = 'rules:equipment/lantern-hooded'  # objet du butin partagé (passage inventaire-de-groupe)
-SWORD = 'equipment/longsword'  # arme remise à la guerrière (passage jets-un-clic) ; la fiche lit le catalogue sans « rules: »
 LINE = "Des étrangers au Noroît ? Asseyez-vous, la brume ne lève pas."
 # Tables aléatoires (passage tables-aleatoires) : table de base des règles, table de rumeurs du paquet de démo, et la
 # ligne de cette table dont le thème est refusé par joueur1.
@@ -1401,23 +1400,11 @@ def npc_hp(d, npc):
 # jamais vers un joueur (JU-9).
 def weapon(d, role):
     """Première arme de la fiche avec ses dégâts, lue par la table dans rpg-characters (`roll-options`). Un personnage
-    prêt part avec l'or de sa classe, sans arme : le MJ lui remet d'abord une épée longue, comme un butin."""
+    prêt part avec l'équipement de départ de sa classe (YVE-537) : sans arme, l'étape échoue, rien ne la remplace."""
     g = d.games['mj']
-
-    def armed():
-        options = d.table('mj', role, 'GET', f"/roll-options?token={g['tokens'][role]}&lang=fr", what='jets de la fiche')
-        return options, next((a for a in options.get('attacks') or [] if a.get('kind') == 'weapon' and a.get('damage')
-                              and isinstance(a.get('attack_bonus'), int)), None)
-    options, found = armed()
-    if options.get('available') and not found and role not in g.setdefault('armed', []):
-        g['armed'].append(role)
-        ident = d.character_id('mj', role)
-        sheet = d.call(g['gm'], 'GET', 'characters', f'/api/v1/characters/{ident}', what='fiche lue par le MJ')
-        d.note('don', item=SWORD, role=role)
-        d.call(g['gm'], 'POST', 'characters', f'/api/v1/characters/{ident}/inventory/grants', {
-            'operation_id': str(uuid4()), 'expected_version': sheet['version'], 'kind': 'grant_item', 'ref': SWORD,
-            'quantity': 1, 'reason': 'Arme de la guerrière'}, what="don de l'épée longue")
-        options, found = armed()
+    options = d.table('mj', role, 'GET', f"/roll-options?token={g['tokens'][role]}&lang=fr", what='jets de la fiche')
+    found = next((a for a in options.get('attacks') or [] if a.get('kind') == 'weapon' and a.get('damage')
+                  and isinstance(a.get('attack_bonus'), int)), None)
     if not options.get('available') or not found:
         raise Failed(f"aucune arme avec ses dégâts sur la fiche de {role} : "
                      f"{json.dumps(options.get('attacks'), ensure_ascii=False)[:300]}")
