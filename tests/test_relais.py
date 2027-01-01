@@ -104,16 +104,18 @@ def test_les_appels_passent_par_le_relais_sans_internet_et_verifient_le_certific
         raise socket.gaierror(socket.EAI_NONAME, 'injoignable')
     monkeypatch.setattr(socket, 'getaddrinfo', dns_docker)
 
+    def ouvrir(url, contexte):  # sans mandataire ambiant, comme les clients des services
+        return urllib.request.build_opener(urllib.request.ProxyHandler({}),
+                                           urllib.request.HTTPSHandler(context=contexte)).open(url, timeout=5)
+
     contexte = ssl.create_default_context(cafile=str(ca))  # vérification du certificat et du nom, comme les services
-    with urllib.request.urlopen(f'https://hub.{DOMAINE}:{port_relais}/.well-known/jwks.json', context=contexte,
-                                timeout=5) as reponse:
+    with ouvrir(f'https://hub.{DOMAINE}:{port_relais}/.well-known/jwks.json', contexte) as reponse:
         assert reponse.status == 200
         assert json.load(reponse) == {'servi_par': 'traefik', 'sni': f'hub.{DOMAINE}'}
 
     # Le relais ne déchiffre rien : un client qui n'a pas confiance dans la CA de Traefik est refusé.
     with pytest.raises(urllib.error.URLError, match='CERTIFICATE_VERIFY_FAILED'):
-        urllib.request.urlopen(f'https://hub.{DOMAINE}:{port_relais}/', context=ssl.create_default_context(),
-                               timeout=5)
+        ouvrir(f'https://hub.{DOMAINE}:{port_relais}/', ssl.create_default_context())
     boucle.call_soon_threadsafe(serveur.close)
 
 
