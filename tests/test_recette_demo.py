@@ -3286,6 +3286,15 @@ def test_le_navigateur_garde_un_pot_par_origine_et_suit_la_connexion_unique(monk
     assert nav.csrf == {'hub': 'c-hub', 'table': 'c-table'} and nav.jars['https://table.x'] == {'table': 't1'}
     assert not any('Authorization' in headers for _, headers in sent)
 
+    # Lien de « Mes parties » (YVE-559) : la session de la table sert l'autre partie, rien ne passe par le hub.
+    sent.clear()
+    answers.extend([answer('t', 200, '<div id="root"></div>'), answer('t', 200, '{"csrf_token": "c-table"}'),
+                    answer('t', 200, '{"presence_ready": true}')])
+    assert nav.visit('u') == (200, True)
+    assert [url for url, _ in sent] == ['https://table.x/sessions/u', 'https://table.x/auth/me',
+                                        'https://table.x/api/v1/sessions/u/browser-context']
+    assert {headers.get('Cookie') for _, headers in sent} == {'table=t1'}
+
 
 # ------------------------------------------------------------------------------------------------ musique générée
 def music_wav(seconds=121, rate=8000, cut=False):
@@ -4200,7 +4209,8 @@ def test_portrait_anime_verifie_sur_la_reponse_de_la_table():
 # ------------------------------------------------------------------------------------------------ accès rapide (lot 7)
 class QuickWorld:
     """Hub, table et navigateur de joueur1 simulés pour le passage accès rapide : horloge avancée par les ouvertures de
-    table (`open` s), les changements de vue (`view` s) et l'attente des trames. Défauts au choix : `cache` (paquet de la
+    table par la connexion unique (`open` s), les liens suivis dans la table déjà ouverte (`link` s), « Rejoindre la
+    session » (`join` s), les changements de vue (`view` s) et l'attente des trames. Défauts au choix : `cache` (paquet de la
     table sans cache), `timing_error` (mesure refusée), `lost_view` (vue jamais reçue), `player_status` (panneau lu par un
     joueur), `preload` (la porte envoie la narration de l'embuscade), `uncorrected` (la scène jouée ignore la correction),
     `changed_to_player` (`upcoming.changed` chez joueur1), `missing_game` (une partie absente de « Mes parties »),
@@ -4210,8 +4220,9 @@ class QuickWorld:
 
     def __init__(self, open=1.0, view=0.2, cache='public, max-age=300', timing_error=False, lost_view=False,
                  player_status=403, preload=False, uncorrected=False, changed_to_player=False, missing_game=False,
-                 snapshot_leak=False, unprepared=False, deaf=False, slow_launch=0, late_leak=False):
+                 snapshot_leak=False, unprepared=False, deaf=False, slow_launch=0, late_leak=False, link=0.3, join=0.0):
         self.clock, self.open, self.view, self.cache = 0.0, open, view, cache
+        self.link, self.join, self.visited, self.joined = link, join, [], []
         self.timing_error, self.lost_view, self.player_status = timing_error, lost_view, player_status
         self.preload, self.uncorrected, self.changed_to_player, self.missing_game = preload, uncorrected, changed_to_player, missing_game
         self.mode, self.current, self.events, self.sockets, self.timings, self.entered = 'combat', None, [], {}, [], []
@@ -4317,7 +4328,7 @@ class QuickNav:
     origins = {'hub': 'https://hub', 'table': 'https://table'}
 
     def __init__(self, world, role='joueur1'):
-        self.world, self.role, self.after = world, role, []
+        self.world, self.role, self.after, self.present = world, role, [], set()
 
     def call(self, service, method, path, body=None):
         games = [('s-mj', 'human')] + ([] if self.world.missing_game else [('s-ia', 'ai')])
@@ -4332,9 +4343,18 @@ class QuickNav:
     def enter(self, session):
         self.world.clock += self.world.open
         self.world.entered.append(session)
+        self.present = set()  # nouvelle session de la table : les présences de l'ancienne sont perdues
         return 200
 
+    def visit(self, session):
+        self.world.clock += self.world.link
+        self.world.visited.append(session)
+        return 200, session in self.present
+
     def join(self, session):
+        self.world.clock += self.world.join
+        self.world.joined.append(session)
+        self.present.add(session)
         return True
 
     def socket(self, session, after=0):
@@ -4381,10 +4401,16 @@ def test_reprendre_ouvre_la_table_en_moins_de_3_s_et_envoie_la_mesure_a_la_page_
 
 
 def test_mes_parties_change_de_partie_en_moins_de_2_s(monkeypatch):
-    d, world = quick_demo(monkeypatch, open=0.8)
-    assert 'changement de partie en 0.82 s (médiane de 6' in rd.check_quick_switch(d)
-    assert world.entered[-1] == 's-mj'  # retour à la partie au MJ humain, où le passage continue
-    for faults, message in (({'open': 2.3}, 'changement de partie en 2.32 s'),
+    d, world = quick_demo(monkeypatch, open=0.8, join=0.9)
+    rd.check_quick_resume(d)
+    joined = len(world.joined)
+    # Lien de « Mes parties » dans la table ouverte, comme le navigateur (YVE-559) : la session de la table est gardée,
+    # aucune connexion unique ; seule la première visite de la partie au MJ IA dans ce navigateur la rejoint.
+    assert 'changement de partie en 0.32 s (médiane de 6' in rd.check_quick_switch(d)
+    assert world.entered[-1] == 's-mj' and len(world.entered) == 5
+    assert world.visited == ['s-ia', 's-mj'] * 3 and world.joined[joined:] == ['s-ia']
+    assert world.visited[-1] == 's-mj' and d.drawing_games['joueur1'] == 'mj'  # le passage continue à la partie au MJ humain
+    for faults, message in (({'link': 2.3}, 'changement de partie en 2.32 s .*\\(page et contexte 2.30 s'),
                             ({'missing_game': True}, '« Mes parties » sans la partie ia')):
         d, _ = quick_demo(monkeypatch, **faults)
         with pytest.raises(rd.Failed, match=message):
