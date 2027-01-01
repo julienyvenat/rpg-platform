@@ -1,6 +1,7 @@
 """python -m rpg_sante serve            collecteur (réglages par variables d'environnement, voir README)
    python -m rpg_sante backup ok|failed [octets]   enregistre le résultat d'une sauvegarde (appelé par scripts/backup.sh)
-   python -m rpg_sante alerte-test       envoie une notification Pushover de test (clé de production vérifiée)"""
+   python -m rpg_sante alerte-test       envoie une notification Pushover de test (clé de production vérifiée)
+   python -m rpg_sante relais            relais interne vers Traefik (RELAIS_CIBLE, RELAIS_NOMS ; rpg_sante/relais.py)"""
 import os
 import sys
 from pathlib import Path
@@ -10,6 +11,7 @@ from rpg_sante.api import creer_serveur, version_deployee
 from rpg_sante.ci import EtatCI
 from rpg_sante.collecte import Collecteur, lire_cibles, maintenant_utc
 from rpg_sante.etat import iso
+from rpg_sante import relais
 from rpg_sante.stockage import Stockage
 
 
@@ -32,6 +34,10 @@ def main(argv):
         if not envoyer('Test des alertes JDR 4.0', 'Les alertes de la page santé arrivent bien.', 0):
             sys.exit('alerte-test : Pushover injoignable ou clé refusée')
         print('alerte-test : notification envoyée')
+        return
+    if commande == 'relais':
+        relais.lancer(relais.lire_cible(os.environ.get('RELAIS_CIBLE', 'traefik:443')),
+                      relais.lire_noms(os.environ.get('RELAIS_NOMS', '')))
         return
     if commande != 'serve':
         sys.exit(__doc__)

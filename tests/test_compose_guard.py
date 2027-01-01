@@ -358,3 +358,31 @@ def test_guard_paths_refuses_what_root_would_write_through(tmp_path, plant):
     env = {**os.environ, 'RPG_AGENT_GUARD': '1', 'RPG_PLATFORM_ROOT': str(root)}
     done = subprocess.run([str(ROOT / 'scripts/platform.sh'), '-p', PROJECT, 'ps'], env=env, capture_output=True, text=True)
     assert done.returncode == 5 and 'à examiner par Julien' in done.stderr, done.stderr
+
+
+def _relais(config, aliases, service='rpg-relais', net='proxy'):
+    config['services'][service] = {'image': 'rpgplat-sante:preprod', 'networks': {net: {'aliases': aliases}},
+                                   'security_opt': ['no-new-privileges:true'], 'cap_drop': ['ALL']}
+    return config
+
+
+def test_the_internal_relay_may_carry_the_preprod_service_names(preprod):
+    """Relais interne (YVE-540) : seule exception aux alias, les noms des sept services de la préprod."""
+    root, _ = preprod
+    names = [f'{s}.{DOMAIN}' for s in guard.RELAIS_SERVICES]
+    assert errors(_relais(base(root), names), root) == []
+    for aliases, service, net in (
+            (['hub.jdr.yvenat.eu'], 'rpg-relais', 'proxy'),            # nom de la production : détournement
+            (names + [f'autre.{DOMAIN}'], 'rpg-relais', 'proxy'),      # nom hors des sept services
+            ([], 'rpg-relais', 'proxy'),
+            (names, 'rpg-hub', 'proxy'),                                # autre service
+            (names, 'rpg-relais', 'db')):                               # autre réseau
+        config = base(root)
+        if service == 'rpg-hub':
+            config['services']['rpg-hub']['networks']['proxy'] = {'aliases': aliases}
+        else:
+            _relais(config, aliases, service, net)
+        assert any('réglages du réseau' in e for e in errors(config, root)), (aliases, service, net)
+    config = _relais(base(root), names)
+    config['services']['rpg-relais']['networks']['proxy']['ipv4_address'] = '172.20.0.9'
+    assert errors(config, root) != []

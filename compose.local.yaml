@@ -1,8 +1,9 @@
 # Surcharge LOCALE (test / démo) : ne s'utilise PAS sur le NAS. Usage : scripts/platform.sh (qui l'ajoute automatiquement en mode local).
 #  - un Traefik de test, publié uniquement sur 127.0.0.1:${LOCAL_HTTPS_PORT} (jamais 80/443/8080) ;
 #  - un réseau `proxy` propre au projet (pas d'external) ;
-#  - les noms <service>.${PLATFORM_DOMAIN} résolus EN INTERNE vers ce Traefik (alias réseau) : les services joignent le hub
-#    en HTTPS comme en production, sans toucher au DNS public ;
+#  - les noms <service>.${PLATFORM_DOMAIN} résolus EN INTERNE, comme sur le NAS, par le relais rpg-relais (compose.yaml)
+#    qui recopie le TCP vers ce Traefik : les services joignent le hub en HTTPS comme en production, sans toucher au DNS
+#    public ;
 #  - confiance TLS : .local/tls/ca-bundle.pem = certificats système de l'hôte + CA locale jetable (générée par
 #    scripts/platform.sh prepare, hors git). Il est monté deux fois :
 #      * /run/local-tls/ca-bundle.pem, désigné par SSL_CERT_FILE / REQUESTS_CA_BUNDLE (urllib, requests, ssl) ;
@@ -47,27 +48,26 @@ services:
       - ./deploy/local/traefik-dynamic.yaml:/etc/traefik/dynamic.yaml:ro
       - ./.local/tls:/etc/traefik/tls:ro
     networks:
-      proxy:
-        aliases:
-          - rules.${PLATFORM_DOMAIN}
-          - media.${PLATFORM_DOMAIN}
-          - characters.${PLATFORM_DOMAIN}
-          - codex.${PLATFORM_DOMAIN}
-          - gm-agents.${PLATFORM_DOMAIN}
-          - hub.${PLATFORM_DOMAIN}
-          - table.${PLATFORM_DOMAIN}
+      - proxy
     healthcheck:
       test: ["CMD", "traefik", "healthcheck", "--ping"]
       interval: 5s
       timeout: 3s
       retries: 10
 
+  rpg-relais:
+    environment:
+      RELAIS_CIBLE: traefik-test:443
+    depends_on:
+      traefik-test:
+        condition: service_healthy
+
   rpg-rules:
     environment: *local-ca
     volumes:
       - *local-ca-mount
     depends_on:
-      traefik-test:
+      rpg-relais:
         condition: service_healthy
 
   rpg-media:
@@ -81,7 +81,7 @@ services:
         bind:
           create_host_path: false
     depends_on:
-      traefik-test:
+      rpg-relais:
         condition: service_healthy
 
   rpg-characters:
@@ -95,7 +95,7 @@ services:
         bind:
           create_host_path: false
     depends_on:
-      traefik-test:
+      rpg-relais:
         condition: service_healthy
 
   rpg-codex:
@@ -109,7 +109,7 @@ services:
         bind:
           create_host_path: false
     depends_on:
-      traefik-test:
+      rpg-relais:
         condition: service_healthy
 
   rpg-gm-agents:
@@ -123,7 +123,7 @@ services:
         bind:
           create_host_path: false
     depends_on:
-      traefik-test:
+      rpg-relais:
         condition: service_healthy
 
   rpg-hub:
@@ -137,7 +137,7 @@ services:
         bind:
           create_host_path: false
     depends_on:
-      traefik-test:
+      rpg-relais:
         condition: service_healthy
 
   rpg-table:
@@ -151,7 +151,7 @@ services:
         bind:
           create_host_path: false
     depends_on:
-      traefik-test:
+      rpg-relais:
         condition: service_healthy
 
 networks:
