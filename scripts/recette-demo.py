@@ -307,7 +307,8 @@ class Navigateur:
             return status, False
         self.csrf['table'] = me.get('csrf_token', '')
         status, context = self.call('table', 'GET', f'/api/v1/sessions/{session}/browser-context')
-        return 200, status == 200 and context.get('presence_ready') is True
+        expect(status, (200,), f'contexte du navigateur à la partie {session}')
+        return 200, context.get('presence_ready') is True
 
     def join(self, session):
         """« Rejoindre la session » : la présence d'un membre à la partie, sans laquelle la table refuse sa WebSocket (un

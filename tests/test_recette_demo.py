@@ -4401,7 +4401,7 @@ def test_reprendre_ouvre_la_table_en_moins_de_3_s_et_envoie_la_mesure_a_la_page_
 
 
 def test_mes_parties_change_de_partie_en_moins_de_2_s(monkeypatch):
-    d, world = quick_demo(monkeypatch, open=0.8, join=0.9)
+    d, world = quick_demo(monkeypatch, open=0.9, join=1.2)  # ancienne mesure : 2,12 s par changement, au-dessus de 2 s
     rd.check_quick_resume(d)
     joined = len(world.joined)
     # Lien de « Mes parties » dans la table ouverte, comme le navigateur (YVE-559) : la session de la table est gardée,
