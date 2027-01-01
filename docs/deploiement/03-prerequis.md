@@ -55,7 +55,11 @@ modifié dans `/home/julieny/docker`. Il est créé par `deployer` / `up` comme 
 - **Cible** : `RELAIS_CIBLE` (`.env`, défaut `traefik:443`) = le conteneur Traefik sur le réseau `proxy` et le port de
   son entrée `websecure` **dans le conteneur**. Si Traefik écoute ailleurs que sur 443 dans son conteneur, mettre ce port.
 - **Santé** : `rpg-relais` figure sur la page santé ; orange « passe par Internet : … » si un nom se résout vers une
-  adresse publique, rouge s'il ne répond plus (les appels repassent alors par Internet).
+  adresse publique ; rouge si `RELAIS_CIBLE` est injoignable (tous les appels entre services échouent : corriger
+  `RELAIS_CIBLE` ou arrêter le relais) ou s'il ne répond plus (les appels repassent alors par Internet).
+- **Port 443 sans droit root** : le relais tourne sans capacité ; Docker ouvre les ports bas aux conteneurs (noyau 4.11
+  ou plus). Vérifier une fois : `docker exec rpgplat-preprod-rpg-relais-1 cat /proc/sys/net/ipv4/ip_unprivileged_port_start`
+  → `0`. Sinon le relais redémarre en boucle (voyant rouge, appels par Internet) : le signaler dans la tâche.
 - **Contrôle à la main** (ici en préprod ; en production : projet `rpgplat`, domaine `jdr.yvenat.eu`) :
 
   ```bash

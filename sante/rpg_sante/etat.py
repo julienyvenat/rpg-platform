@@ -105,12 +105,12 @@ def niveau_service(echantillons, maintenant):
         if (maintenant - depuis).total_seconds() >= TOMBE_APRES_S:
             return 'red', 'sans réponse depuis 2 minutes'
         return 'orange', 'réponse en échec'
-    par_internet = (dernier.get('metrics') or {}).get('par_internet') or []
-    if par_internet:  # relais interne (YVE-540) : un service joint les autres par Internet
-        return 'orange', 'passe par Internet : ' + ', '.join(map(str, par_internet))
     deps = (dernier.get('dependencies') or {}).values()
     if any(d.get('status') == 'down' for d in deps):
         return 'red', 'dépendance en panne'
+    par_internet = (dernier.get('metrics') or {}).get('par_internet') or []
+    if par_internet:  # relais interne (YVE-540) : un service joint les autres par Internet
+        return 'orange', 'passe par Internet : ' + ', '.join(map(str, par_internet))
     if any(d.get('status') == 'degraded' for d in deps) or dernier.get('status') == 'degraded':
         return 'orange', 'dépendance dégradée'
     latence = _mediane([e['latency_ms'] for e in reussis[-3:]])

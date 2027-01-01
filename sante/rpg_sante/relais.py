@@ -35,9 +35,20 @@ def resoudre(nom):
     return sorted({info[4][0] for info in socket.getaddrinfo(nom, 443, type=socket.SOCK_STREAM)})
 
 
-def verifier_noms(noms, resoudre=resoudre):
-    """Corps de /healthz : `degraded` dès qu'un nom n'est pas résolu vers une adresse privée (donc passe par Internet)."""
+def joindre(cible):
+    socket.create_connection(cible, timeout=3).close()
+
+
+def verifier_noms(noms, resoudre=resoudre, cible=None, joindre=joindre):
+    """Corps de /healthz : `degraded` dès qu'un nom n'est pas résolu vers une adresse privée (donc passe par Internet) ;
+    cible (Traefik) injoignable = dépendance `down` : les noms mènent au relais, mais chaque appel y échoue."""
     dependances, par_internet = {}, []
+    if cible is not None:
+        try:
+            joindre(cible)
+            dependances[f'{cible[0]}:{cible[1]}'] = {'status': 'ok'}
+        except OSError as erreur:
+            dependances[f'{cible[0]}:{cible[1]}'] = {'status': 'down', 'detail': erreur.__class__.__name__}
     for nom in noms:
         try:
             adresses = resoudre(nom)
@@ -51,22 +62,21 @@ def verifier_noms(noms, resoudre=resoudre):
             par_internet.append(nom)
         else:
             dependances[nom] = {'status': 'ok'}
-    return {'status': 'degraded' if par_internet else 'ok', 'dependencies': dependances,
+    en_panne = any(d['status'] == 'down' for d in dependances.values())
+    return {'status': 'degraded' if par_internet or en_panne else 'ok', 'dependencies': dependances,
             'metrics': {'par_internet': par_internet}}
 
 
 async def _recopier(lecteur, ecrivain):
+    """Un sens de la connexion ; à sa fin, transmet la demi-fermeture (l'autre sens peut encore répondre)."""
     try:
         while bloc := await lecteur.read(TAILLE_BLOC):
             ecrivain.write(bloc)
             await ecrivain.drain()
+        if ecrivain.can_write_eof():
+            ecrivain.write_eof()
     except (ConnectionError, OSError):
-        pass
-    finally:
-        try:
-            ecrivain.close()
-        except (ConnectionError, OSError):
-            pass
+        ecrivain.close()
 
 
 async def relayer(cible, lecteur, ecrivain):
@@ -76,7 +86,14 @@ async def relayer(cible, lecteur, ecrivain):
     except (OSError, asyncio.TimeoutError):
         ecrivain.close()
         return
-    await asyncio.gather(_recopier(lecteur, amont_e), _recopier(amont_l, ecrivain))
+    try:
+        await asyncio.gather(_recopier(lecteur, amont_e), _recopier(amont_l, ecrivain))
+    finally:
+        for sortie in (amont_e, ecrivain):
+            try:
+                sortie.close()
+            except (ConnectionError, OSError):
+                pass
 
 
 async def ouvrir_relais(cible, hote='0.0.0.0', port=443):
@@ -84,13 +101,13 @@ async def ouvrir_relais(cible, hote='0.0.0.0', port=443):
     return await asyncio.start_server(lambda l, e: relayer(cible, l, e), hote, port)
 
 
-def serveur_sante(noms, port=8000, hote='0.0.0.0', resoudre=resoudre):
+def serveur_sante(noms, port=8000, hote='0.0.0.0', resoudre=resoudre, cible=None):
     class Sante(BaseHTTPRequestHandler):
         def do_GET(self):
             if self.path.split('?')[0] != '/healthz':
                 self.send_error(404)
                 return
-            corps = json.dumps(verifier_noms(noms, resoudre)).encode()
+            corps = json.dumps(verifier_noms(noms, resoudre, cible)).encode()
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')
             self.send_header('Content-Length', str(len(corps)))
@@ -104,7 +121,7 @@ def serveur_sante(noms, port=8000, hote='0.0.0.0', resoudre=resoudre):
 
 
 def lancer(cible, noms, port_relais=443, port_sante=8000):
-    sante = serveur_sante(noms, port_sante)
+    sante = serveur_sante(noms, port_sante, cible=cible)
     threading.Thread(target=sante.serve_forever, daemon=True).start()
 
     async def principal():

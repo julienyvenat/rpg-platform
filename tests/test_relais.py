@@ -224,3 +224,41 @@ def test_en_local_le_relais_remplace_les_alias_du_traefik_de_test():
     assert local['services']['rpg-relais']['environment']['RELAIS_CIBLE'] == 'traefik-test:443'
     for s in SERVICES:
         assert local['services'][f'rpg-{s}']['depends_on'] == {'rpg-relais': {'condition': 'service_healthy'}}
+
+
+def test_healthz_signale_une_cible_injoignable():
+    """RELAIS_CIBLE faux ou Traefik arrêté : les noms sont bien internes mais tous les appels échouent -> rouge."""
+    def refus(cible):
+        raise ConnectionRefusedError('refusé')
+    corps = relais.verifier_noms(['hub.jdr.yvenat.eu'], lambda nom: ['172.20.0.5'], cible=('traefik', 443),
+                                 joindre=refus)
+    assert corps['dependencies']['traefik:443']['status'] == 'down'
+    maintenant = datetime.datetime.now(datetime.timezone.utc)
+    mesure = {'ts': maintenant.isoformat(), 'ok': True, 'latency_ms': 5, **corps}
+    assert niveau_service([mesure], maintenant) == ('red', 'dépendance en panne')
+    sain = relais.verifier_noms(['hub.jdr.yvenat.eu'], lambda nom: ['172.20.0.5'], cible=('traefik', 443),
+                                joindre=lambda cible: None)
+    assert sain['status'] == 'ok' and sain['dependencies']['traefik:443'] == {'status': 'ok'}
+    # Traefik injoignable ET un nom par Internet : le rouge l'emporte.
+    les_deux = relais.verifier_noms(['hub.jdr.yvenat.eu'], lambda nom: ['93.184.215.14'], cible=('traefik', 443),
+                                    joindre=refus)
+    assert niveau_service([{**mesure, **les_deux}], maintenant) == ('red', 'dépendance en panne')
+
+
+def test_la_demi_fermeture_est_transmise(boucle):
+    """Un client qui ferme son sens d'envoi reçoit encore la réponse (shutdown(SHUT_WR))."""
+    async def echo(lecteur, ecrivain):
+        recu = await lecteur.read()
+        ecrivain.write(b'recu:' + recu)
+        await ecrivain.drain()
+        ecrivain.close()
+    amont = asyncio.run_coroutine_threadsafe(asyncio.start_server(echo, '127.0.0.1', 0), boucle).result(5)
+    serveur = asyncio.run_coroutine_threadsafe(
+        relais.ouvrir_relais(('127.0.0.1', amont.sockets[0].getsockname()[1]), hote='127.0.0.1', port=0),
+        boucle).result(5)
+    with socket.create_connection(('127.0.0.1', serveur.sockets[0].getsockname()[1]), timeout=5) as client:
+        client.sendall(b'abc')
+        client.shutdown(socket.SHUT_WR)
+        assert client.recv(100) == b'recu:abc'
+    boucle.call_soon_threadsafe(serveur.close)
+    boucle.call_soon_threadsafe(amont.close)
