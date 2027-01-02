@@ -390,6 +390,31 @@ def psql(project, role, sql):
     return sorted(line for line in result.stdout.splitlines() if line)
 
 
+# Le collecteur mesure toutes les 30 s et le hub tient un état de plus de 90 s pour périmé : deux minutes laissent
+# le temps d'une première collecte après un démarrage.
+HEALTH_WAIT_S, HEALTH_STEP_S = 120, 10
+HEALTH_CAUSES = ('voyant de santé « inconnu » : causes à regarder : SANTE_API_TOKEN absent du .env '
+                 '(`scripts/platform.sh env-init`, ou ajout à la main selon docs/deploiement/04-secrets.md), '
+                 'conteneur rpg-sante arrêté, collecte arrêtée (`scripts/platform.sh logs rpg-sante`)')
+
+
+def check_health_light(report, platform, member):
+    """Le voyant du hub (`GET /api/v1/health/status`) doit avoir un niveau ; `orange` ou `red` (un service en panne) se
+    lit sur la page santé et n'échoue pas ici. Aucune lecture du `.env`."""
+    waited = 0
+    while True:
+        status, body = member.api('GET', 'hub', '/api/v1/health/status')
+        level = body.get('level') if status == 200 and isinstance(body, dict) else None
+        if level not in (None, 'unknown') or waited >= HEALTH_WAIT_S:
+            break
+        platform.sleep(HEALTH_STEP_S)
+        waited += HEALTH_STEP_S
+    if level in (None, 'unknown'):
+        report.check(HEALTH_CAUSES + ('' if level else f' (réponse du hub : HTTP {status})'), False)
+    else:
+        report.check(f'voyant de santé : niveau {level}', True)
+
+
 def verify(root, platform, query, out=print):
     """DOC-15/16 : seuls les comptes et univers de test existent, et les comptes fonctionnent."""
     report, data = Report(out), load_secrets(root)
@@ -418,6 +443,7 @@ def verify(root, platform, query, out=print):
     if len(data.get('games', {})) != len(GAMES):
         report.check('parties de démo créées (lancer `preprod seed`)', False)
     if members.get(ADMIN) is not None:
+        check_health_light(report, platform, members[ADMIN])
         try:
             demo = demo_package(members[ADMIN])
         except RuntimeError:  # codex déployé sans la démo de recette

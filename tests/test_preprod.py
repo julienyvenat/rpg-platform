@@ -41,6 +41,7 @@ class FakeStack:
         self.package = copy.deepcopy(PACKAGE)
         self.versions = {}  # version de campagne -> univers de base : le hub lie chaque partie avec version_from='base'
         self.leak = False  # vrai : le codex laisse un joueur lire une fiche « MJ seul »
+        self.health = ['green']  # niveaux successifs du voyant (hub GET /api/v1/health/status) ; le dernier reste
 
     def create(self, name, password, admin):
         if name in self.passwords:
@@ -152,6 +153,9 @@ class FakeStack:
                     return 409, None, None
                 campaign.update(names=body['names'], version=campaign['version'] + 1, gm_type=body['gm_type'])
             return 200, view, None
+        if service == 'hub' and method == 'GET' and path == '/api/v1/health/status':
+            level = self.health.pop(0) if len(self.health) > 1 else self.health[0]
+            return 200, {'level': level, 'message': {'fr': level, 'en': level}, 'notice': None, 'computed_at': None}, None
         raise AssertionError(f'route inattendue {method} {service}{path}')
 
 
@@ -408,6 +412,53 @@ def test_verify_passes_on_a_preprod_holding_only_test_data(tmp_path):
     lines = []
     assert preprod.verify(tmp_path, preprod.Platform(DOMAIN, stack), query_for(stack), out=lines.append) == 0
     assert lines and all(line.startswith('PASS') for line in lines)
+
+
+def verify_health(tmp_path, stack):
+    """Rejoue verify avec une horloge qui n'avance que par les attentes du contrôle ; rend (échecs, lignes, attentes)."""
+    now, waits, lines = [0.0], [], []
+
+    def sleep(seconds):
+        waits.append(seconds)
+        now[0] += seconds
+
+    platform = preprod.Platform(DOMAIN, stack, sleep=sleep, clock=lambda: now[0])
+    return preprod.verify(tmp_path, platform, query_for(stack), out=lines.append), lines, waits
+
+
+@pytest.mark.parametrize('level', ['green', 'orange', 'red'])
+def test_verify_accepts_any_known_health_level(tmp_path, level):
+    stack = seeded(tmp_path)
+    stack.health = [level]  # un service en panne n'est pas l'objet du contrôle : la page santé le montre
+    fails, lines, waits = verify_health(tmp_path, stack)
+    assert fails == 0 and not waits, lines
+    assert any(line.startswith('PASS  voyant de santé') for line in lines)
+
+
+def test_verify_waits_for_a_first_collection_before_judging_the_health_light(tmp_path):
+    stack = seeded(tmp_path)
+    stack.health = ['unknown', 'unknown', 'green']  # collecteur qui vient de démarrer
+    fails, lines, waits = verify_health(tmp_path, stack)
+    assert fails == 0 and len(waits) == 2, lines
+
+
+def test_verify_fails_with_the_causes_when_the_health_light_stays_unknown(tmp_path):
+    stack = seeded(tmp_path)
+    stack.health = ['unknown']
+    fails, lines, waits = verify_health(tmp_path, stack)
+    assert fails == 1 and 0 < sum(waits) <= 150
+    failed = [line for line in lines if line.startswith('FAIL')]
+    assert len(failed) == 1 and 'voyant de santé' in failed[0]
+    for cause in ('SANTE_API_TOKEN', 'env-init', '04-secrets.md', 'rpg-sante', 'collecte'):
+        assert cause in failed[0]
+
+
+def test_verify_never_prints_a_secret_in_the_health_check(tmp_path):
+    stack = seeded(tmp_path)
+    stack.health = ['unknown']
+    _, lines, _ = verify_health(tmp_path, stack)
+    secrets = json.loads((tmp_path / preprod.SECRETS).read_text())
+    assert not any(a['password'] in line for a in secrets['accounts'].values() for line in lines)
 
 
 def test_verify_fails_when_a_real_account_or_universe_is_present(tmp_path):
