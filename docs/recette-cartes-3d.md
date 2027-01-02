@@ -21,6 +21,19 @@ avec `-k`). Paquets : `recette/fixtures/`.
 Reconstruire la crypte : `PYTHONPATH=<rpg-gm-agents>/rpg_gm_agents <python avec bpy> recette/fixtures/carte3d_crypte.py <dossier>`
 (une minute), puis recopier `<dossier>.zip` dans `recette/fixtures/carte3d-crypte.zip`.
 
+Reconstruire la vallée et la clairière : le script est `tests/kit_carte3d_region.py` de rpg-gm-agents. Il construit la vallée
+(relief, rivière, route, forêts, bourg, tour), l'exporte en carte de région, y découpe la clairière, la détaille (éboulis, rocher
+déplaçable) et l'exporte à son tour :
+
+```sh
+<python avec bpy> <rpg-gm-agents>/tests/kit_carte3d_region.py <dossier>
+```
+
+Le dossier reçoit `vallee.zip` et `clairiere.zip` (avec leurs dossiers dépliés et `analyse.json`, inutiles ici) : les recopier
+dans `recette/fixtures/carte3d-vallee.zip` et `recette/fixtures/carte3d-clairiere.zip`. La clairière dépend de la vallée (sa
+découpe part de la scène conservée dans le paquet de la région) : toujours refaire les deux ensemble. Même environnement que la
+crypte (module `bpy`, rendu Cycles ; pas de GPU nécessaire).
+
 ## Déroulé et critères
 
 | Test | Ce qui est vérifié |

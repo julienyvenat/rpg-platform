@@ -17,11 +17,12 @@ chambre cachée à l'est derrière une porte secrète rendue comme un mur.
    scène. La créatrice de la chapelle n'a pas Blender : sa carte reste en 2D et se joue comme avant.
 2. Crypte en 3D (§14-1) : l'IA du créateur envoie le paquet par l'adresse d'envoi, il remplace la carte de secours ; murs, porte
    secrète, lumières viennent de la scène, aucun contrôle en défaut.
-3. Partie à la table (§14-2, §13) : l'ambiance suit l'horloge (jour, crépuscule, nuit), le MJ voit les calques réservés.
-4. Porte secrète (§14-3) : aucun joueur, ni la télé, ne reçoit son calque avant la découverte ; la découverte le fait partir, la
+3. Région et clairière (§14-2) : la clairière découpée dans la vallée est cohérente avec sa carte de région.
+4. Partie à la table (§13) : l'ambiance suit l'horloge (jour, crépuscule, nuit), le MJ voit les calques réservés.
+5. Porte secrète (§14-3) : aucun joueur, ni la télé, ne reçoit son calque avant la découverte ; la découverte le fait partir, la
    porte s'ouvre par un calque, sans nouvelle image complète.
-5. Région et clairière (§14-2) : la clairière découpée dans la vallée est cohérente avec sa carte de région.
-6. Contrôle des fuites (§14-3) : tout ce que les joueurs et la télé ont reçu (WebSocket, table, codex) ; la scène 3D, le rendu de
+6. Séance suivante (§13, DC-17) : une carte reçue en cours de partie n'arrive qu'à la séance suivante.
+7. Contrôle des fuites (§14-3) : tout ce que les joueurs et la télé ont reçu (WebSocket, table, codex) ; la scène 3D, le rendu de
    contrôle et les calques du MJ ne sortent jamais.
 """
 import io
@@ -363,7 +364,7 @@ def test_4_la_table_joue_la_crypte_l_ambiance_suit_l_horloge_et_le_mj_voit_les_c
     write(stack, "POST", "/scene3d/props", {"element": "prop:sarcophage", "state": "closed"})
 
 
-# ---------------------------------------------------------------- 5. la porte secrète (critère 2)
+# ---------------------------------------------------------------- 5. la porte secrète (critère 3)
 def sign_in(stack, user, viewport, frames=None, **device):
     """Page de la table d'un compte, ouverte comme sur son écran : connexion au hub, puis la séance. Les messages WebSocket
     reçus par la page sont notés dans `frames`."""
@@ -417,6 +418,9 @@ def test_5_la_porte_secrete_n_existe_pour_aucun_joueur_avant_sa_decouverte(stack
         for suffix in ("&state=closed", "&state=open", ""):
             found = file_of(stack, user, "layer", "ambiance=nuit&element=door:secrete" + suffix)
             assert found.status_code == 404, (user, suffix, found.status_code)
+        for element in ("gm:piege", "gm:tresor"):  # les éléments du MJ : un joueur et la télé n'en demandent aucun calque
+            found = file_of(stack, user, "layer", "ambiance=nuit&element=" + element)
+            assert found.status_code == 404, (user, element, found.status_code)
         assert secret_words(view(stack, user)) == [], user
     # Sur l'image de base, la porte secrète est un mur : le MJ et le joueur ont la même image de la même ambiance (DC-18).
     assert night == package("carte3d-crypte.zip")[1]["ambiances/nuit.webp"]
@@ -439,7 +443,7 @@ def test_5_la_porte_secrete_n_existe_pour_aucun_joueur_avant_sa_decouverte(stack
     host = sign_in(stack, "admin", {"width": 1280, "height": 900})
     shown, gm = board(phone), board(host)
     assert "ambiance=nuit" in shown["background"] and "ambiance=nuit" in gm["background"], (shown, gm)
-    assert {item["element"] for item in shown["layers"]} <= {"door:entree", "prop:sarcophage"}, shown["layers"]
+    assert {item["element"] for item in shown["layers"]} == {"door:entree", "prop:sarcophage"}, shown["layers"]
     assert {"door:secrete", "gm:piege", "gm:tresor"} <= {item["element"] for item in gm["layers"]}, gm["layers"]
     text = phone.content() + phone.evaluate("() => document.querySelector('rpg-battlemap').shadowRoot.innerHTML")
     assert secret_words(text) == [] and not [word for word in HIDDEN if word in text], "secret dans la page du joueur"
