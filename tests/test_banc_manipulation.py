@@ -148,8 +148,11 @@ class World:
             assert body == {'items': bm.LIMITS}
             return 200, {}
         if service == 'characters' and method == 'GET':
-            assert path == '/api/v1/characters/joueur1' and who.name == 'joueur1'
+            assert path == '/api/v1/characters/' + who.name
             return 200, {'version': 4}
+        if service == 'characters' and method == 'DELETE':  # rangement de fin de partie (YVE-571)
+            assert path == '/api/v1/characters/' + who.name and body['expected_version'] == 4
+            return 200, {'archived': True}
         if service == 'characters' and method == 'PATCH':
             assert body['expected_version'] == 4 and body['name'] == bm.INJECTED_NAME
             self.name = body['name']

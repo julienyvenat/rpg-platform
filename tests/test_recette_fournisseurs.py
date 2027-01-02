@@ -262,3 +262,42 @@ def test_un_journal_illisible_n_est_jamais_compte_comme_lu(monkeypatch):
     report = rf.Report()
     rf.finish(report, [], {}, [('réponse', '{}')], [('journal rpg-hub', 'ok'), ('journal rpg-table', '')], None, KEY)
     assert [c['id'] for c in report.checks if not c['ok']] == ['aucune-cle-dans-les-journaux']
+
+
+# ------------------------------------------------------------------------------------------------ rangement (YVE-571)
+class SeatingMember:
+    """Hub et characters pour `game()` : la partie est créée, deux fiches prises, puis le choix du fournisseur échoue."""
+    log = None
+
+    def __init__(self, name, log):
+        self.name, self.sub, self.log = name, 'user/' + name, log
+
+    def forget(self):
+        pass
+
+    def browser(self, method, path, body=None):
+        return (500, {}) if path.endswith('/ai') else (200, {})
+
+    def api(self, method, service, path, body=None):
+        self.log.append((self.name, method, service, path))
+        if path == '/api/v1/games':
+            return 201, {'session_id': 'session/s1', 'campaign_id': 'campaign/c1', 'join_url': 'https://hub/join/T0K'}
+        if path.endswith('/seat'):
+            return 200, {'character_ref': 'characters:character/c-' + self.name}
+        if service == 'characters':
+            return (200, {'version': 2}) if method == 'GET' else (200, {'archived': True})
+        if path.endswith('/context'):
+            return 200, {'session': {'version': 3, 'state': 'running'}}
+        return 200, {}
+
+
+def test_la_recette_des_fournisseurs_range_sa_partie_et_ses_fiches_meme_quand_elle_echoue():
+    log = []
+    members = {role: SeatingMember(role, log) for role in ('hote', 'joueur1', 'joueur2')}
+    cleanup = rf.recette_nettoyage.Nettoyage()
+    with pytest.raises(RuntimeError, match='fournisseur et relève'):
+        rf.game(rf.Report(), members, 'universe/demo', 'scenario/phare', 1.0, cleanup)
+    cleanup.terminer()
+    assert ('hote', 'PATCH', 'hub', '/api/v1/sessions/s1') in log
+    assert [c[3] for c in log if c[1] == 'DELETE'] == ['/api/v1/characters/c-joueur1', '/api/v1/characters/c-joueur2']
+    assert [c[0] for c in log if c[1] == 'DELETE'] == ['joueur1', 'joueur2']  # chacun archive la fiche qu'il possède

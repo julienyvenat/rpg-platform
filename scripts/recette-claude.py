@@ -38,6 +38,7 @@ SCRIPTS = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get('RPG_PLATFORM_ROOT') or SCRIPTS.parent).resolve()
 sys.path.insert(0, str(SCRIPTS))
 import preprod  # noqa: E402
+import recette_nettoyage  # noqa: E402
 
 MODELS = {'haiku': 'claude-haiku-5-5', 'sonnet': 'claude-sonnet-5-5'}
 CAPS = {'haiku': 2.0, 'sonnet': 10.0}  # par lancement (CA-5, CA-6)
@@ -149,9 +150,19 @@ def expect(status, accepted, what):
         raise RuntimeError(f'{what} : HTTP {status}')
 
 
-def play(team, universe, scenario, *, sleep=time.sleep, clock=time.monotonic, turn_timeout=180.0, actions=ACTIONS,
-         prepare=None, whispers=False):
-    """Partie au MJ IA lancée par l'hôte, jouée par deux joueurs, puis séance close. Rend tours, transcription et mémoire.
+def play(team, universe, scenario, **kw):
+    """Partie au MJ IA lancée par l'hôte, jouée par deux joueurs, puis séance close (voir `play_game`). Quoi qu'il arrive,
+    la partie est terminée et les fiches créées par ses deux sièges sont archivées (YVE-571)."""
+    cleanup = recette_nettoyage.Nettoyage()
+    try:
+        return play_game(team, universe, scenario, cleanup, **kw)
+    finally:
+        cleanup.terminer()
+
+
+def play_game(team, universe, scenario, cleanup, *, sleep=time.sleep, clock=time.monotonic, turn_timeout=180.0,
+           actions=ACTIONS, prepare=None, whispers=False):
+    """Rend tours, transcription et mémoire.
     `prepare(players, campaign, characters)` : juste avant le démarrage (banc de manipulation : limites, noms).
     `whispers` : la narration d'un tour compte aussi les messages privés du MJ IA reçus par chaque joueur."""
     hote, players = team['hote'], [team['joueur1'], team['joueur2']]
@@ -160,6 +171,7 @@ def play(team, universe, scenario, *, sleep=time.sleep, clock=time.monotonic, tu
         'expected_players': len(players), 'lang': 'fr', 'scenario': {'id': 'codex:' + scenario, 'name': 'Le Phare des Brumes'}})
     expect(status, (200, 201), 'création de la partie')
     session, token = lobby['session_id'].split('/', 1)[1], lobby['join_url'].rsplit('/', 1)[1]
+    cleanup.partie(hote, session)
     hote.forget()  # le jeton de l'hôte porte la nouvelle campagne
     characters = []
     for member, pregen in zip(players, PREGENS):
@@ -168,6 +180,7 @@ def play(team, universe, scenario, *, sleep=time.sleep, clock=time.monotonic, tu
         status, seat = member.api('PUT', 'hub', f'/api/v1/games/{session}/seat', {'pregen': pregen})
         expect(status, (200,), f'siège de {member.name}')
         characters.append(seat['character_ref'])
+        cleanup.personnage(member, characters[-1])
     if prepare is not None:
         prepare(players, lobby['campaign_id'], characters)
     status, started = hote.api('POST', 'hub', f'/api/v1/games/{session}/start')
