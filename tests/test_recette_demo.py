@@ -382,12 +382,25 @@ def test_le_mj_humain_d_une_execution_precedente_met_sa_partie_en_pause_avant_d_
 
 
 class ClosingHub(HumanGmHub):
-    """`HumanGmHub` qui rend le contexte d'une séance et la clôt (version vérifiée comme au hub)."""
+    """`HumanGmHub` qui rend le contexte d'une séance et la clôt (version vérifiée comme au hub), lit et archive les
+    fiches (rpg-characters : `DELETE` avec la version lue et un identifiant d'opération, 404 ensuite)."""
     def __init__(self, **kw):
         super().__init__(**kw)
-        self.closed, self.failing = [], set()
+        self.closed, self.failing, self.archived, self.failing_sheets, self.order = [], set(), [], set(), []
 
     def api(self, method, service, path, body=None, headers=None):
+        if service == 'characters':
+            ident = path.rsplit('/', 1)[1]
+            if ident in self.archived:
+                return 404, {'error': {'code': 'not_found'}}
+            if method == 'GET':
+                return 200, {'id': ident, 'version': 4}
+            assert method == 'DELETE' and body['expected_version'] == 4 and body['operation_id']
+            if ident in self.failing_sheets:
+                return 409, {'error': {'code': 'conflict'}}
+            self.archived.append(ident)
+            self.order.append(('fiche', ident))
+            return 200, {'id': ident, 'archived': True}
         if '/api/v1/sessions/' in path and not path.endswith('/presence'):
             ident = path.split('/')[4]
             if ident in self.failing:
@@ -396,6 +409,7 @@ class ClosingHub(HumanGmHub):
                 return 200, {'session': {'version': 3, 'state': 'closed' if ident in self.closed else 'running'}}
             assert (method, body) == ('PATCH', {'expected_version': 3, 'state': 'closed'}) and ident not in self.closed
             self.closed.append(ident)
+            self.order.append(('partie', ident))
             return 200, {'state': 'closed'}
         return super().api(method, service, path, body, headers)
 
@@ -415,30 +429,36 @@ def play_two_human_games(monkeypatch, hub, crash=None):
                    prepare=lambda: None, sleep=lambda s: None)
 
 
-def test_la_demo_clot_a_la_fin_les_parties_au_mj_humain_qu_elle_a_lancees(monkeypatch):
-    """YVE-377 : laissées en pause, elles s'accumulaient (34 en préprod) et le hub les relisait une à une à chaque
-    démarrage. Seules celles de cette exécution sont closes : une autre partie du compte est seulement mise en pause."""
+def test_la_demo_termine_a_la_fin_toutes_ses_parties_et_archive_les_fiches_qu_elle_a_creees(monkeypatch):
+    """YVE-377 : laissées en pause, les parties s'accumulaient (34 en préprod) et le hub les relisait une à une à chaque
+    démarrage. YVE-571 : MJ IA compris, et une fiche archivée par place prise. Seul ce que cette exécution a créé est
+    touché : une autre partie du compte est seulement mise en pause, sa fiche n'est pas lue."""
     hub = ClosingHub()
     play_two_human_games(monkeypatch, hub)
-    assert hub.closed == ['0002', '0003']
+    assert hub.closed == ['0001', '0002', '0003']
+    assert hub.archived == ['c-0001', 'c-0002', 'c-0003']
     assert ('POST', '/api/v1/games/ancienne/pause') in hub.calls
+    assert not any('ancienne' in p for m, p in hub.calls if m in ('PATCH', 'DELETE'))
+    assert [kind for kind, _ in hub.order] == ['partie'] * 3 + ['fiche'] * 3  # fiche engagée : séances closes d'abord
 
 
-def test_les_parties_de_la_demo_sont_closes_meme_si_elle_s_interrompt(monkeypatch):
+def test_la_demo_range_meme_si_elle_s_interrompt(monkeypatch):
     hub = ClosingHub()
     with pytest.raises(KeyboardInterrupt):
         play_two_human_games(monkeypatch, hub, crash=KeyboardInterrupt())
-    assert hub.closed == ['0002', '0003']
+    assert hub.closed == ['0001', '0002', '0003'] and hub.archived == ['c-0001', 'c-0002', 'c-0003']
 
 
-def test_une_cloture_refusee_est_signalee_sans_changer_le_verdict_ni_bloquer_les_autres(monkeypatch, capsys):
+def test_un_refus_de_rangement_est_signale_sans_changer_le_verdict_ni_bloquer_les_autres(monkeypatch, capsys):
     hub = ClosingHub()
     hub.failing.add('0002')
+    hub.failing_sheets.add('c-0001')
     d = play_two_human_games(monkeypatch, hub)
-    assert hub.closed == ['0003'] and d.results == []
-    assert '0002' in capsys.readouterr().err
-    d.close_games()  # déjà close : aucune deuxième clôture
-    assert hub.closed == ['0003']
+    assert hub.closed == ['0001', '0003'] and hub.archived == ['c-0002', 'c-0003'] and d.results == []
+    err = capsys.readouterr().err
+    assert '0002' in err and 'c-0001' in err
+    d.close_games()  # déjà rangé : aucune deuxième clôture ni archivage
+    assert hub.closed == ['0001', '0003'] and hub.archived == ['c-0002', 'c-0003']
 
 
 def test_une_deuxieme_partie_du_mj_humain_est_refusee_au_demarrage():

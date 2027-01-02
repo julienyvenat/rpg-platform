@@ -262,3 +262,90 @@ def test_un_journal_illisible_n_est_jamais_compte_comme_lu(monkeypatch):
     report = rf.Report()
     rf.finish(report, [], {}, [('réponse', '{}')], [('journal rpg-hub', 'ok'), ('journal rpg-table', '')], None, KEY)
     assert [c['id'] for c in report.checks if not c['ok']] == ['aucune-cle-dans-les-journaux']
+
+
+# ------------------------------------------------------------------------------------------------ rangement (YVE-571)
+class SeatingMember:
+    """Hub et characters pour `game()` : la partie est créée, deux fiches prises, puis le choix du fournisseur échoue."""
+    log = None
+
+    def __init__(self, name, log):
+        self.name, self.sub, self.log = name, 'user/' + name, log
+
+    def forget(self):
+        pass
+
+    def browser(self, method, path, body=None):
+        return (500, {}) if path.endswith('/ai') else (200, {})
+
+    def api(self, method, service, path, body=None):
+        self.log.append((self.name, method, service, path))
+        if path == '/api/v1/games':
+            return 201, {'session_id': 'session/s1', 'campaign_id': 'campaign/c1', 'join_url': 'https://hub/join/T0K'}
+        if path.endswith('/seat'):
+            return 200, {'character_ref': 'characters:character/c-' + self.name}
+        if service == 'characters':
+            return (200, {'version': 2}) if method == 'GET' else (200, {'archived': True})
+        if path.endswith('/context'):
+            return 200, {'session': {'version': 3, 'state': 'running'}}
+        return 200, {}
+
+
+def test_la_recette_des_fournisseurs_range_sa_partie_et_ses_fiches_meme_quand_elle_echoue():
+    log = []
+    members = {role: SeatingMember(role, log) for role in ('hote', 'joueur1', 'joueur2')}
+    cleanup = rf.recette_nettoyage.Nettoyage()
+    with pytest.raises(RuntimeError, match='fournisseur et relève'):
+        rf.game(rf.Report(), members, 'universe/demo', 'scenario/phare', 1.0, cleanup)
+    cleanup.terminer()
+    assert ('hote', 'PATCH', 'hub', '/api/v1/sessions/s1') in log
+    assert [c[3] for c in log if c[1] == 'DELETE'] == ['/api/v1/characters/c-joueur1', '/api/v1/characters/c-joueur2']
+    assert [c[0] for c in log if c[1] == 'DELETE'] == ['joueur1', 'joueur2']  # chacun archive la fiche qu'il possède
+
+
+@pytest.mark.parametrize('fails', [False, True])
+def test_run_local_range_sa_partie_et_ses_fiches_aussi_quand_la_recette_echoue(tmp_path, monkeypatch, fails):
+    """Le branchement de `terminer()` dans les `finally` de run_local : retiré, ce test échoue."""
+    sys.path.insert(0, str(ROOT / 'recette'))
+    import support.stack as stack_module
+    log = []
+
+    class FakeStack:
+        logs = {}
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def start(self):
+            return self
+
+        def stop(self):
+            pass
+
+    def game(report, team, universe, scenario, cap, rangement):
+        rangement.partie(team['hote'], 'session/s1', 'campaign/c1')
+        for role in ('joueur1', 'joueur2'):
+            rangement.personnage(team[role], 'characters:character/c-' + role, 'campaign/c1')
+        return 's1', {}
+
+    def play(*args, **kwargs):
+        if fails:
+            raise RuntimeError('tour refusé')
+        return []
+
+    monkeypatch.setattr(stack_module, 'Stack', FakeStack)
+    monkeypatch.setattr(stack_module, 'missing_reason', lambda: None)
+    monkeypatch.setattr(rf, 'LocalMember', lambda stack, user, recorded: SeatingMember(user, log))
+    monkeypatch.setattr(rf.claude, 'LOCAL_USERS', {'hote': 'hote', 'joueur1': 'joueur1', 'joueur2': 'joueur2'})
+    monkeypatch.setattr(rf.preprod, 'demo_package', lambda member: {'universe': {'id': 'universe/demo'}, 'scenario': 'x'})
+    monkeypatch.setattr(rf.preprod, 'seed_universe', lambda *args: 'universe/demo')
+    for name, fake in {'keys': lambda *a: None, 'game': game, 'play': play, 'costs': lambda *a: 0,
+                       'cleanup': lambda *a, **k: None, 'close': lambda *a: None}.items():
+        monkeypatch.setattr(rf, name, fake)
+    if fails:
+        with pytest.raises(RuntimeError, match='tour refusé'):
+            rf.run_local(rf.Report(), KEY, 1.0, tmp_path)
+    else:
+        rf.run_local(rf.Report(), KEY, 1.0, tmp_path)
+    assert ('hote', 'PATCH', 'hub', '/api/v1/sessions/s1') in log
+    assert [c[3] for c in log if c[1] == 'DELETE'] == ['/api/v1/characters/c-joueur1', '/api/v1/characters/c-joueur2']

@@ -54,6 +54,7 @@ sys.path.insert(0, str(SCRIPTS))
 from importlib import import_module  # noqa: E402
 
 preprod = import_module('preprod')
+nettoyage = import_module('recette_nettoyage')
 claude = import_module('recette-claude')
 
 OVERRIDE = 'deploy/preprod/recette-demo.yaml'
@@ -474,7 +475,7 @@ class Demo:
         self.rng, self.prepare, self.broken, self.capture = random.Random(seed), prepare, broken, capture
         self.sleep, self.clock = sleep, clock
         self.games, self.log, self.results, self.step = {}, [], [], None
-        self.led = []  # (meneur, séance) des parties au MJ humain lancées par cette exécution, closes à la fin
+        self.cleanup = nettoyage.Nettoyage()  # parties et fiches créées par cette exécution, rangées à la fin
 
     # ---- déroulé (PRS-18) ----
     def note(self, what, **data):
@@ -548,6 +549,7 @@ class Demo:
             'scenario': scenario or {'id': 'codex:' + self.demo['scenario'], 'name': 'Le Phare des Brumes'}},
             what='création de la partie')
         session = lobby['session_id'].split('/', 1)[1]
+        self.cleanup.partie(self.team[owner], session, lobby['campaign_id'])
         self.team[owner].forget()  # le jeton porte la nouvelle campagne
         characters = {}
         for role, pregen in zip(players, pregens):
@@ -556,6 +558,7 @@ class Demo:
             self.team[role].forget()
             seat = self.call(role, 'PUT', 'hub', f'/api/v1/games/{session}/seat', {'pregen': pregen}, what=f'siège de {role}')
             characters[role] = seat['character_ref']
+            self.cleanup.personnage(self.team[role], characters[role], lobby['campaign_id'])
         return {'session': session, 'campaign': lobby['campaign_id'], 'gm': owner, 'players': list(players),
                 'characters': characters, 'slug': slug}
 
@@ -583,26 +586,15 @@ class Demo:
         status, started = self.start_paused(game, f"/api/v1/games/{self.games[game]['session']}/start")
         if status not in (200, 201):
             raise Failed(f'démarrage de la partie : HTTP {status}{reason(started)}')
-        if gm_type == 'human':
-            self.led.append((self.games[game]['gm'], self.games[game]['session']))
         self.note('partie', game=game, gm_type=gm_type, players=len(self.games[game]['players']))
         return started
 
     def close_games(self):
-        """Fin d'exécution : clôt les parties au MJ humain qu'elle a lancées. Laissées en pause, elles s'accumulent et le
-        hub relit la table de chacune à chaque démarrage du même MJ (ART-10, YVE-377). Une partie d'une autre exécution ou
-        créée à la main n'est jamais close. Un refus est signalé, sans changer le verdict."""
-        while self.led:
-            owner, session = self.led.pop(0)
-            path = f'/api/v1/sessions/{session}'
-            try:
-                self.team[owner].forget()  # le jeton porte la campagne de la partie
-                current = self.call(owner, 'GET', 'hub', f'{path}/context', what='contexte de la séance')['session']
-                if current['state'] == 'running':
-                    self.call(owner, 'PATCH', 'hub', path, {'expected_version': current['version'], 'state': 'closed'},
-                              what='clôture de la séance')
-            except (Failed, RuntimeError, KeyError, TypeError, ValueError, OSError) as error:
-                print(f'partie {session} non close en fin de démo : {error}', file=sys.stderr)
+        """Fin d'exécution : termine les parties (MJ humain et MJ IA) et archive les fiches créées par cette exécution.
+        Laissées en pause, les parties s'accumulent et le hub relit la table de chacune à chaque démarrage du même MJ
+        (ART-10, YVE-377) ; les fiches en double encombrent la liste des personnages (YVE-571). Une partie ou une fiche
+        d'une autre exécution ou créée à la main n'est jamais touchée. Un refus est signalé, sans changer le verdict."""
+        self.cleanup.terminer()
 
     def character_id(self, game, role):
         return self.games[game]['characters'][role].split('/', 1)[1]
@@ -857,6 +849,7 @@ def seat_new_host_players(d, game, before_last=None):
         seat = d.call(role, 'PUT', 'hub', f'/api/v1/games/{session}/seat', {'pregen': PREGENS[index % len(PREGENS)]},
                       what=f'personnage de {role}')
         characters[role] = seat['character_ref']
+        d.cleanup.personnage(d.team[role], characters[role], game.get('campaign_id'))
     return characters
 
 
@@ -869,7 +862,7 @@ def launch_new_host(d, body, what):
     status, view = d.start_paused('parcours', '/api/v1/onboarding/launch', body)
     if status != 200:
         raise Failed(f'{what} : HTTP {status}{reason(view)}')
-    d.led.append((d.games['parcours']['gm'], d.games['parcours']['session']))
+    d.cleanup.partie(d.team[d.games['parcours']['gm']], d.games['parcours']['session'], d.games['parcours']['campaign'])
     return view
 
 
@@ -909,6 +902,7 @@ def check_new_host(d):
     game = d.call(host, 'POST', 'hub', '/api/v1/onboarding/game', {'lang': 'fr'}, what='création de la partie')['game']
     d.team[host].forget()  # le jeton porte la nouvelle campagne
     d.games['parcours'] = new_host_game(game, {})
+    d.cleanup.partie(d.team[host], d.games['parcours']['session'], d.games['parcours']['campaign'])
 
     def progress():
         return d.call(host, 'GET', 'hub', '/api/v1/onboarding', what='barre de progression')['game']['progress']

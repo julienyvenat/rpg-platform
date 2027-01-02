@@ -82,6 +82,7 @@ class FakeWorld:
         self.calls, self.events, self.actions, self.fail_turn, self.leak, self.closed = [], [], {}, fail_turn, leak, False
         self.refuse_turn, self.posted, self.polls = refuse_turn, 0, 0
         self.slow = 0  # lectures « running » avant la fin de chaque tour
+        self.archived, self.seat_refused, self.patches = [], None, 0
 
     def route(self, who, method, service, path, body):
         if (method, service, path) == ('POST', 'hub', '/api/v1/games'):
@@ -99,7 +100,19 @@ class FakeWorld:
         if method == 'PUT' and path == '/api/v1/sessions/s1/presence':
             assert body == ({} if who.name == 'hote' else {'character_ref': 'characters:character/' + PREGEN[who.name]})
             return 200, {}
+        if service == 'characters':  # fiches créées par les sièges : lues puis archivées par leur propriétaire
+            ident = path.rsplit('/', 1)[1]
+            assert ident in PREGEN.values() and who.name in PREGEN and PREGEN[who.name] == ident
+            if method == 'GET':
+                return 200, {'id': ident, 'version': 2}
+            assert method == 'DELETE' and body['expected_version'] == 2 and body['operation_id']
+            if not self.closed:  # fiche engagée tant que la séance tourne : séance close d'abord
+                return 409, {'error': {'code': 'conflict'}}
+            self.archived.append(ident)
+            return 200, {'archived': True}
         if method == 'PUT' and path == '/api/v1/games/s1/seat':
+            if self.seat_refused == who.name:
+                return 409, {'error': {'code': 'conflict'}}
             return 200, {'character_ref': 'characters:character/' + body['pregen']}
         if method == 'POST' and path == '/api/v1/games/s1/start':
             return 200, {'table': {'ai_gm': 'connected'}}
@@ -125,9 +138,10 @@ class FakeWorld:
         if (method, service, path) == ('GET', 'gm-agents', '/api/v1/table-sessions/s1'):
             return 200, {'id': 'session/g1'}
         if method == 'GET' and path == '/api/v1/sessions/s1/context':
-            return 200, {'session': {'version': 3}}
+            return 200, {'session': {'version': 3, 'state': 'closed' if self.closed else 'running'}}
         if method == 'PATCH' and path == '/api/v1/sessions/s1':
-            assert body == {'expected_version': 3, 'state': 'closed'}
+            assert body == {'expected_version': 3, 'state': 'closed'} and not self.closed
+            self.patches += 1
             self.closed = True
             return 200, {}
         if (method, service, path) == ('GET', 'gm-agents', '/api/v1/sessions/g1/memory'):
@@ -155,6 +169,38 @@ def test_la_partie_de_demo_est_jouee_de_bout_en_bout_et_la_seance_close():
     seats = [c for c in world.calls if c[1] == 'PUT' and c[3].endswith('/seat')]
     assert [c[0] for c in seats] == ['joueur1', 'joueur2']
     assert ('hote', 'PATCH', 'hub', '/api/v1/sessions/s1') in world.calls
+
+
+def test_la_partie_jouee_est_terminee_et_ses_fiches_archivees():
+    """YVE-571 : un siège avec un prêt-à-jouer crée une fiche ; la recette l'archive en fin d'exécution, une seule clôture."""
+    world = FakeWorld()
+    rc.play(members(world), 'universe/demo', 'scenario/phare', sleep=lambda s: None)
+    assert world.closed and world.patches == 1  # la clôture de la mémoire a déjà terminé la séance
+    assert world.archived == ['magicien-humain', 'guerriere-naine']
+
+
+def test_une_recette_interrompue_range_quand_meme_ce_qu_elle_a_cree():
+    world = FakeWorld()
+    world.seat_refused = 'joueur2'  # le second siège est refusé : la partie et la première fiche existent déjà
+    with pytest.raises(RuntimeError, match='siège de joueur2'):
+        rc.play(members(world), 'universe/demo', 'scenario/phare', sleep=lambda s: None)
+    assert world.closed and world.archived == ['magicien-humain']
+
+
+def test_un_refus_de_rangement_est_signale_et_ne_cache_pas_l_erreur_de_la_recette(capsys):
+    world = FakeWorld()
+    world.seat_refused = 'joueur2'
+    route = world.route
+
+    def refusing(who, method, service, path, body):
+        if method == 'PATCH':
+            return 503, {}
+        return route(who, method, service, path, body)
+    world.route = refusing
+    with pytest.raises(RuntimeError, match='siège de joueur2'):  # l'erreur d'origine, pas celle du rangement
+        rc.play(members(world), 'universe/demo', 'scenario/phare', sleep=lambda s: None)
+    err = capsys.readouterr().err
+    assert 'clôture de la séance : HTTP 503' in err and 'magicien-humain non archivé' in err and not world.archived
 
 
 def test_la_presence_est_renouvelee_avant_chaque_action_et_pendant_un_long_tour():

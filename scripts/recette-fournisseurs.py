@@ -49,6 +49,7 @@ SCRIPTS = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get('RPG_PLATFORM_ROOT') or SCRIPTS.parent).resolve()
 sys.path.insert(0, str(SCRIPTS))
 import preprod  # noqa: E402
+import recette_nettoyage  # noqa: E402
 
 claude = import_module('recette-claude')
 
@@ -226,7 +227,7 @@ def accept(member, report):
     return report.check(f'demande-acceptee-{member.name}', bool(pending), f'{len(pending)} demande(s) acceptée(s)')
 
 
-def game(report, team, universe, scenario, cap):
+def game(report, team, universe, scenario, cap, cleanup):
     """§14-2 : partie MJ IA, clé Claude API de l'hôte puis relève du joueur 1, accords, démarrage."""
     hote, players = team['hote'], [team['joueur1'], team['joueur2']]
     for member in (hote, players[0]):  # au plus deux fois le plafond pour la recette (historique du crédit de test)
@@ -238,6 +239,7 @@ def game(report, team, universe, scenario, cap):
         'ai': {'mode': MODE, 'model': MODEL}})
     expect(status, (200, 201), 'création de la partie')
     session, token = lobby['session_id'].split('/', 1)[1], lobby['join_url'].rsplit('/', 1)[1]
+    cleanup.partie(hote, session, lobby['campaign_id'])
     hote.forget()
     characters = []
     for member, pregen in zip(players, claude.PREGENS):
@@ -246,6 +248,7 @@ def game(report, team, universe, scenario, cap):
         status, seat = member.api('PUT', 'hub', f'/api/v1/games/{session}/seat', {'pregen': pregen})
         expect(status, (200,), f'siège de {member.name}')
         characters.append(seat['character_ref'])
+        cleanup.personnage(member, characters[-1], lobby['campaign_id'])
     status, _ = hote.browser('PUT', f'/api/v1/games/{session}/ai', {
         'mode': MODE, 'model': MODEL, 'provider_id': hote.sub,
         'fallback': [{'user_id': players[0].sub, 'mode': MODE, 'model': MODEL}]})
@@ -474,17 +477,18 @@ def run_preprod(report, root, project, domain, key, cap):
     platform = preprod.Platform(domain, RecordingHttp(recorded))
     team = {role: PreprodMember(platform, name, accounts[name]['password']) for role, name in claude.PREPROD_USERS.items()}
     since = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
-    turns, session = [], None
+    turns, session, rangement = [], None, recette_nettoyage.Nettoyage()
     try:
         keys(report, team, key)
         demo = preprod.demo_package(team['hote'])
         universe = preprod.seed_universe(team['hote'], preprod.GAMES[preprod.HOTE][0], demo)
-        session, characters = game(report, team, universe, demo['scenario'], cap)
+        session, characters = game(report, team, universe, demo['scenario'], cap, rangement)
         turns = play(report, team, session, characters)
         spent = costs(team, session)
     finally:
         if session:
             close(team['hote'], session)
+        rangement.terminer()
         cleanup(report, team)
     logs = []
     for name in SERVICES:
@@ -523,13 +527,13 @@ def run_local(report, key, cap, out, simulated=False):
     simulate = {'RECETTE_FOURNISSEUR_SIMULE': '1'} if simulated else {}
     stack = Stack(tmp, sounds, env={'hub': {'HUB_PROVIDER_KEY_FILE': str(master)} | simulate,
                                     'gm-agents': gm_env | simulate}).start()
-    recorded, session, team = Recorded(), None, {}
+    recorded, session, team, rangement = Recorded(), None, {}, recette_nettoyage.Nettoyage()
     try:
         team = {role: LocalMember(stack, user, recorded) for role, user in claude.LOCAL_USERS.items()}
         keys(report, team, key)
         demo = preprod.demo_package(team['hote'])
         universe = preprod.seed_universe(team['hote'], demo['universe']['id'].split('/', 1)[1], demo)
-        session, characters = game(report, team, universe, demo['scenario'], cap)
+        session, characters = game(report, team, universe, demo['scenario'], cap, rangement)
         turns = play(report, team, session, characters)
         spent = costs(team, session)
     except BaseException:
@@ -538,6 +542,7 @@ def run_local(report, key, cap, out, simulated=False):
     finally:
         if session:
             close(team['hote'], session)
+        rangement.terminer()
         if team:
             cleanup(report, team)
         stack.stop()
