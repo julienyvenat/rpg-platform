@@ -549,7 +549,7 @@ class Demo:
             'scenario': scenario or {'id': 'codex:' + self.demo['scenario'], 'name': 'Le Phare des Brumes'}},
             what='création de la partie')
         session = lobby['session_id'].split('/', 1)[1]
-        self.cleanup.partie(self.team[owner], session)
+        self.cleanup.partie(self.team[owner], session, lobby['campaign_id'])
         self.team[owner].forget()  # le jeton porte la nouvelle campagne
         characters = {}
         for role, pregen in zip(players, pregens):
@@ -558,7 +558,7 @@ class Demo:
             self.team[role].forget()
             seat = self.call(role, 'PUT', 'hub', f'/api/v1/games/{session}/seat', {'pregen': pregen}, what=f'siège de {role}')
             characters[role] = seat['character_ref']
-            self.cleanup.personnage(self.team[role], characters[role])
+            self.cleanup.personnage(self.team[role], characters[role], lobby['campaign_id'])
         return {'session': session, 'campaign': lobby['campaign_id'], 'gm': owner, 'players': list(players),
                 'characters': characters, 'slug': slug}
 
@@ -849,7 +849,7 @@ def seat_new_host_players(d, game, before_last=None):
         seat = d.call(role, 'PUT', 'hub', f'/api/v1/games/{session}/seat', {'pregen': PREGENS[index % len(PREGENS)]},
                       what=f'personnage de {role}')
         characters[role] = seat['character_ref']
-        d.cleanup.personnage(d.team[role], characters[role])
+        d.cleanup.personnage(d.team[role], characters[role], game.get('campaign_id'))
     return characters
 
 
@@ -862,7 +862,7 @@ def launch_new_host(d, body, what):
     status, view = d.start_paused('parcours', '/api/v1/onboarding/launch', body)
     if status != 200:
         raise Failed(f'{what} : HTTP {status}{reason(view)}')
-    d.cleanup.partie(d.team[d.games['parcours']['gm']], d.games['parcours']['session'])
+    d.cleanup.partie(d.team[d.games['parcours']['gm']], d.games['parcours']['session'], d.games['parcours']['campaign'])
     return view
 
 
@@ -902,7 +902,7 @@ def check_new_host(d):
     game = d.call(host, 'POST', 'hub', '/api/v1/onboarding/game', {'lang': 'fr'}, what='création de la partie')['game']
     d.team[host].forget()  # le jeton porte la nouvelle campagne
     d.games['parcours'] = new_host_game(game, {})
-    d.cleanup.partie(d.team[host], d.games['parcours']['session'])
+    d.cleanup.partie(d.team[host], d.games['parcours']['session'], d.games['parcours']['campaign'])
 
     def progress():
         return d.call(host, 'GET', 'hub', '/api/v1/onboarding', what='barre de progression')['game']['progress']
@@ -946,7 +946,7 @@ def check_two_clicks(d):
     if ctx['campaign_ref'] in {g.get('campaign') for g in d.games.values()}:
         raise Failed('la démo ouvre une vraie campagne du joueur')
     character = next(p['character_ref'] for p in ctx['participants'] if p.get('role') == 'player')
-    d.cleanup.personnage(d.team[role], character)
+    d.cleanup.personnage(d.team[role], character, ctx['campaign_ref'])
     d.games['demo'] = {'session': session, 'campaign': ctx['campaign_ref'], 'gm': role, 'players': [role],
                        'characters': {role: character}}
     d.note('partie', game='demo', pregen=pregen)

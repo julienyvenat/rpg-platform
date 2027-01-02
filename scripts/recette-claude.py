@@ -171,7 +171,7 @@ def play_game(team, universe, scenario, cleanup, *, sleep=time.sleep, clock=time
         'expected_players': len(players), 'lang': 'fr', 'scenario': {'id': 'codex:' + scenario, 'name': 'Le Phare des Brumes'}})
     expect(status, (200, 201), 'création de la partie')
     session, token = lobby['session_id'].split('/', 1)[1], lobby['join_url'].rsplit('/', 1)[1]
-    cleanup.partie(hote, session)
+    cleanup.partie(hote, session, lobby['campaign_id'])
     hote.forget()  # le jeton de l'hôte porte la nouvelle campagne
     characters = []
     for member, pregen in zip(players, PREGENS):
@@ -180,7 +180,7 @@ def play_game(team, universe, scenario, cleanup, *, sleep=time.sleep, clock=time
         status, seat = member.api('PUT', 'hub', f'/api/v1/games/{session}/seat', {'pregen': pregen})
         expect(status, (200,), f'siège de {member.name}')
         characters.append(seat['character_ref'])
-        cleanup.personnage(member, characters[-1])
+        cleanup.personnage(member, characters[-1], lobby['campaign_id'])
     if prepare is not None:
         prepare(players, lobby['campaign_id'], characters)
     status, started = hote.api('POST', 'hub', f'/api/v1/games/{session}/start')

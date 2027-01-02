@@ -422,9 +422,13 @@ barre (3 personnages sur 4, « Lancer la partie » refusé), puis le lancement u
 au-delà de 15 minutes (CDC, § 7). Une partie de la recette laissée ouverte par une exécution interrompue est d'abord
 lancée « quand même », pour clore l'assistant, puis le parcours est rejoué en entier ; toute autre partie de l'assistant
 de `preprod-hote` fait échouer l'étape sans être touchée. À la fin, même en échec, la démo
-clôt les parties au MJ humain qu'elle a lancées (celle-ci comprise) : laissées en pause, elles ralentiraient chaque
-démarrage suivant. Une partie qu'elle n'a pas lancée est mise en pause si elle gêne, jamais close.
-Chaque exécution laisse quatre personnages prêts aux joueurs. La préprod ne crée aucun compte
+termine les parties qu'elle a lancées, au MJ humain comme au MJ IA (séance close par le hub) : laissées ouvertes ou en
+pause, elles ralentiraient chaque démarrage suivant. Elle archive aussi les personnages que ses sièges ont créés (un
+prêt-à-jouer crée une fiche par place prise) : le joueur quitte la campagne, son MJ l'y réinvite et il archive sa fiche,
+seul moyen de lever le refus `character_assigned` par les routes publiques (`scripts/recette_nettoyage.py`, partagé avec
+`recette-claude.py` et `recette-fournisseurs.py`). Une partie ou une fiche qu'elle n'a pas créée est mise en pause si elle
+gêne, jamais touchée ; un refus de rangement est signalé sur la sortie d'erreur sans changer le verdict.
+La préprod ne crée aucun compte
 (`preprod verify`) : de l'inscription à l'assistant, c'est le test navigateur du hub
 (`tests/test_parcours_hote_browser.py`). Sur la pile locale : `admin` et `alice`, `bob`, `carol`, `dave` ; 9 s mesurées.
 

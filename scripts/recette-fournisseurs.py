@@ -239,7 +239,7 @@ def game(report, team, universe, scenario, cap, cleanup):
         'ai': {'mode': MODE, 'model': MODEL}})
     expect(status, (200, 201), 'création de la partie')
     session, token = lobby['session_id'].split('/', 1)[1], lobby['join_url'].rsplit('/', 1)[1]
-    cleanup.partie(hote, session)
+    cleanup.partie(hote, session, lobby['campaign_id'])
     hote.forget()
     characters = []
     for member, pregen in zip(players, claude.PREGENS):
@@ -248,7 +248,7 @@ def game(report, team, universe, scenario, cap, cleanup):
         status, seat = member.api('PUT', 'hub', f'/api/v1/games/{session}/seat', {'pregen': pregen})
         expect(status, (200,), f'siège de {member.name}')
         characters.append(seat['character_ref'])
-        cleanup.personnage(member, characters[-1])
+        cleanup.personnage(member, characters[-1], lobby['campaign_id'])
     status, _ = hote.browser('PUT', f'/api/v1/games/{session}/ai', {
         'mode': MODE, 'model': MODEL, 'provider_id': hote.sub,
         'fallback': [{'user_id': players[0].sub, 'mode': MODE, 'model': MODEL}]})
