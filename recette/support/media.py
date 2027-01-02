@@ -2,16 +2,34 @@
 
 `RECETTE_IMAGES_EN_ECHEC` (recette des messages d'erreur guidés) : chemin d'un fichier qui porte un nombre N ; les N
 prochaines images du fournisseur factice échouent (`provider_unavailable`), comme un fournisseur d'images en panne.
+
+Les portraits des joueurs (characters) ne passent que par un modèle OpenRouter approuvé et gratuit : ici, ce modèle est
+simulé sans réseau (`recette/gratuit` dans `MEDIA_OPENROUTER_FREE_IMAGE_MODELS`) et rend l'image du fournisseur factice, dont
+la couleur dépend de la consigne finale (une autre fiche donne une autre image).
 """
 import os
 import sys
+from decimal import Decimal
 from pathlib import Path
 
 import uvicorn
 from rpg_media.api.app import create_app
 from rpg_media.core.membership import HubMembership
 from rpg_media.core.observability import LOG_CONFIG
-from rpg_media.providers.images import FakeImageProvider, ProviderError
+from rpg_media.providers.images import FakeImageProvider, ImageResult, OpenRouterImageProvider, ProviderError
+
+
+async def free_model_validated(self):
+    return ["image"]
+
+
+async def free_model_generated(self, request):
+    result = await FakeImageProvider().generate(request)
+    return ImageResult(result.content, result.mime, self.name, self.model, Decimal("0"))
+
+
+OpenRouterImageProvider.validate_free_model = free_model_validated
+OpenRouterImageProvider.generate = free_model_generated
 
 failures = os.environ.get("RECETTE_IMAGES_EN_ECHEC")
 if failures:

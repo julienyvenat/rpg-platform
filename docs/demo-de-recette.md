@@ -401,6 +401,17 @@ DC-17). Vérifiés sur la vraie pile locale seulement, par `recette/test_cartes_
 carte reçue en cours de partie qui n'arrive qu'à la séance suivante, le navigateur du joueur, le balayage de tous les
 messages (`docs/recette-cartes-3d.md`). La démo dure toujours 35 minutes : `vision` passe de 2 à 1 minute.
 
+**Direction artistique par univers** (passage `direction-artistique`, YVE-257, CDC Direction artistique par univers, lot 7 ;
+recette : `docs/recette-direction-artistique.md`). Chaque exécution crée un univers de test `demo-<12 hex>` par `createur`, avec
+un PNJ, sans générer aucune image (aucun coût). Deux étapes : `direction-artistique-fiche` (la fiche de style se règle : l'accent
+cyan demandé, trop proche d'une couleur de sens, est corrigé et le thème de l'interface le porte avec la police Tektur ; une
+précision de style sur le PNJ ; `ami`, sans rôle dans l'univers, reçoit 404 pour la fiche et la précision) et
+`direction-artistique-changement` (fiche en révision 2 : l'écran des images la suit, « Tout regénérer » ne relance rien sans
+image au style précédent, un identifiant hors liste est refusé). Vérifiés sur la vraie pile locale seulement, par
+`recette/test_direction_artistique.py` : les consignes des deux univers, la planche de l'architecte, les relances choisies, les
+portraits des joueurs, les interfaces des deux parties dans le navigateur et le balayage des fuites. La démo dure toujours
+35 minutes : `arrivee` passe de 4 à 3 minutes (paquet du codex).
+
 ## Nouvel hôte de bout en bout (lot 7)
 
 L'étape `arrivee-nouvel-hote` joue le parcours de l'hôte du hub (`docs/onboarding.md` du hub, lots 3 et 6) avant la

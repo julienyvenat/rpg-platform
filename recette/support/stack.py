@@ -261,7 +261,9 @@ class Stack:
                         "CHARACTERS_CODEX_TOKEN_FILE": str(members / "characters-codex.token"),
                         # Comme en production : jetons émis et renouvelés par characters (campagne neuve de la démo).
                         "CHARACTERS_HUB_SECRET_FILE": str(members / "characters.secret"),
-                        "CHARACTERS_RULES_TRANSPORT": "rest", "CHARACTERS_UI_ORIGIN": urls["characters"]})
+                        "CHARACTERS_RULES_TRANSPORT": "rest", "CHARACTERS_UI_ORIGIN": urls["characters"],
+                        # Portraits des joueurs au style de l'univers (direction artistique, lot 5).
+                        "CHARACTERS_MEDIA_ORIGIN": urls["media"], "CHARACTERS_PORTRAIT_GENERATION_ENABLED": "true"})
         catalog = self.tmp / "sounds"
         catalog.mkdir()
         for index, sound in enumerate(self.sounds):
@@ -271,7 +273,10 @@ class Stack:
             "MEDIA_DATABASE_URL": "sqlite:///" + str(self.tmp / "media.sqlite"),
             "MEDIA_HUB_TOKEN_FILE": str(members / "media.token"), "MEDIA_JWKS_FILE": str(self.tmp / "hub-jwks.json"),
             # rpg-media exige une URL https même quand il lit le fichier JWKS (non utilisée)
-            "MEDIA_JWKS_URL": "https://hub.invalid/.well-known/jwks.json", "MEDIA_SOUND_CATALOG_DIR": str(catalog)})
+            "MEDIA_JWKS_URL": "https://hub.invalid/.well-known/jwks.json", "MEDIA_SOUND_CATALOG_DIR": str(catalog),
+            # Fiche de direction artistique lue au codex avec le secret du membre media (lot 1), comme en production.
+            "MEDIA_HUB_SECRET_FILE": str(members / "media.secret"), "MEDIA_CODEX_ORIGIN": urls["codex"],
+            "MEDIA_OPENROUTER_FREE_IMAGE_MODELS": "recette/gratuit", "OPENROUTER_API_KEY": "recette-sans-reseau"})
         self._wait("characters")
         self._wait("media")
         self._spawn("table", ["-m", "rpg_table.cli", "serve", "--port", str(ports["table"])], {
@@ -324,15 +329,17 @@ class Stack:
                 cwd=str(self.tmp / "gm-agents"), env=base | self.gm_env, stdout=log, stderr=log, stdin=subprocess.DEVNULL,
                 start_new_session=True)
 
-    def identities(self, universe: str) -> dict:
-        """Un passage de `rpg-gm-agents identities` : portraits, voix et images de lieux de la liste de tâches."""
+    def identities(self, universe: str, until_done: bool = False) -> dict:
+        """Un passage de `rpg-gm-agents identities` : portraits, voix et images de lieux de la liste de tâches ;
+        `until_done` : jusqu'à ce que la file de l'univers soit vide (planche de référence de l'architecte comprise)."""
         run = subprocess.run([str(python("gm-agents")), "-m", "rpg_gm_agents.cli", "identities", "--universe", universe,
-                              "--limit", "50"], capture_output=True, text=True, cwd=str(self.tmp / "gm-agents"), timeout=300,
+                              "--limit", "50", *(["--until-done", "--interval", "1"] if until_done else [])],
+                             capture_output=True, text=True, cwd=str(self.tmp / "gm-agents"), timeout=600,
                              env={k: v for k, v in os.environ.items() if not k.startswith(("PYTHONPATH", "VIRTUAL_ENV"))}
                              | self.gm_env | {"GM_AGENTS_DATABASE_URL": "sqlite:///" + str(self.tmp / "identities.sqlite")})
         if run.returncode not in (0, 1):
             raise RuntimeError("rpg-gm-agents identities : " + (run.stdout + run.stderr)[-1500:])
-        return json.loads(run.stdout)
+        return json.loads(run.stdout.strip().splitlines()[-1])  # `--until-done` : un document par passage
 
     # ---- HTTP ----
     def api(self, service: str, method: str, path: str, token: str, *, expect=(200, 201), **kw) -> httpx.Response:

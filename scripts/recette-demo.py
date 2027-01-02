@@ -6059,6 +6059,73 @@ SETUPS['observateur'] = setup_observers
 SETUPS['musique'] = setup_music
 SETUPS['cartes3d'] = setup_maps3d
 
+# ------------------------------------------------------------------------------------------------ direction artistique (lot 7)
+# CDC « Direction artistique par univers » : univers de test `demo-<12 hex>` créé par `createur` à chaque exécution, avec
+# un PNJ. Aucune image n'est générée ici (aucun coût) : les rendus, les jobs d'images, les portraits des joueurs et les
+# interfaces des deux parties sont vérifiés sur la vraie pile locale par recette/test_direction_artistique.py.
+ART_SHEET = {'images': {'style': {'fr': 'Science-fiction cyan, chrome poli', 'en': 'Cyan science fiction, polished chrome'},
+                        'palette': ['#0e7490', '#67e8f9'], 'avoid': {'fr': 'Pierre et vitraux', 'en': 'Stone and stained glass'}},
+             'interface': {'accent': '#22d3ee', 'title_font': 'Tektur'},
+             'gm_notes': {'fr': 'SOUTE-DU-RESEAU-5530 : l’IA de la station ment', 'en': 'SOUTE-DU-RESEAU-5530: the station AI lies'}}
+
+
+def setup_art_direction(d):
+    slug = 'demo-' + uuid4().hex[:12]
+    d.call('createur', 'POST', 'codex', '/api/v1/universes', {
+        'id': 'universe/' + slug, 'owner_sub': d.team['createur'].sub, 'edition_id': preprod.EDITION,
+        'name': _fr('Cyanide Station'), 'description': _fr('Univers de test de la direction artistique.')}, what='univers de style')
+    d.team['createur'].forget()  # le nouveau jeton porte l'univers créé
+    d.call('createur', 'POST', 'codex', f'/api/v1/universes/{slug}/entities', {
+        'id': 'npc/gardien', 'universe_id': 'universe/' + slug, 'type': 'npc', 'name': _fr('Gardien'),
+        'body': _fr('Un gardien méfiant.'), 'data': {}, 'visibility': 'gm'}, what='PNJ de l’univers de style')
+    d.games['art'] = {'slug': slug}
+
+
+def check_art_sheet(d):
+    """DAU-1, DAU-17 à DAU-19, DAU-12 (§ 14) : la fiche se règle, l'accent trop proche d'une couleur de sens est corrigé ;
+    une précision de style s'écrit sur un PNJ ; un compte sans rôle dans l'univers n'en lit ni la fiche ni la précision."""
+    base = f"/api/v1/universes/{d.games['art']['slug']}"
+    written = d.call('createur', 'PUT', 'codex', f'{base}/art-direction', ART_SHEET, what='fiche de style')
+    accent = (written.get('adjusted') or {}).get('accent') or {}
+    theme = d.call('createur', 'GET', 'codex', f'{base}/art-direction/theme', what='thème de l’interface')['theme'] or {}
+    if written.get('revision') != 1 or not accent.get('applied') or accent['applied'] == accent.get('requested'):
+        raise Failed(f'accent : demandé {accent.get("requested")}, gardé {accent.get("applied")}, révision {written.get("revision")}')
+    if theme.get('accent') != accent['applied'] or theme.get('title_font') != 'Tektur':
+        raise Failed(f'thème : accent {theme.get("accent")}, police {theme.get("title_font")}')
+    precision = d.call('createur', 'PUT', 'codex', f'{base}/style-precisions/npc/gardien', {
+        'mode': 'complete', 'text': _fr('Armure rouillée, visage couvert de cendres')}, what='précision de style du PNJ')
+    status, stranger = d.team['ami'].api('GET', 'codex', f'{base}/art-direction')
+    status_precision, _ = d.team['ami'].api('GET', 'codex', f'{base}/style-precisions/npc/gardien')
+    if status != 404 or status_precision != 404 or 'SOUTE-DU-RESEAU' in json.dumps(stranger):
+        raise Failed(f'compte sans rôle : fiche {status}, précision {status_precision}')
+    d.games['art']['revision'] = written['revision']
+    return (f'fiche réglée (révision 1) : accent cyan demandé {accent["requested"]}, gardé {accent["applied"]} (trop proche de '
+            f'la couleur de sens), police Tektur ; précision de style du gardien ({precision.get("mode")}) ; un compte sans rôle '
+            'reçoit 404 pour la fiche et la précision')
+
+
+def check_art_change(d):
+    """DAU-13 à DAU-15 (§ 14) : après un changement de fiche, l'écran des images suit la nouvelle révision ; rien ne part
+    sans choix : ni « Tout regénérer » sans image, ni un identifiant hors liste."""
+    g = d.games['art']
+    if 'revision' not in g:
+        raise Failed('dépend de l’étape « fiche de style » (fiche absente)')
+    base = f"/api/v1/universes/{g['slug']}"
+    renewed = ART_SHEET | {'images': ART_SHEET['images'] | {'style': _fr('Aquarelle pâle, lavis et lumière d’aube')},
+                           'expected_revision': g['revision']}
+    if d.call('createur', 'PUT', 'codex', f'{base}/art-direction', renewed, what='fiche changée')['revision'] != 2:
+        raise Failed('la révision de la fiche n’est pas passée à 2')
+    listing = d.call('createur', 'GET', 'codex', f'{base}/art-direction/images', what='images de l’univers')
+    every = d.call('createur', 'POST', 'codex', f'{base}/art-direction/regenerate', {'all_previous': True}, what='Tout regénérer')
+    status, _ = d.team['createur'].api('POST', 'codex', f'{base}/art-direction/regenerate', {'ids': ['portrait:character/x']})
+    if listing.get('revision') != 2 or every.get('launched') or status != 422:
+        raise Failed(f'images : révision {listing.get("revision")}, relancées {every.get("launched")}, identifiant inconnu {status}')
+    return ('fiche en révision 2 : l’écran des images la suit ; « Tout regénérer » ne relance rien quand aucune image n’est au '
+            'style précédent ; un identifiant hors liste (portrait de joueur) est refusé (422)')
+
+
+SETUPS['art'] = setup_art_direction
+
 # Étape de la liste de contrôle -> (mise en place, partie dont l'écran est capturé, vérification).
 CHECKS = {
     'musique-generee-ecoute': ('musique', 'musique', check_music_listen),
@@ -6180,6 +6247,8 @@ CHECKS = {
     'cartes-3d-crypte': ('cartes3d', 'cartes3d', check_maps3d_crypt),
     'cartes-3d-clairiere': ('cartes3d', 'cartes3d', check_maps3d_region),
     'cartes-3d-table': ('cartes3d', 'cartes3d', check_maps3d_table),
+    'direction-artistique-fiche': ('art', 'art', check_art_sheet),
+    'direction-artistique-changement': ('art', 'art', check_art_change),
 }
 
 

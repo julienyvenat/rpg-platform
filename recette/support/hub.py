@@ -58,10 +58,13 @@ CLIENTS = {
               "rpg-rules": ["rules:read"], "rpg-gm-agents": ["gm-agents:run"]},
 }
 MEMBERS = {
-    "characters": {"rpg-hub": ["hub:membership", "hub:read"], "rpg-codex": ["codex:read"]},
+    # media:read et media:generate : portraits des joueurs (direction artistique, lot 5), comme en production.
+    "characters": {"rpg-hub": ["hub:membership", "hub:read"], "rpg-codex": ["codex:read"],
+                   "rpg-media": ["media:read", "media:generate"]},
     # media:generate : cartes générées du codex (univers par chat, lot 6), comme en production (docs/deployment.md).
     "codex": {"rpg-hub": ["hub:membership"], "rpg-media": ["media:read", "media:prepare", "media:generate"]},
-    "media": {"rpg-hub": ["hub:membership"]},
+    # codex:read : media lit la fiche de direction artistique de l'univers à chaque image (lot 1), comme en production.
+    "media": {"rpg-hub": ["hub:membership"], "rpg-codex": ["codex:read"]},
 }
 secrets = {name: issuer.register_service(admin.id, cookies["admin"], name, grants, {}) for name, grants in CLIENTS.items()}
 secrets |= {name: issuer.register_service(admin.id, cookies["admin"], name, grants, {}, True)
@@ -99,7 +102,7 @@ def membership_files():
                               lambda: issuer.service_token("characters", secrets["characters"], "rpg-codex", ["codex:read"]))
     if fresh or not (members / "characters-codex.token").exists():
         write(members / "characters-codex.token", token)
-    for name in ("table", "codex", "characters"):
+    for name in ("table", "codex", "characters", "media"):
         write(members / f"{name}.secret", secrets[name])
 
 
