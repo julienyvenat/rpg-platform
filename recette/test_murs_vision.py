@@ -253,11 +253,16 @@ def doors(value):
 
 
 def keys(value, found=None):
-    """Toutes les clés d'un document JSON, à toute profondeur."""
+    """Toutes les clés d'un document JSON, à toute profondeur.
+
+    Un jet (`hidden_roll_id`) porte un `secret` booléen public : la demande du MJ est secrète, le joueur le voit et
+    ne verra pas le résultat (rpg-table, `PUBLIC_REQUESTED`). Ce n'est pas le `secret` d'un mur ou d'une porte."""
     found = set() if found is None else found
     if isinstance(value, dict):
+        roll = "hidden_roll_id" in value
         for key, item in value.items():
-            found.add(key)
+            if not (roll and key == "secret"):
+                found.add(key)
             keys(item, found)
     elif isinstance(value, list):
         for item in value:
@@ -283,6 +288,16 @@ def no_gm_data(label, value):
     """Rien de ce qui est réservé au MJ : ni murs, ni secret, ni difficulté, ni sens, ni repérage."""
     assert not GM_KEYS & keys(value), (label, sorted(GM_KEYS & keys(value)))
     assert not walls_lists(value), (label, "liste de murs")
+
+
+def test_0_le_controle_de_fuites_distingue_le_secret_d_un_jet_de_celui_d_un_mur():
+    roll = {"type": "hidden_roll.updated", "hidden_roll": {"hidden_roll_id": "h1", "kind": "requested", "secret": True}}
+    no_gm_data("jet secret demandé", roll)
+    for leak in ({"walls": [{"id": "d3", "secret": True}]}, {"vision": {"doors": [{"id": "d3", "secret": True}]}},
+                 {"hidden_roll": {"hidden_roll_id": "h1", "walls": [{"secret": True}]}},
+                 {"hidden_roll": {"hidden_roll_id": "h1", "door": {"secret": True}}}):
+        with pytest.raises(AssertionError):
+            no_gm_data("fuite", leak)
 
 
 def never_named(label, value, *names):
