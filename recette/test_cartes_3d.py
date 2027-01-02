@@ -423,7 +423,7 @@ def test_5_la_porte_secrete_n_existe_pour_aucun_joueur_avant_sa_decouverte(stack
     # Le mur du codex, lu par un joueur, ne dit rien de la porte secrète (l'IA et la table la gardent).
     seen = codex(stack, "GET", "/maps/crypte", user="alice", params={"campaign_ref": state["campaign"]}).json()
     assert not {"walls", "lights", "elevation_zones"} & set(seen), sorted(seen)
-    assert "door:secrete" not in json.dumps(seen["scene3d"]["layers"]) and "door.secrete" not in json.dumps(seen["scene3d"])
+    assert "layers" not in seen["scene3d"] and "door.secrete" not in json.dumps(seen["scene3d"]), seen["scene3d"]
     # Dans un vrai navigateur : le téléphone d'alice et le PC du MJ. La page du joueur montre l'image de la nuit et les calques
     # qu'il connaît, ni la porte secrète, ni le piège ou le trésor du MJ, ni dans ses messages WebSocket.
     sync_api = pytest.importorskip("playwright.sync_api")
@@ -514,8 +514,14 @@ def test_7_aucune_scene_aucun_calque_du_mj_aucun_secret_n_a_quitte_le_serveur(st
         found = codex(stack, "GET", f"/maps/crypte/files/{path}", user="alice", params={"campaign_ref": state["campaign"]},
                       expect=None)
         assert found.status_code in (404, 422), (path, found.status_code)
-    assert codex(stack, "GET", "/maps/crypte/files/ambiances/nuit.webp", user="alice",
-                 params={"campaign_ref": state["campaign"]}).status_code == 200
+    # L'image de base complète montre la chambre derrière le mur est et tout le non-exploré : un joueur ne la reçoit que de la
+    # table, brouillard noirci (test 5), jamais brute du codex ni par la carte du monde de la table (YVE-563).
+    for path in ("files/ambiances/nuit.webp", "files/ambiances/jour.webp", "files/calques/nuit/door.entree.closed.png", "image"):
+        found = codex(stack, "GET", f"/maps/crypte/{path}", user="alice", params={"campaign_ref": state["campaign"]}, expect=None)
+        assert found.status_code == 404, (path, found.status_code)
+    for user, extra in (("alice", ""), ("admin", "?view=tv")):  # le joueur, et la télé (vue publique du MJ)
+        found = table(stack, user, "GET", "/world-map/crypte/image" + extra, expect=None)
+        assert found.status_code == 404, (user, found.status_code)
     assert codex(stack, "GET", "/maps/crypte/files/scene.blend").status_code == 200  # le créateur et le MJ la lisent
     tool = mcp(stack, "alice", "get_map", {"universe_id": UNIVERSE, "map_id": MAP, "campaign_ref": state["campaign"]})
     assert "scene.blend" not in json.dumps(tool) and "controle.png" not in json.dumps(tool) and "piege" not in json.dumps(tool), tool

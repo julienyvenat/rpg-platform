@@ -15,10 +15,13 @@ Un dossier, ou une archive `.zip` de ce dossier, avec `carte.json` à la racine 
 | Chemin | Contenu | Qui le reçoit |
 |---|---|---|
 | `carte.json` | manifeste, ci-dessous | codex |
-| `ambiances/<ambiance>.webp` | image complète vue du dessus, une par ambiance (DC-4) | tous, image de base |
-| `calques/<ambiance>/<type>.<id>[.<état>].png` | calque RGBA découpé sur l'emprise d'un élément, un par état et par ambiance (DC-5) | selon `visibility` et l'état (DC-18, DC-19) |
+| `ambiances/<ambiance>.webp` | image complète vue du dessus, une par ambiance (DC-4) | codex, MJ, table ; un joueur seulement par la table, non-exploré noirci |
+| `calques/<ambiance>/<type>.<id>[.<état>].png` | calque RGBA découpé sur l'emprise d'un élément, un par état et par ambiance (DC-5) | codex, MJ, table ; un joueur seulement par la table, selon `visibility`, l'état et sa vue (DC-18, DC-19) |
 | `scene.blend` | scène 3D, textures emballées (DC-3) | MJ et créateur seulement (DC-20) |
 | `controle.png` | rendu de contrôle : tout, éléments MJ compris, avec grille, murs, portes et lumières tracés | MJ et créateur seulement |
+
+Le codex ne sert aucun de ces fichiers à un joueur (YVE-563) : l'image de base montre la pièce derrière une porte secrète et
+tout ce qui n'est pas encore exploré ; seule la table, qui tient le brouillard, sait ce qu'il peut en voir.
 
 Aucun autre fichier : l'archive du kit ne contient que les fichiers listés dans `carte.json`. Le receveur refuse un
 chemin absolu, un chemin avec `..`, un fichier non listé ou un sha256 faux.
