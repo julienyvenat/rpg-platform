@@ -301,3 +301,51 @@ def test_la_recette_des_fournisseurs_range_sa_partie_et_ses_fiches_meme_quand_el
     assert ('hote', 'PATCH', 'hub', '/api/v1/sessions/s1') in log
     assert [c[3] for c in log if c[1] == 'DELETE'] == ['/api/v1/characters/c-joueur1', '/api/v1/characters/c-joueur2']
     assert [c[0] for c in log if c[1] == 'DELETE'] == ['joueur1', 'joueur2']  # chacun archive la fiche qu'il possède
+
+
+@pytest.mark.parametrize('fails', [False, True])
+def test_run_local_range_sa_partie_et_ses_fiches_aussi_quand_la_recette_echoue(tmp_path, monkeypatch, fails):
+    """Le branchement de `terminer()` dans les `finally` de run_local : retiré, ce test échoue."""
+    sys.path.insert(0, str(ROOT / 'recette'))
+    import support.stack as stack_module
+    log = []
+
+    class FakeStack:
+        logs = {}
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def start(self):
+            return self
+
+        def stop(self):
+            pass
+
+    def game(report, team, universe, scenario, cap, rangement):
+        rangement.partie(team['hote'], 'session/s1', 'campaign/c1')
+        for role in ('joueur1', 'joueur2'):
+            rangement.personnage(team[role], 'characters:character/c-' + role, 'campaign/c1')
+        return 's1', {}
+
+    def play(*args, **kwargs):
+        if fails:
+            raise RuntimeError('tour refusé')
+        return []
+
+    monkeypatch.setattr(stack_module, 'Stack', FakeStack)
+    monkeypatch.setattr(stack_module, 'missing_reason', lambda: None)
+    monkeypatch.setattr(rf, 'LocalMember', lambda stack, user, recorded: SeatingMember(user, log))
+    monkeypatch.setattr(rf.claude, 'LOCAL_USERS', {'hote': 'hote', 'joueur1': 'joueur1', 'joueur2': 'joueur2'})
+    monkeypatch.setattr(rf.preprod, 'demo_package', lambda member: {'universe': {'id': 'universe/demo'}, 'scenario': 'x'})
+    monkeypatch.setattr(rf.preprod, 'seed_universe', lambda *args: 'universe/demo')
+    for name, fake in {'keys': lambda *a: None, 'game': game, 'play': play, 'costs': lambda *a: 0,
+                       'cleanup': lambda *a, **k: None, 'close': lambda *a: None}.items():
+        monkeypatch.setattr(rf, name, fake)
+    if fails:
+        with pytest.raises(RuntimeError, match='tour refusé'):
+            rf.run_local(rf.Report(), KEY, 1.0, tmp_path)
+    else:
+        rf.run_local(rf.Report(), KEY, 1.0, tmp_path)
+    assert ('hote', 'PATCH', 'hub', '/api/v1/sessions/s1') in log
+    assert [c[3] for c in log if c[1] == 'DELETE'] == ['/api/v1/characters/c-joueur1', '/api/v1/characters/c-joueur2']

@@ -95,3 +95,53 @@ def test_un_refus_du_hub_a_la_reinvitation_est_signale_avec_sa_cause(capsys):
     nettoyage.personnage(Member(world, 'alice'), 'characters:character/sheet-a', 'c1')
     nettoyage.terminer()
     assert 'réinvitation du joueur : HTTP 403 (not_gm)' in capsys.readouterr().err and world.archived == []
+
+
+def test_une_fiche_dont_le_proprietaire_a_ete_retire_de_la_campagne_est_archivee_apres_sa_reinvitation():
+    """Deuxième partie de `check_one_active_game` : le joueur est retiré de la campagne avant la fin de la recette."""
+    world = World()
+    world.member.discard('alice')
+    world.assigned.pop('c1')
+    nettoyage = rn.Nettoyage()
+    nettoyage.partie(Member(world, 'mj'), 's1', 'c1')
+    nettoyage.personnage(Member(world, 'alice'), 'characters:character/sheet-a', 'c1')
+    nettoyage.terminer()
+    assert world.archived == ['sheet-a'] and world.member == {'alice'}
+
+
+def test_un_404_sans_campagne_connue_est_signale(capsys):
+    world = World()
+    world.member.discard('alice')
+    nettoyage = rn.Nettoyage()
+    nettoyage.personnage(Member(world, 'alice'), 'characters:character/sheet-a')
+    nettoyage.terminer()
+    assert 'lecture de la fiche : HTTP 404' in capsys.readouterr().err and world.archived == []
+
+
+def test_une_fiche_archivee_par_l_execution_n_est_pas_signalee_a_la_seconde_lecture(capsys):
+    world = World()
+    world.assigned.pop('c1')
+    nettoyage = rn.Nettoyage()
+    alice = Member(world, 'alice')
+    nettoyage.partie(Member(world, 'mj'), 's1', 'c1')
+    nettoyage.personnage(alice, 'characters:character/sheet-a', 'c1')
+    nettoyage.personnage(alice, 'characters:character/sheet-a', 'c1')  # enregistrée deux fois
+    world.member.discard('alice')  # après la première archive, la seconde lecture répond 404
+    route = world.route
+    world.route = lambda who, method, service, path, body: (
+        (404, {'error': {'code': 'not_found'}}) if service == 'characters' and world.archived else route(who, method, service, path, body))
+    world.member.add('alice')
+    nettoyage.terminer()
+    assert world.archived == ['sheet-a'] and capsys.readouterr().err == ''
+
+
+def test_un_depart_sans_retour_dit_l_etat_laisse(capsys):
+    world = World()
+    route = world.route
+    world.route = lambda who, method, service, path, body: (
+        (403, {'error': {'code': 'forbidden'}}) if path.endswith('/invitations') else route(who, method, service, path, body))
+    nettoyage = rn.Nettoyage()
+    nettoyage.partie(Member(world, 'mj'), 's1', 'c1')
+    nettoyage.personnage(Member(world, 'alice'), 'characters:character/sheet-a', 'c1')
+    nettoyage.terminer()
+    assert 'joueur alice retiré de la campagne c1, non réinvité : réinvitation du joueur : HTTP 403' in capsys.readouterr().err

@@ -946,7 +946,6 @@ def check_two_clicks(d):
     if ctx['campaign_ref'] in {g.get('campaign') for g in d.games.values()}:
         raise Failed('la démo ouvre une vraie campagne du joueur')
     character = next(p['character_ref'] for p in ctx['participants'] if p.get('role') == 'player')
-    d.cleanup.personnage(d.team[role], character, ctx['campaign_ref'])
     d.games['demo'] = {'session': session, 'campaign': ctx['campaign_ref'], 'gm': role, 'players': [role],
                        'characters': {role: character}}
     d.note('partie', game='demo', pregen=pregen)

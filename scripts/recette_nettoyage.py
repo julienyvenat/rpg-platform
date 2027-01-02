@@ -7,7 +7,8 @@ publique seulement (séance close par le hub, fiche archivée par rpg-characters
 Le hub garde la fiche affectée au joueur de la campagne et rpg-characters refuse alors de l'archiver
 (`character_assigned`) ; hors de la campagne, la fiche n'est plus accessible à son propriétaire. Le joueur quitte donc la
 campagne de la partie (le hub libère l'affectation), son MJ l'y réinvite, il accepte sans prendre de siège, puis archive,
-le tout par les routes publiques du hub. Un refus est signalé sur la sortie d'erreur, sans changer le verdict de la recette.
+le tout par les routes publiques du hub ; une fiche devenue inaccessible (joueur retiré de la campagne pendant la recette)
+suit le même retour. Un refus est signalé sur la sortie d'erreur, sans changer le verdict de la recette.
 """
 import sys
 from uuid import uuid4
@@ -26,6 +27,7 @@ class Nettoyage:
     def __init__(self, err=None):
         self.err = err
         self.sessions, self.characters = [], []  # (compte, séance) et (compte, fiche, campagne), dans l'ordre de création
+        self.archived = set()  # fiches archivées par cette exécution
         self.masters = {}  # campagne -> compte du MJ qui l'a créée
 
     def partie(self, member, session, campaign=None):
@@ -74,38 +76,49 @@ class Nettoyage:
         if status != 200:
             raise RuntimeError(f'clôture de la séance : HTTP {status}{cause(value)}')
 
-    @classmethod
-    def archive(cls, member, ref, master=None, campaign=None):
+    def archive(self, member, ref, master=None, campaign=None):
         path = '/api/v1/characters/' + ref.rsplit('/', 1)[1]
         status, sheet = member.api('GET', 'characters', path)
-        if status == 404:  # déjà archivée ou absente
+        if status == 404 and ref in self.archived:  # archivée plus tôt par cette exécution
             return
+        if status == 404 and master and campaign:  # propriétaire hors de la campagne : la fiche lui est fermée
+            self.rejoin(member, master, campaign)
+            status, sheet = member.api('GET', 'characters', path)
         if status != 200:
             raise RuntimeError(f'lecture de la fiche : HTTP {status}')
-        status, value = cls.delete(member, path, sheet['version'])
+        status, value = self.delete(member, path, sheet['version'])
         if status == 409 and master and campaign and 'character_assigned' in cause(value):
-            cls.unassign(member, master, campaign)
-            status, value = cls.delete(member, path, sheet['version'])
+            self.leave(member, campaign)
+            self.rejoin(member, master, campaign, left=True)
+            status, value = self.delete(member, path, sheet['version'])
         if status not in (200, 204):
             raise RuntimeError(f'archivage : HTTP {status}{cause(value)}')
+        self.archived.add(ref)
 
     @staticmethod
     def delete(member, path, version):
         return member.api('DELETE', 'characters', path, {'expected_version': version, 'operation_id': str(uuid4())})
 
     @staticmethod
-    def unassign(member, master, campaign):
-        """Le joueur quitte la campagne (affectation libérée), son MJ l'y réinvite, il accepte : membre sans fiche."""
+    def leave(member, campaign):
+        """Le joueur quitte la campagne : le hub libère l'affectation de sa fiche."""
         member.forget()  # les jetons portent la campagne et ses membres
-        master.forget()
         status, value = member.api('DELETE', 'hub', f"/api/v1/campaigns/{campaign}/members/"
                                                     f"{str(member.sub).removeprefix('user/')}")
         if status != 200:
             raise RuntimeError(f'départ de la campagne : HTTP {status}{cause(value)}')
+
+    @staticmethod
+    def rejoin(member, master, campaign, left=False):
+        """Son MJ réinvite le joueur, il accepte : membre sans fiche. `left` : il vient de quitter la campagne, un refus
+        dit l'état laissé."""
+        who = str(member.sub).removeprefix('user/')
+        left_behind = f'joueur {who} retiré de la campagne {campaign}, non réinvité : ' if left else ''
+        master.forget()
         status, invitation = master.api('POST', 'hub', f'/api/v1/campaigns/{campaign}/invitations')
         if status != 201:
-            raise RuntimeError(f'réinvitation du joueur : HTTP {status}{cause(invitation)}')
+            raise RuntimeError(f'{left_behind}réinvitation du joueur : HTTP {status}{cause(invitation)}')
         status, value = member.api('POST', 'hub', '/api/v1/campaign-invitations/accept', {'token': invitation['token']})
         if status != 200:
-            raise RuntimeError(f'retour dans la campagne : HTTP {status}{cause(value)}')
+            raise RuntimeError(f'{left_behind}retour dans la campagne : HTTP {status}{cause(value)}')
         member.forget()

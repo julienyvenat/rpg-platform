@@ -428,6 +428,9 @@ prêt-à-jouer crée une fiche par place prise) : le joueur quitte la campagne, 
 seul moyen de lever le refus `character_assigned` par les routes publiques (`scripts/recette_nettoyage.py`, partagé avec
 `recette-claude.py` et `recette-fournisseurs.py`). Une partie ou une fiche qu'elle n'a pas créée est mise en pause si elle
 gêne, jamais touchée ; un refus de rangement est signalé sur la sortie d'erreur sans changer le verdict.
+Limites connues : la deuxième partie de `check_one_active_game` reste `open` (le hub ne clôt que `running → closed`),
+seule sa fiche est archivée ; la partie de la démo en deux clics relève du hub, son personnage n'est pas rangé par la
+recette (il serait de toute façon refusé : `character_engaged`).
 La préprod ne crée aucun compte
 (`preprod verify`) : de l'inscription à l'assistant, c'est le test navigateur du hub
 (`tests/test_parcours_hote_browser.py`). Sur la pile locale : `admin` et `alice`, `bob`, `carol`, `dave` ; 9 s mesurées.
