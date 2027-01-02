@@ -386,6 +386,21 @@ Vérifiés sur la vraie pile locale seulement, par `recette/test_partage_univers
 résumé pour les MJ), la WebSocket de la table trame par trame, la recherche et le MCP du codex, l'édition simultanée
 (modification reçue par l'autre éditeur en moins d'une seconde, présence).
 
+**Cartes 3D** (passage `cartes-3d`, YVE-532, CDC Décors et cartes de combat en 3D, lot 5 ; contrats :
+`docs/paquet-carte-3d.md`, `docs/maps-3d.md` de rpg-codex et de rpg-table). Chaque exécution crée un univers de test
+`demo-<12 hex>` (motif admis par `preprod verify`) par `createur`, avec deux scènes à rencontre sans carte : la crypte et
+la chapelle. Quatre étapes dans l'ordre : `cartes-3d-secours` (les deux lieux sont des cartes à construire, la préparation
+écrit une carte 2D de secours avant la scène), `cartes-3d-crypte` (le paquet de la crypte, construit par le kit sous Blender
+et rangé dans `recette/fixtures/`, remplace la carte de secours : 13 murs dont 2 portes, une secrète, 2 lumières, aucun
+contrôle en défaut ; la chapelle reste en 2D), `cartes-3d-clairiere` (la vallée est la carte de région ; la clairière
+découpée a une emprise cohérente avec sa grille ; une emprise doublée est signalée sans bloquer), `cartes-3d-table` (partie
+au MJ humain de `createur` avec `ami` : la nuit affiche l'ambiance nuit, jour et crépuscule suivent l'horloge ; la porte
+secrète n'arrive au joueur qu'à sa découverte ; ni scène 3D, ni rendu de contrôle, ni piège ou trésor du MJ, ni le lien de la
+clairière avec la région). Les étapes 3 et 4 dépendent des précédentes (la carte doit exister avant le lancement de la partie,
+DC-17). Vérifiés sur la vraie pile locale seulement, par `recette/test_cartes_3d.py` : l'adresse d'envoi à usage unique, la
+carte reçue en cours de partie qui n'arrive qu'à la séance suivante, le navigateur du joueur, le balayage de tous les
+messages (`docs/recette-cartes-3d.md`). La démo dure toujours 35 minutes : `vision` passe de 2 à 1 minute.
+
 ## Nouvel hôte de bout en bout (lot 7)
 
 L'étape `arrivee-nouvel-hote` joue le parcours de l'hôte du hub (`docs/onboarding.md` du hub, lots 3 et 6) avant la

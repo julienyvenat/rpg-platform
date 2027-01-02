@@ -33,7 +33,7 @@ DEMO = {'scenario': 'scenario/phare-des-brumes',
                                'inventaire-de-groupe', 'vision', 'hauteur', 'xp', 'fin', 'tables-aleatoires', 'carnet',
                                'exports-pdf', 'jets-un-clic', 'carte-du-monde', 'ecran-salle', 'observateur', 'musique-generee',
                                'chat-vocal', 'saisie-vocale', 'dessin', 'acces-rapide', 'systemes-de-regles', 'partage-univers',
-                               'pupitre')]}
+                               'cartes-3d', 'pupitre')]}
 
 
 def demo(**kw):
