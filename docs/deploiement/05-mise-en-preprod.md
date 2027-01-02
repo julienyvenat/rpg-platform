@@ -170,6 +170,15 @@ s'arrêter et le signaler, ne pas contourner.
     `liste de contrôle : …` (chaque passage activé de la démo a ses étapes, chaque étape vise un passage de la démo).
     Ce que laisse la démo en deux clics du hub (compte système `@demo`, univers `universe/demo-<12 caractères hexa>`)
     n'est pas compté comme vraie donnée.
+    `verify` interroge aussi le voyant de santé du hub (`GET /api/v1/health/status`, sans rien lire dans un `.env`) et
+    attend jusqu'à deux minutes une première collecte. Attendu : `PASS  voyant de santé : niveau green` (ou `orange`,
+    `red` : un service en panne se lit sur la page santé, ce n'est pas l'objet du contrôle). Sur
+    `FAIL  voyant de santé « inconnu » : causes à regarder …`, le hub n'a pas d'état frais du collecteur :
+    1. `SANTE_API_TOKEN` absent ou vide du `.env` de la pile : `scripts/platform.sh env-init` (ou ajout à la main,
+       [04-secrets.md](04-secrets.md)), puis `scripts/platform.sh up` pour que le hub le relise ;
+    2. conteneur `rpg-sante` arrêté : `scripts/platform.sh ps`, puis `up` ;
+    3. collecte arrêtée : `scripts/platform.sh logs --since 10m rpg-sante`.
+    Puis relancer `preprod verify`.
 14. **Accès humain** : ouvrir `https://hub.preprod.jdr.yvenat.eu`, se connecter avec un compte de test. Les mots de passe
     se lisent sur le NAS, dans un terminal privé, avec
     `python3 -c "import json; print(json.load(open('.local/preprod-comptes.json'))['accounts']['preprod-mj']['password'])"` ;
