@@ -156,7 +156,7 @@ le collecteur, les sept services et le hub), `alertes` (sortie vers `api.pushove
   d'image de lieu et d'image de scène préparée ; rpg-media le transmet au codex en lisant la fiche et applique la
   précision (jamais pour un joueur). Aucun secret, aucun droit nouveau (lecture `codex:read` du lot 1). Ordre :
   rpg-media avant ou avec rpg-gm-agents (un rpg-media plus ancien refuse `subject_ref` et le portrait échoue) ; le codex
-  avant ou avec rpg-media (un codex plus ancien refuse `subject_ref` : la charte s'applique, la génération continue). Sans précision, les empreintes des jobs media ne changent pas.
+  avant ou avec rpg-media (un codex plus ancien ignore `subject_ref` : la fiche s'applique sans la précision, la génération continue). Sans précision, les empreintes des jobs media ne changent pas.
   Contrat : `docs/art-direction.md` du codex, `docs/image-providers.md` de rpg-media.
 - **Cartes 3D** (YVE-526, lots 1 et 3) : les migrations codex **34** et **35**, automatiques (`rpg-codex-migrate`), ajoutent
   la voie 2D/3D des cartes et les tables `codex_map_file` (fichiers du paquet de chaque version), `codex_campaign_maps`
