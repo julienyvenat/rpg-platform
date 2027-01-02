@@ -21,7 +21,9 @@ Un dossier, ou une archive `.zip` de ce dossier, avec `carte.json` à la racine 
 | `controle.png` | rendu de contrôle : tout, éléments MJ compris, avec grille, murs, portes et lumières tracés | MJ et créateur seulement |
 
 Le codex ne sert aucun de ces fichiers à un joueur (YVE-563) : l'image de base montre la pièce derrière une porte secrète et
-tout ce qui n'est pas encore exploré ; seule la table, qui tient le brouillard, sait ce qu'il peut en voir.
+tout ce qui n'est pas encore exploré ; seule la table, qui tient le brouillard, sait ce qu'il peut en voir. La règle vaut
+aussi pour l'image d'une carte 2D de combat (niveau `place`) : `not_found` pour un joueur, ni en `projection=players`
+(YVE-564) ; seules les cartes du monde et de région lui sont servies, voilées par leurs zones.
 
 Aucun autre fichier : l'archive du kit ne contient que les fichiers listés dans `carte.json`. Le receveur refuse un
 chemin absolu, un chemin avec `..`, un fichier non listé ou un sha256 faux.
