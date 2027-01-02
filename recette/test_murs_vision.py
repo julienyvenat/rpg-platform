@@ -704,6 +704,19 @@ def late_refusal(event):
         and ((event.get("payload") or {}).get("data") or {}).get("text") == REFUSED
 
 
+def test_8_l_image_complete_du_donjon_n_atteint_aucun_joueur(stack):
+    """L'image du donjon montre la salle secrète et tout le non-exploré : une carte 2D de combat n'atteint un joueur que par
+    la table, brouillard noirci (test 9), jamais par le codex ni par la carte du monde de la table (YVE-564)."""
+    campaign = {"campaign_ref": state["campaign"]}
+    slug = MAP.split("/")[1]
+    for params in (campaign, campaign | {"size": 512}):
+        assert codex(stack, "GET", f"/maps/{slug}/image", user="alice", params=params, expect=(404,))
+    assert codex(stack, "GET", f"/maps/{slug}/image", params=campaign | {"projection": "players"}, expect=(404,))
+    assert table(stack, "alice", "GET", f"/world-map/{slug}/image", expect=(404,))
+    assert table(stack, "admin", "GET", f"/world-map/{slug}/image?view=tv", expect=(404,))
+    assert codex(stack, "GET", f"/maps/{slug}/image", params=campaign).content  # le MJ la garde
+
+
 def test_8_aucun_secret_ne_quitte_le_serveur_websocket_rest_et_mcp(stack):
     """Tests par rôle (§13) : joueur, télé, MJ IA. Tout ce que les écrans des joueurs et la télé ont reçu depuis le début."""
     report = {}
@@ -767,6 +780,8 @@ def test_8_aucun_secret_ne_quitte_le_serveur_websocket_rest_et_mcp(stack):
 
 # ---------------------------------------------------------------- §13 dans un vrai navigateur
 BOARD = "document.querySelector('rpg-battlemap')"
+HELP_SEEN = ("const kept = Storage.prototype.getItem; Storage.prototype.getItem = function (key) "
+             "{ return String(key).startsWith('rpg-table.help:') ? '{\"tutorial\": true}' : kept.call(this, key); };")
 
 
 def board_tokens(page):
@@ -797,6 +812,7 @@ def recorded(page):
 def sign_in(browser_, user, viewport, **device):
     page = browser_.new_context(viewport=viewport, locale="fr-FR", **device).new_page()
     page.add_init_script("Object.defineProperty(navigator, 'hardwareConcurrency', {get: () => 8})")
+    page.add_init_script(HELP_SEEN)  # tutoriel de la table déjà vu (écrans simplifiés, YVE-552)
     frames = recorded(page)
     page.goto(state["stack"].urls["hub"] + "/login")
     page.get_by_label("Identifiant", exact=True).fill(user)
@@ -824,7 +840,8 @@ def test_9_parcours_navigateur_tele_telephone_et_pc_du_mj(stack):
         browser_ = p.chromium.launch(headless=True, chromium_sandbox=False)
         try:
             phone, phone_frames = sign_in(browser_, "alice", {"width": 390, "height": 844}, is_mobile=True, has_touch=True)
-            phone.get_by_role("button", name="Voir la carte").click(timeout=30000)
+            phone.get_by_role("button", name="Menu", exact=True).click(timeout=30000)  # ☰ Carte (écrans simplifiés, YVE-552)
+            phone.get_by_role("dialog", name="Menu").get_by_role("button", name="Carte", exact=True).click()
             host, _ = sign_in(browser_, "admin", {"width": 1280, "height": 900})
             tv = browser_.new_context(viewport={"width": 1920, "height": 1080}, locale="fr-FR").new_page()
             tv.add_init_script("Object.defineProperty(navigator, 'hardwareConcurrency', {get: () => 8})")
