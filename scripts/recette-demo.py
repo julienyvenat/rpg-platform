@@ -5840,10 +5840,224 @@ def check_share_cocreation(d):
             'version dépassée refusée (409), retour en arrière ; crédits : créateur, co-créatrice, contributeur')
 
 
+# ------------------------------------------------------------------------------------------------ cartes 3D (lot 5)
+# CDC « Décors et cartes de combat en 3D » : univers de test `demo-<12 hex>` créé par `createur` à chaque exécution (motif
+# admis par `preprod verify`), avec deux scènes à rencontre sans carte : la crypte (un créateur avec Claude et Blender) et
+# la chapelle (sans Blender). Les paquets sont ceux du kit d'export, construits sous Blender (recette/fixtures/) ; la
+# passerelle du créateur, l'adresse d'envoi et le rejet d'un paquet incomplet sont vérifiés sur la vraie pile locale par
+# recette/test_cartes_3d.py. `createur` mène la partie, `ami` joue.
+MAP3D_FIXTURES = ROOT / 'recette/fixtures'
+MAP3D_W, MAP3D_H, MAP3D_DOOR_AT = 14, 10, (10, 4)
+MAP3D_HIDDEN = ('scene.blend', 'controle.png', 'gm:piege', 'gm:tresor', 'gm.piege', 'gm.tresor')
+
+
+def map3d_package(name):
+    """Zip d'un paquet du kit, et son `carte.json` décodé."""
+    import io
+    import zipfile
+    raw = (MAP3D_FIXTURES / f'carte3d-{name}.zip').read_bytes()
+    return base64.b64encode(raw).decode(), json.loads(zipfile.ZipFile(io.BytesIO(raw)).read('carte.json'))
+
+
+def map3d_send(d, package, **options):
+    """L'IA du créateur envoie un paquet (`POST /maps/3d`) ; le rapport de la carte rendue."""
+    g = d.games['cartes3d']
+    return d.call('createur', 'POST', 'codex', f"/api/v1/universes/{g['slug']}/maps/3d",
+                  {'package_base64': package, **options}, what='envoi du paquet de la carte 3D')
+
+
+def map3d_controls(card):
+    return [(c['code'], c['element']) for c in card['scene3d']['report']['controls']]
+
+
+def setup_maps3d(d):
+    """Univers de test de l'exécution, ses deux scènes à rencontre et leurs lieux, sans aucune carte."""
+    slug = 'demo-' + uuid4().hex[:12]
+    universe = 'universe/' + slug
+    d.call('createur', 'POST', 'codex', '/api/v1/universes', {
+        'id': universe, 'owner_sub': d.team['createur'].sub, 'edition_id': preprod.EDITION,
+        'name': _fr('La crypte oubliée'), 'description': _fr('Univers de test des cartes 3D.')}, what='univers des cartes 3D')
+    d.team['createur'].forget()  # le nouveau jeton porte l'univers créé
+    bandits = [{'rules_ref': {'ref': 'rules:monster/bandit', 'edition_id': preprod.EDITION}, 'count': 2}]
+    fiches = [('scenario', 'la-crypte-oubliee', 'La crypte oubliée', {'summary': _fr('Une crypte sous le phare.')}),
+              ('act', 'la-descente', 'La descente', {'scenario_id': 'scenario/la-crypte-oubliee', 'position': 0})]
+    for position, (place, name) in enumerate((('crypte', 'Crypte du phare'), ('chapelle', 'Chapelle du quai'))):
+        fiches += [('location', place, name, {}),
+                   ('scene', f'la-{place}', name, {'act_id': 'act/la-descente', 'position': position,
+                                                    'location_id': f'location/{place}', 'npc_ids': []}),
+                   ('encounter', f'{place}-gardee', 'Gardes', {'scene_id': f'scene/la-{place}', 'position': 0,
+                                                                'creatures': bandits})]
+    for kind, ident, name, data in fiches:
+        d.call('createur', 'POST', 'codex', f'/api/v1/universes/{slug}/entities', {
+            'id': f'{kind}/{ident}', 'universe_id': universe, 'type': kind, 'name': _fr(name), 'data': data,
+            'visibility': 'gm'}, what=f'fiche {kind}/{ident}')
+    d.games['cartes3d'] = {'slug': slug, 'universe': universe}
+
+
+def map3d_tasks(d, state):
+    g = d.games['cartes3d']
+    items = d.call('createur', 'GET', 'codex', f"/api/v1/universes/{g['slug']}/tasks?kind=map_3d", what='cartes à construire')
+    return [item['target_id'] for item in items.get('items') or [] if item['state'] == state]
+
+
+def check_maps3d_fallback(d):
+    """DC-15, DC-16 (§ 14, n° 4) : sans carte, les deux lieux sont des cartes à construire ; la préparation écrit, avant la
+    scène, une carte 2D de secours pour chacun ; elle reste une carte à construire en 3D."""
+    g = d.games['cartes3d']
+    base = f"/api/v1/universes/{g['slug']}"
+    before = map3d_tasks(d, 'todo')
+    if not {'location/crypte', 'location/chapelle'} <= set(before):
+        raise Failed(f'lieux sans carte absents des cartes à construire : {before}')
+    owners = [f"{g['universe']}:scene/la-crypte", f"{g['universe']}:scene/la-chapelle"]
+
+    def ready():
+        d.prepare(owners)
+        found = {m['id']: m for m in d.call('createur', 'GET', 'codex', f'{base}/maps').get('items') or []}
+        return found if {'map/crypte', 'map/chapelle'} <= set(found) else None
+    d.wait('cartes 2D de secours des deux scènes', ready, timeout=240, every=3)
+    for slug in ('crypte', 'chapelle'):
+        card = d.call('createur', 'GET', 'codex', f'{base}/maps/{slug}', what=f'carte de secours {slug}')
+        if card.get('way') != '2d' or not (card.get('origin') or {}).get('fallback'):
+            raise Failed(f'carte {slug} : voie {card.get("way")}, secours {(card.get("origin") or {}).get("fallback")}')
+    after = map3d_tasks(d, 'todo')
+    if not {'map/crypte', 'map/chapelle'} <= set(after) or 'location/crypte' in after:
+        raise Failed(f'cartes de secours absentes des cartes à construire : {after}')
+    g['revision'] = d.call('createur', 'GET', 'codex', f'{base}/maps/crypte')['revision']
+    return ('les lieux de la crypte et de la chapelle sont des cartes à construire ; la préparation écrit une carte 2D de '
+            'secours pour chacun avant la scène, toujours à construire en 3D')
+
+
+def check_maps3d_crypt(d):
+    """DC-1, DC-7, DC-14 (§ 14, n° 1) : le paquet de la crypte remplace la carte de secours, murs, porte secrète et lumières
+    viennent de la scène, aucun contrôle en défaut ; la chapelle, sans Blender, reste en 2D."""
+    g = d.games['cartes3d']
+    base = f"/api/v1/universes/{g['slug']}"
+    if 'revision' not in g:
+        raise Failed('dépend de l’étape « carte 2D de secours » (carte de la crypte absente)')
+    package, manifest = map3d_package('crypte')
+    card = map3d_send(d, package, expected_revision=g['revision'])
+    secret = [w for w in card.get('walls') or [] if w.get('secret')]
+    kinds = [w['kind'] for w in card.get('walls') or []]
+    if card.get('way') != '3d' or card.get('version') != 2:
+        raise Failed(f'carte reçue : voie {card.get("way")}, version {card.get("version")}')
+    if map3d_controls(card):
+        raise Failed(f'contrôles à la réception : {map3d_controls(card)}')
+    if len(secret) != 1 or secret[0].get('discovered') or kinds.count('door') != 2 or len(card.get('lights') or []) != 2 \
+            or len(card['walls']) != len(manifest['walls']):
+        raise Failed(f'murs de la scène : {len(card.get("walls") or [])} dont portes {kinds.count("door")}, secrètes {len(secret)}')
+    g['secret_wall'] = secret[0]['id']
+    d.call('createur', 'PATCH', 'codex', f'{base}/maps/crypte', {'expected_revision': card['revision'], 'visibility': 'players'},
+           what='crypte publiée aux joueurs')
+    chapel = d.call('createur', 'GET', 'codex', f'{base}/maps/chapelle', what='carte de la chapelle')
+    if chapel.get('way') != '2d' or 'map/crypte' not in map3d_tasks(d, 'ready') or 'map/chapelle' not in map3d_tasks(d, 'todo'):
+        raise Failed('la chapelle, sans Blender, n’est pas restée une carte 2D à construire')
+    g['crypt'] = True
+    return (f'crypte en 3D (version 2) sans contrôle en défaut : {len(card["walls"])} murs dont 2 portes (1 secrète) et '
+            '2 lumières tirés de la scène ; la chapelle reste en 2D, à construire')
+
+
+def check_maps3d_table(d):
+    """DC-4, DC-18 à DC-20 (§ 14, n° 3) : à la table, l'ambiance suit l'horloge ; la porte secrète n'existe pour le joueur
+    qu'une fois découverte ; ni la scène, ni le rendu de contrôle, ni un calque du MJ ne lui arrivent."""
+    g = d.games['cartes3d']
+    if not g.get('crypt') or not g.get('glade'):
+        raise Failed('dépend des étapes « crypte en 3D » et « clairière » (cartes 3D absentes avant la partie)')
+    game = d.open_game('createur', 'human', ['ami'], g['slug'],
+                       scenario={'id': 'codex:scenario/la-crypte-oubliee', 'name': 'La crypte oubliée'})
+    d.games['cartes3d'] = g | game
+    d.start_game('cartes3d', 'human')
+    for role in ('createur', 'ami'):
+        d.team[role].forget()
+    d.present('cartes3d')
+    hero = d.games['cartes3d']['characters']['ami']
+    d.gm_write('cartes3d', 'PATCH', '/map', {'map': {'width': MAP3D_W, 'height': MAP3D_H}})
+    d.gm_write('cartes3d', 'POST', '/tokens', {'source_ref': hero, 'name': {'fr': 'ami'}, 'x': MAP3D_DOOR_AT[0],
+                                                'y': MAP3D_DOOR_AT[1], 'visibility': 'public'})
+    d.gm_write('cartes3d', 'PUT', '/walls', {'source': 'codex:map/crypte'})
+
+    def view(role='ami'):
+        return d.table('cartes3d', role, 'GET', '/state')
+
+    def layers(role='ami'):
+        return {layer['element']: layer for layer in (view(role).get('scene3d') or {}).get('layers') or []}
+
+    def at(hour):  # l'horloge ne fait qu'avancer
+        now = view('createur')['clock']['seconds']
+        d.gm_write('cartes3d', 'POST', '/clock', {'seconds': (hour * 3600 - now) % 86400})
+        return (view().get('scene3d') or {}).get('ambiance')
+    seen = [(hour, at(hour)) for hour in (0, 12, 18)]
+    if seen != [(0, 'nuit'), (12, 'jour'), (18, 'crepuscule')]:
+        raise Failed(f'ambiance selon l’horloge (heure, ambiance) : {seen}')
+    at(0)
+    mine, gm = layers(), layers('createur')
+    if 'door:entree' not in mine or 'door:secrete' in mine or [name for name in mine if name.startswith('gm:')]:
+        raise Failed(f'calques reçus par le joueur : {sorted(mine)}')
+    if not {'door:secrete', 'gm:piege', 'gm:tresor'} <= set(gm):
+        raise Failed(f'calques réservés absents de la vue du MJ : {sorted(gm)}')
+    before = json.dumps([view(), d.events('cartes3d', 'ami')], ensure_ascii=False)
+    found = [word for word in ('secrete', *MAP3D_HIDDEN) if word in before]
+    if found:
+        raise Failed(f'secret reçu par le joueur avant la découverte : {found}')
+    glade = d.call('ami', 'GET', 'codex', f"/api/v1/universes/{g['slug']}/maps/clairiere?campaign_ref={d.games['cartes3d']['campaign']}",
+                   what='clairière vue du joueur')
+    if 'region' in json.dumps(glade.get('scene3d') or {}):
+        raise Failed('le joueur reçoit le lien de la clairière avec la région')
+    d.gm_write('cartes3d', 'POST', '/doors', {'wall_id': g['secret_wall'], 'discovered': True})
+    if (layers().get('door:secrete') or {}).get('state') != 'closed':
+        raise Failed(f'porte secrète découverte, calque absent de la vue du joueur : {sorted(layers())}')
+    after = json.dumps([view(), d.events('cartes3d', 'ami')], ensure_ascii=False)
+    found = [word for word in MAP3D_HIDDEN if word in after]
+    if found:
+        raise Failed(f'secret reçu par le joueur : {found}')
+    return ('la nuit affiche l’ambiance nuit, le jour et le crépuscule suivent l’horloge ; le joueur ne reçoit ni la porte '
+            'secrète avant sa découverte (calque envoyé à la découverte), ni la scène 3D, ni le rendu de contrôle, ni le '
+            'piège ou le trésor du MJ, que le MJ voit ; le lien de la clairière avec la région lui reste caché')
+
+
+def check_maps3d_region(d):
+    """DC-11 (§ 14, n° 2) : la clairière découpée dans la vallée est cohérente avec la carte de région ; une emprise deux fois
+    trop large est signalée sans bloquer."""
+    g = d.games['cartes3d']
+    base = f"/api/v1/universes/{g['slug']}"
+    package, valley = map3d_package('vallee')
+    region = map3d_send(d, package, visibility='players')
+    if region.get('level') != 'region' or [c for c in map3d_controls(region) if c[0] in ('aucun_mur', 'ambiance_manquante')]:
+        raise Failed(f'carte de région : niveau {region.get("level")}, contrôles {map3d_controls(region)}')
+    package, glade = map3d_package('clairiere')
+    card = map3d_send(d, package, visibility='players')
+    link = (card['scene3d'].get('region') or {})
+    bbox = link.get('bbox') or []
+    cell = glade['grid']['cell_m']
+    size = [(bbox[2] - bbox[0]) * valley['grid']['cells'][0] * valley['grid']['cell_m'],
+            (bbox[3] - bbox[1]) * valley['grid']['cells'][1] * valley['grid']['cell_m']] if len(bbox) == 4 else None
+    wanted = [glade['grid']['cells'][0] * cell, glade['grid']['cells'][1] * cell]
+    if link.get('map_id') != 'map/vallee' or not size or any(abs(a - b) > cell for a, b in zip(size, wanted)) \
+            or [c for c in map3d_controls(card) if c[0].startswith(('region', 'decoupe'))]:
+        raise Failed(f'clairière : lien {link}, emprise {size} m pour {wanted} m, contrôles {map3d_controls(card)}')
+    wide = json.loads(json.dumps(glade))
+    wide['region']['bbox'] = [bbox[0], bbox[1], bbox[0] + 2 * (bbox[2] - bbox[0]), bbox[1] + 2 * (bbox[3] - bbox[1])]
+    import io
+    import zipfile
+    source = zipfile.ZipFile(io.BytesIO(base64.b64decode(package)))
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as archive:
+        for item in source.namelist():
+            archive.writestr(item, json.dumps(wide).encode() if item == 'carte.json' else source.read(item))
+    current = d.call('createur', 'GET', 'codex', f'{base}/maps/clairiere')['revision']
+    bad = map3d_send(d, base64.b64encode(out.getvalue()).decode(), expected_revision=current)
+    if 'decoupe_incoherente' not in [code for code, _ in map3d_controls(bad)]:
+        raise Failed(f'emprise deux fois trop large non signalée : {map3d_controls(bad)}')
+    g['glade'] = True
+    return (f'vallée (carte de région) et clairière découpée : emprise {size[0]:g} × {size[1]:g} m pour une grille de '
+            f'{wanted[0]:g} × {wanted[1]:g} m, aucun contrôle en défaut ; emprise doublée signalée (decoupe_incoherente) '
+            'sans bloquer')
+
+
 SETUPS['systemes'] = setup_rules_systems
 SETUPS['partage'] = setup_sharing
 SETUPS['observateur'] = setup_observers
 SETUPS['musique'] = setup_music
+SETUPS['cartes3d'] = setup_maps3d
 
 # Étape de la liste de contrôle -> (mise en place, partie dont l'écran est capturé, vérification).
 CHECKS = {
@@ -5962,6 +6176,10 @@ CHECKS = {
     'partage-univers-sans-scenario': ('partage', 'partage-ami', check_share_no_scenario),
     'partage-univers-monde-partage': ('partage', 'partage-ami', check_share_world),
     'partage-univers-co-creation': ('partage', 'partage-createur', check_share_cocreation),
+    'cartes-3d-secours': ('cartes3d', 'cartes3d', check_maps3d_fallback),
+    'cartes-3d-crypte': ('cartes3d', 'cartes3d', check_maps3d_crypt),
+    'cartes-3d-clairiere': ('cartes3d', 'cartes3d', check_maps3d_region),
+    'cartes-3d-table': ('cartes3d', 'cartes3d', check_maps3d_table),
 }
 
 
